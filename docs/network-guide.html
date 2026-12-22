@@ -1,0 +1,3117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从零读懂 Socket 与 WebSocket —— 游戏服务端入门</title>
+<style>
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --surface-2: #f0eee8;
+  --text: #22231f;
+  --muted: #64675d;
+  --border: #dedbd1;
+  --accent: #2f7d4f;
+  --accent-soft: #e3f1e7;
+  --warn: #a8610f;
+  --warn-soft: #fbefdc;
+  --info: #2c69a8;
+  --info-soft: #e2edf8;
+  --cpp: #7a4bb0;
+  --cpp-soft: #efe7f8;
+  --red: #b23a3a;
+  --red-soft: #f8e3e1;
+  --code-bg: #f3f2ec;
+  --code-text: #2b2c27;
+  --c-kw: #8a3fb0;
+  --c-type: #1f6f8b;
+  --c-str: #2f7d3a;
+  --c-com: #8a8d82;
+  --c-num: #b5531a;
+  --c-pre: #b0405a;
+  --seg-1: #f4d9a6;
+  --seg-2: #c9e3f6;
+  --seg-3: #d9cdf2;
+  --seg-4: #cdebd3;
+  --seg-5: #f3c9cf;
+  --seg-6: #e6e1c4;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+}
+:root[data-theme="dark"] {
+  --bg: #161714;
+  --surface: #1e201c;
+  --surface-2: #262823;
+  --text: #e6e6df;
+  --muted: #a2a597;
+  --border: #353831;
+  --accent: #6cc28c;
+  --accent-soft: #1f3226;
+  --warn: #e0a85a;
+  --warn-soft: #362a19;
+  --info: #79adea;
+  --info-soft: #1b2a3b;
+  --cpp: #c49bf0;
+  --cpp-soft: #2a2236;
+  --red: #f08b8b;
+  --red-soft: #3a2020;
+  --code-bg: #191a17;
+  --code-text: #e1e1d9;
+  --c-kw: #d19bf0;
+  --c-type: #6dc3dc;
+  --c-str: #9ccf86;
+  --c-com: #7c8074;
+  --c-num: #f0a46e;
+  --c-pre: #f08ba3;
+  --seg-1: #5a4520;
+  --seg-2: #1f4560;
+  --seg-3: #3e3164;
+  --seg-4: #24502f;
+  --seg-5: #5c2a33;
+  --seg-6: #4a4628;
+  --shadow: none;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.8 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre, .mono, kbd { font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace; }
+a { color: var(--info); }
+
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); max-width: 1280px; margin: 0 auto; }
+nav.toc {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  padding: 26px 16px 40px 22px; border-right: 1px solid var(--border); font-size: 14px;
+}
+.toc .brand { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+.toc .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; }
+.toc .part { font-size: 12px; color: var(--muted); letter-spacing: .05em; margin: 16px 10px 4px; font-weight: 600; }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc a {
+  display: flex; gap: 8px; align-items: baseline;
+  padding: 5px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; line-height: 1.45;
+}
+.toc a:hover { background: var(--surface-2); color: var(--text); }
+.toc a.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.toc .num { flex: none; min-width: 2.2em; font-variant-numeric: tabular-nums; }
+.toc .title { flex: 1; }
+.toc .done-mark { flex: none; color: var(--accent); visibility: hidden; }
+.toc a.done .done-mark { visibility: visible; }
+.toc .progress { margin: 6px 10px 0; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.toc .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+.toc .progress-text { margin: 4px 10px 0; font-size: 12px; color: var(--muted); }
+.toc-tools { display: flex; gap: 8px; margin: 10px 10px 0; }
+.toc-tools button {
+  font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+
+main { padding: 32px 48px 120px; min-width: 0; }
+.hero { padding: 26px 30px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 30px; }
+.hero h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.3; }
+.hero p { margin: 6px 0; color: var(--muted); }
+
+section.chapter { margin: 0 0 64px; }
+section.chapter > h2 { font-size: 26px; line-height: 1.35; margin: 0 0 4px; padding-top: 12px; border-top: 3px solid var(--text); }
+section.chapter > h2 .ch { color: var(--muted); font-weight: 500; margin-right: 10px; font-size: 18px; }
+section.chapter .lead { color: var(--muted); margin: 6px 0 22px; font-size: 16.5px; }
+h3 { font-size: 20px; margin: 38px 0 10px; line-height: 1.4; }
+h4 { font-size: 17px; margin: 24px 0 8px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.5em; }
+li { margin: 4px 0; }
+strong { font-weight: 700; }
+.muted { color: var(--muted); }
+
+:not(pre) > code {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px;
+  padding: 0 5px; font-size: .9em; white-space: nowrap;
+}
+pre {
+  background: var(--code-bg); color: var(--code-text); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 18px; overflow-x: auto; font-size: 14px; line-height: 1.65; margin: 14px 0;
+}
+pre .fname { display: block; color: var(--muted); font-size: 12.5px; margin: -4px 0 8px; border-bottom: 1px dashed var(--border); padding-bottom: 6px; }
+.tk-kw { color: var(--c-kw); }
+.tk-type { color: var(--c-type); }
+.tk-str { color: var(--c-str); }
+.tk-com { color: var(--c-com); font-style: italic; }
+.tk-num { color: var(--c-num); }
+.tk-pre { color: var(--c-pre); }
+.hl-line { background: rgba(255, 200, 60, .18); display: inline-block; width: 100%; }
+
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: .85em; background: var(--surface); }
+
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; }
+td code { white-space: nowrap; }
+
+/* 提示框 */
+.box { border-radius: 10px; padding: 12px 16px 12px 16px; margin: 16px 0; border: 1px solid var(--border); background: var(--surface); }
+.box > .box-title { font-weight: 700; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+.box > .box-title::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px; background: currentColor; }
+.box p:first-of-type { margin-top: 2px; }
+.box.cpp { background: var(--cpp-soft); border-color: transparent; }
+.box.cpp > .box-title { color: var(--cpp); }
+.box.analogy { background: var(--warn-soft); border-color: transparent; }
+.box.analogy > .box-title { color: var(--warn); }
+.box.project { background: var(--info-soft); border-color: transparent; }
+.box.project > .box-title { color: var(--info); }
+.box.key { background: var(--accent-soft); border-color: transparent; }
+.box.key > .box-title { color: var(--accent); }
+.box.danger { background: var(--red-soft); border-color: transparent; }
+.box.danger > .box-title { color: var(--red); }
+.box pre { background: var(--surface); }
+
+.prio { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 1px 9px; border-radius: 999px; vertical-align: middle; margin-left: 8px; letter-spacing: .02em; }
+.prio.p3 { background: var(--red-soft); color: var(--red); }
+.prio.p2 { background: var(--warn-soft); color: var(--warn); }
+.prio.p1 { background: var(--surface-2); color: var(--muted); }
+
+.src-link { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+
+/* 自测 */
+details.quiz { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 14px; margin: 10px 0; background: var(--surface); }
+details.quiz summary { cursor: pointer; font-weight: 600; }
+details.quiz summary::before { content: "自测 · "; color: var(--accent); }
+details.quiz[open] summary { margin-bottom: 6px; }
+
+/* 视频 */
+.video { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin: 18px 0; overflow: hidden; box-shadow: var(--shadow); }
+.video .v-head { display: flex; gap: 12px; align-items: center; padding: 12px 16px; flex-wrap: wrap; }
+.video .v-icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: #fb7299; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.video .v-info { flex: 1; min-width: 200px; }
+.video .v-title { font-weight: 700; line-height: 1.4; }
+.video .v-desc { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.video .v-actions { display: flex; gap: 8px; }
+.video button, .video a.btn {
+  font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 7px; cursor: pointer; text-decoration: none;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); white-space: nowrap;
+}
+.video .v-frame { aspect-ratio: 16 / 9; width: 100%; border: 0; display: block; background: #000; }
+
+/* 交互演示通用 */
+.demo { border: 2px solid var(--accent); border-radius: 12px; background: var(--surface); margin: 20px 0; padding: 14px 18px 16px; }
+.demo > .demo-title { font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.demo > .demo-title::before { content: "▶ 动手试试 · "; }
+.demo .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.demo button {
+  font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.demo button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.demo button:disabled { opacity: .45; cursor: default; }
+.demo input[type=text], .demo input[type=number] {
+  font: inherit; font-size: 14px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); min-width: 0;
+}
+.demo label { font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.demo .explain { background: var(--surface-2); border-radius: 8px; padding: 10px 14px; margin-top: 10px; min-height: 3.2em; }
+.demo .log { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; background: var(--code-bg); border-radius: 8px; padding: 8px 12px; height: 170px; overflow-y: auto; margin-top: 10px; line-height: 1.55; }
+.demo .log div.new { animation: flash 1s; }
+@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+
+/* 时序图 */
+.seq { display: grid; grid-template-columns: 130px 1fr 130px; gap: 0 10px; margin-top: 8px; font-size: 14px; }
+.seq .actor { text-align: center; font-weight: 700; padding: 6px; border-radius: 8px; background: var(--surface-2); }
+.seq .state { text-align: center; font-size: 12.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--accent); min-height: 1.6em; padding-top: 3px; }
+.seq .row { grid-column: 1 / -1; display: grid; grid-template-columns: 130px 1fr 130px; gap: 0 10px; align-items: center; min-height: 40px; }
+.seq .lane { border-left: 2px dashed var(--border); height: 100%; margin-left: 50%; }
+.seq .msg { position: relative; height: 34px; }
+.seq .msg .line { position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--info); }
+.seq .msg .line::after { content: ""; position: absolute; top: -5px; border: 6px solid transparent; }
+.seq .msg.right .line::after { right: -2px; border-left-color: var(--info); }
+.seq .msg.left .line::after { left: -2px; border-right-color: var(--info); }
+.seq .msg .lbl { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seq .msg.data .line { background: var(--accent); }
+.seq .msg.data.right .line::after { border-left-color: var(--accent); }
+.seq .msg.data.left .line::after { border-right-color: var(--accent); }
+.seq .msg.close .line { background: var(--warn); }
+.seq .msg.close.right .line::after { border-left-color: var(--warn); }
+.seq .msg.close.left .line::after { border-right-color: var(--warn); }
+.seq .row.cur .lbl { font-weight: 700; }
+.seq .row { animation: rowin .35s ease-out; }
+@keyframes rowin { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* 字节格子 */
+.bytes { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.byte { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; min-width: 34px; padding: 3px 5px; text-align: center; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); line-height: 1.3; }
+.byte small { display: block; font-size: 10.5px; color: var(--muted); }
+.byte.f1 { background: var(--seg-1); } .byte.f2 { background: var(--seg-2); } .byte.f3 { background: var(--seg-3); }
+.byte.f4 { background: var(--seg-4); } .byte.f5 { background: var(--seg-5); } .byte.f6 { background: var(--seg-6); }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; background: var(--c, var(--surface-2)); }
+.bits { display: inline-flex; gap: 2px; margin: 4px 0; }
+.bit { font-family: "Cascadia Code", Consolas, monospace; width: 24px; text-align: center; border-radius: 4px; padding: 2px 0; font-size: 13px; }
+.bit-group { display: inline-flex; flex-direction: column; align-items: center; margin-right: 6px; }
+.bit-group .bits + small, .bit-group small { font-size: 11.5px; color: var(--muted); text-align: center; line-height: 1.3; }
+
+/* 分层封装 */
+.packet { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; margin: 12px 0; min-height: 56px; }
+.packet .seg { padding: 6px 10px; border: 1px solid rgba(0,0,0,.12); font-size: 13.5px; line-height: 1.35; display: flex; flex-direction: column; justify-content: center; animation: rowin .35s; }
+.packet .seg small { font-size: 11.5px; opacity: .8; }
+.layers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.layers div { border-radius: 8px; padding: 6px 8px; text-align: center; font-size: 13px; background: var(--surface-2); border: 2px solid transparent; }
+.layers div.on { border-color: var(--accent); font-weight: 700; }
+
+/* 粘包 / 缓冲区 */
+.stream { display: flex; flex-wrap: wrap; gap: 2px; min-height: 34px; padding: 6px; background: var(--code-bg); border-radius: 8px; border: 1px solid var(--border); }
+.stream .ch { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; padding: 2px 4px; border-radius: 3px; min-width: 18px; text-align: center; }
+.chunks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.chunk { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.chunk .tag { color: var(--muted); min-width: 92px; font-family: "Cascadia Code", Consolas, monospace; }
+.zone-title { font-size: 13px; color: var(--muted); margin-top: 10px; }
+.msgs-out { display: flex; flex-wrap: wrap; gap: 6px; }
+.msgs-out span { padding: 2px 10px; border-radius: 999px; font-size: 13px; background: var(--accent-soft); }
+
+/* 事件循环 */
+.ev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.clients { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.client { border: 2px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 13.5px; transition: border-color .2s, background .2s; }
+.client.ready { border-color: var(--warn); background: var(--warn-soft); }
+.client.handling { border-color: var(--accent); background: var(--accent-soft); }
+.client .row1 { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.client button { font-size: 12.5px !important; padding: 2px 8px !important; }
+.loop-box { border-radius: 8px; padding: 10px; background: var(--surface-2); font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; line-height: 1.7; }
+.loop-box .step { padding: 0 6px; border-radius: 4px; }
+.loop-box .step.on { background: var(--accent); color: #fff; }
+
+/* 竞态 */
+.race { display: grid; grid-template-columns: 1fr 160px 1fr; gap: 12px; align-items: start; }
+.thread { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
+.thread .ln { font-family: "Cascadia Code", Consolas, monospace; padding: 1px 6px; border-radius: 4px; }
+.thread .ln.pc { background: var(--warn-soft); outline: 1px solid var(--warn); }
+.thread .ln.done { color: var(--muted); text-decoration: line-through; }
+.thread .reg { margin-top: 6px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; color: var(--info); }
+.memory { text-align: center; border: 2px solid var(--info); border-radius: 10px; padding: 10px; }
+.memory .val { font-size: 34px; font-weight: 700; font-family: "Cascadia Code", Consolas, monospace; }
+
+/* 画布 */
+canvas { max-width: 100%; display: block; background: var(--code-bg); border-radius: 8px; }
+
+/* 知识卡片 */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin: 14px 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.card h4 { margin: 0 0 6px; font-size: 16.5px; }
+.card p, .card li { font-size: 14.5px; }
+.card .when { font-size: 13px; color: var(--muted); border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 6px; }
+
+/* 知识地图 */
+.map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+.map .col { border-radius: 12px; padding: 12px 14px; }
+.map .col h4 { margin: 0 0 6px; }
+.map .col.p3 { background: var(--red-soft); }
+.map .col.p2 { background: var(--warn-soft); }
+.map .col.p1 { background: var(--surface-2); }
+.map ul { margin: 0; padding-left: 1.2em; font-size: 14.5px; }
+
+/* 用 HTML 画的示意图（字符画在中英文混排时对不齐） */
+.dg { margin: 14px 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.5; }
+.dg .node { border: 2px solid var(--border); border-radius: 8px; padding: 7px 12px; text-align: center; background: var(--surface-2); }
+.dg .node.main { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.dg .node.bad { border-color: var(--red); background: var(--red-soft); }
+.dg .node small { color: var(--muted); font-weight: 400; }
+.dg .arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); font-size: 12.5px; padding: 0 4px; text-align: center; }
+.dg .arrow b { font-size: 22px; line-height: 1; color: var(--info); font-weight: 400; }
+.dg .down { text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.dg-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.dg-col { display: flex; flex-direction: column; gap: 8px; }
+.dg-buf { display: grid; grid-template-columns: 110px 1fr 140px 1fr 90px; gap: 8px 6px; align-items: center; }
+.dg-buf .hd { text-align: center; color: var(--muted); font-size: 12.5px; }
+.dg-buf .tall { grid-row: span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; }
+.dg-stack { display: flex; flex-direction: column; gap: 2px; }
+.dg-stack .layer { display: grid; grid-template-columns: 190px 1fr; gap: 10px; padding: 8px 14px; border-radius: 8px; align-items: center; }
+.dg-stack .down { text-align: left; padding-left: 60px; }
+.dg-sm { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px 6px; align-items: center; }
+.frame-bar { display: flex; gap: 4px; min-width: 660px; }
+.fb { border-radius: 6px; overflow: hidden; }
+.fb > small { display: block; text-align: center; font-size: 12px; padding: 3px 2px; color: var(--text); opacity: .75; }
+.fb-in { display: flex; }
+.fb-in span { flex: 1; text-align: center; border-top: 1px solid rgba(0,0,0,.15); border-left: 1px dashed rgba(0,0,0,.25); padding: 7px 2px; font-size: 13px; line-height: 1.35; }
+.fb-in span:first-child { border-left: 0; }
+
+.done-btn { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; padding: 7px 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font: inherit; font-size: 14px; color: var(--text); }
+.done-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+.next-hint { margin-top: 14px; color: var(--muted); font-size: 14px; }
+.vocab td:first-child { white-space: nowrap; font-family: "Cascadia Code", Consolas, monospace; }
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.toc { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  main { padding: 20px 16px 80px; }
+  .map, .ev-grid, .race { grid-template-columns: 1fr; }
+  .seq, .seq .row { grid-template-columns: 80px 1fr 80px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" id="toc">
+  <div class="brand">从零读懂 Socket 与 WebSocket</div>
+  <div class="sub">写给想做 C++ 游戏服务端的你</div>
+  <div class="progress"><div id="progress-bar"></div></div>
+  <div class="progress-text" id="progress-text"></div>
+  <div class="toc-tools"><button id="theme-btn" type="button">切换深色</button></div>
+  <div id="toc-list"></div>
+</nav>
+<main>
+
+<div class="hero">
+  <h1>从零读懂 Socket 与 WebSocket</h1>
+  <p>写给只会基础 CSS、刷过算法题、准备投 <strong>C++ 游戏服务端</strong>岗位的你。</p>
+  <p>这份文档不要求你提前会任何网络知识。每一个概念都会先用生活里的例子讲，再给最短的代码，最后指出它在你的荒野求生项目里对应哪一行。遇到新的 C++ 语法，旁边会有紫色的「C++ 小课堂」当场解释。</p>
+</div>
+
+<section class="chapter" id="start" data-title="开始之前：怎么用这份文档" data-part="导读">
+  <h2>开始之前：怎么用这份文档</h2>
+  <p class="lead">先花两分钟认识一下文档里的几种标记，后面读起来会顺很多。</p>
+
+  <table>
+    <tr><th style="width:190px">你会看到</th><th>意思</th></tr>
+    <tr><td><span class="prio p3">★★★ 必须精通</span></td><td>面试一定会问、工作天天用。要能自己讲出来、写出来。</td></tr>
+    <tr><td><span class="prio p2">★★ 要会用</span></td><td>知道是什么、知道什么时候用、能照着文档用起来。</td></tr>
+    <tr><td><span class="prio p1">★ 了解即可</span></td><td>听到这个词不陌生，知道它解决什么问题就够了。</td></tr>
+  </table>
+
+  <div class="box analogy"><div class="box-title">生活比喻</div><p>橙色框：先用生活里的事情打个比方，帮你建立直觉。比喻总有不准的地方，所以比喻之后一定会给出准确的说法。</p></div>
+  <div class="box cpp"><div class="box-title">C++ 小课堂</div><p>紫色框：代码里出现了你没学过的 C++ 语法时，在旁边当场解释。看不懂代码时先找紫色框。</p></div>
+  <div class="box project"><div class="box-title">对照你的项目</div><p>蓝色框：告诉你刚学的东西在荒野求生服务端的哪个文件、哪一行。像 <a class="src-link" data-src="server/src/net/websocket_server.cpp:86"></a> 这样的链接，点击会直接在 VS Code 里打开那一行（第一次点浏览器会问你是否允许打开 VS Code）。</p></div>
+  <div class="box key"><div class="box-title">一定要记住</div><p>绿色框：这一节最核心的结论，面试时能直接说出来的那种。</p></div>
+  <div class="box danger"><div class="box-title">常见坑</div><p>红色框：新手最容易犯、线上最容易出事故的错误。</p></div>
+
+  <div class="demo" style="border-style:dashed"><div class="demo-title">交互演示</div><p style="margin:0">绿色边框的区域是可以点、可以输入的小动画。<strong>一定要亲手点一遍</strong>，比读十遍文字都有用。</p></div>
+
+  <p>每章还会附上 B 站上讲得好的视频，点「在这里播放」可以直接在页面里看，如果页面里播不了就点「去 B 站看」。视频是辅助，建议<strong>先读文字、玩动画，再看视频巩固</strong>。</p>
+
+  <h3>推荐的阅读顺序</h3>
+  <ol>
+    <li>先读第 0 章「知识地图」，知道全局有哪些东西、哪些重要。</li>
+    <li>第 1 章「C++ 基础」可以先快速扫一遍，后面遇到不懂的语法再回来查。最后的「变量名词典」很有用。</li>
+    <li>第 2～9 章是网络主线，<strong>按顺序读</strong>，每章都依赖前一章。</li>
+    <li>第 10～11 章是游戏服务端特有的知识和并发。</li>
+    <li>第 12 章是要大概了解的知识速览，第 13 章是自测题和学习路线。</li>
+  </ol>
+  <p class="muted">每章末尾有「这一章我读完了」按钮，进度会保存在浏览器里，左边目录会打勾。</p>
+</section>
+
+<section class="chapter" id="ch0" data-num="0" data-title="服务端岗位知识地图" data-part="导读">
+  <h2><span class="ch">第 0 章</span>服务端岗位知识地图</h2>
+  <p class="lead">做 C++ 游戏服务端，到底要会什么？哪些先学、哪些后学？这一章先给你一张全景图。</p>
+
+  <h3>0.1 服务端到底在干什么</h3>
+  <p>你玩过的任何联网游戏，都是这个结构：</p>
+  <div class="dg dg-row">
+    <div class="dg-col"><div class="node">玩家 A 的电脑（客户端）</div><div class="node">玩家 B 的手机（客户端）</div><div class="node">玩家 C 的电脑（客户端）</div></div>
+    <div class="arrow"><span>网络</span><b>⟷</b></div>
+    <div class="node main">服务器上运行的程序（服务端）</div>
+  </div>
+  <ul>
+    <li><strong>客户端</strong>：负责「显示」和「收集操作」。画画面、播声音、读你按了哪个键。你的项目里就是 <code>client/</code> 目录下的网页游戏。</li>
+    <li><strong>服务端</strong>：负责「裁判」和「记账」。所有玩家的操作都发到服务端，服务端算出结果（谁打中了谁、谁死了、谁捡到了道具），再把结果告诉所有人。你的项目里就是 <code>server/</code> 目录下的 C++ 程序。</li>
+  </ul>
+  <p>为什么不能让客户端自己算？因为客户端在玩家手里，玩家可以改它（外挂）。<strong>服务端是唯一可以信任的地方</strong>，这叫「服务器权威」，第 10 章会细讲。</p>
+
+  <p>所以服务端程序员每天在解决三类问题：</p>
+  <ol>
+    <li><strong>通信</strong>：怎么和成百上千个客户端同时保持联系，收发消息又快又不出错？这是 Socket、TCP、WebSocket、IO 多路复用要解决的，也是这份文档的重点。</li>
+    <li><strong>逻辑</strong>：收到消息后怎么算游戏规则？这部分最像你做的算法题（模拟、寻路、碰撞检测）。</li>
+    <li><strong>存储与扩展</strong>：玩家数据怎么存（数据库）？一台服务器扛不住了怎么办（分布式）？</li>
+  </ol>
+
+  <h3>0.2 知识地图（按重要程度排序）</h3>
+  <p>下面是根据常见的 C++ 游戏服务端招聘要求和面试题整理的。不同公司侧重会不一样，但左边那一列几乎是所有公司都要的。</p>
+  <div class="map">
+    <div class="col p3">
+      <h4>★★★ 必须精通</h4>
+      <ul>
+        <li><strong>C++ 语言</strong>：指针、引用、内存、类、STL 容器、智能指针、类型转换（第 1 章入门）</li>
+        <li><strong>TCP / UDP</strong>：三次握手、四次挥手、可靠传输原理（第 3 章）</li>
+        <li><strong>Socket 编程</strong>：socket / bind / listen / accept / recv / send（第 4 章）</li>
+        <li><strong>IO 多路复用</strong>：阻塞与非阻塞、select / poll / epoll、事件循环（第 5 章）</li>
+        <li><strong>字节流与协议设计</strong>：粘包、拆包、字节序（第 6 章）</li>
+        <li><strong>WebSocket / HTTP</strong>（第 7、8 章）</li>
+        <li><strong>连接管理</strong>：状态机、超时、心跳（第 9 章）</li>
+        <li><strong>游戏循环与同步</strong>：tick、状态同步、帧同步（第 10 章）</li>
+        <li><strong>多线程基础</strong>：线程、锁、竞态条件（第 11 章）</li>
+        <li><strong>数据结构与算法</strong>：你已经在刷题了，继续保持</li>
+      </ul>
+    </div>
+    <div class="col p2">
+      <h4>★★ 要会用</h4>
+      <ul>
+        <li><strong>Linux</strong>：常用命令、看进程、看端口、看日志</li>
+        <li><strong>调试工具</strong>：gdb、抓包工具 Wireshark</li>
+        <li><strong>MySQL</strong>：建表、增删改查、索引</li>
+        <li><strong>Redis</strong>：缓存、排行榜</li>
+        <li><strong>序列化</strong>：JSON、Protobuf</li>
+        <li><strong>构建与协作</strong>：CMake、Git</li>
+        <li><strong>日志与排查问题</strong></li>
+      </ul>
+      <p style="font-size:13.5px;margin-top:8px" class="muted">第 12 章前半部分讲这些</p>
+    </div>
+    <div class="col p1">
+      <h4>★ 了解即可</h4>
+      <ul>
+        <li>分布式架构：网关服、场景服、匹配服</li>
+        <li>可靠 UDP（KCP）</li>
+        <li>TLS 加密、wss</li>
+        <li>消息队列</li>
+        <li>Lua 脚本（很多游戏公司用）</li>
+        <li>Docker、性能分析工具</li>
+      </ul>
+      <p style="font-size:13.5px;margin-top:8px" class="muted">第 12 章后半部分讲这些</p>
+    </div>
+  </div>
+
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>入门阶段最划算的投入是：<strong>C++ 基础 + 计算机网络 + 操作系统基础</strong>。这三样决定了你能不能看懂服务端代码，也是校招面试问得最多的。数据库、分布式这些可以等进了公司边做边学。</p>
+  </div>
+
+  <h3>0.3 你的项目已经覆盖了哪些</h3>
+  <p>好消息是：荒野求生服务端虽然只有几千行，却把左边那一列的大部分知识都用上了，而且<strong>没有用任何第三方网络库</strong>，WebSocket 协议是从头手写的。读懂它，相当于把网络主线完整走了一遍。</p>
+  <table>
+    <tr><th>知识点</th><th>项目里在哪</th></tr>
+    <tr><td>Socket 创建、监听</td><td><a class="src-link" data-src="server/src/net/platform.cpp:90"></a> <code>listenTcp</code></td></tr>
+    <tr><td>非阻塞 + poll 事件循环</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:86"></a> <code>WebSocketServer::poll</code></td></tr>
+    <tr><td>游戏主循环（tick）</td><td><a class="src-link" data-src="server/src/main.cpp:140"></a></td></tr>
+    <tr><td>WebSocket 握手</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:166"></a> <code>handleHandshake</code></td></tr>
+    <tr><td>WebSocket 帧解析（解决粘包）</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:241"></a> <code>handleFrames</code></td></tr>
+    <tr><td>心跳</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:424"></a> <code>heartbeat</code></td></tr>
+    <tr><td>连接状态机、超时</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:50"></a> <code>Connection</code></td></tr>
+    <tr><td>客户端怎么连服务器</td><td><a class="src-link" data-src="client/src/net/GameClient.ts:60"></a> <code>new WebSocket(url)</code></td></tr>
+  </table>
+</section>
+
+<section class="chapter" id="ch1" data-num="1" data-title="读网络代码必备的 C++" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 1 章</span>读网络代码必备的 C++ <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">刷题时你用的 C++ 大概是 <code>int</code>、<code>vector</code>、<code>for</code> 循环和函数。网络代码要和「字节」「内存」直接打交道，会多出一批语法。这一章只讲读懂网络代码必需的部分，每个都配一个最短的例子。</p>
+
+  <h3>1.1 一切数据都是字节</h3>
+  <p>计算机内存和网络线路里流动的，归根到底只有一种东西：<strong>字节（byte）</strong>。</p>
+  <ul>
+    <li>1 个<strong>位（bit）</strong>就是一个 0 或 1。</li>
+    <li>8 个位组成 1 个<strong>字节</strong>。一个字节能表示 2<sup>8</sup> = 256 种值，也就是 0～255。</li>
+    <li>文字、数字、图片、你的游戏消息，发到网上之前都要变成一串字节。</li>
+  </ul>
+
+  <h4>为什么到处都是 0x 开头的数？</h4>
+  <p><code>0x</code> 开头表示<strong>十六进制</strong>。十六进制用 0～9 和 A～F 表示 0～15。它在网络代码里特别常见，原因很简单：<strong>1 个十六进制位正好等于 4 个二进制位，所以 1 个字节正好写成 2 个十六进制位</strong>。</p>
+  <table>
+    <tr><th>十进制</th><th>二进制（8 位）</th><th>十六进制</th><th>说明</th></tr>
+    <tr><td>0</td><td><code>0000 0000</code></td><td><code>0x00</code></td><td>最小的字节</td></tr>
+    <tr><td>15</td><td><code>0000 1111</code></td><td><code>0x0F</code></td><td>低 4 位全是 1</td></tr>
+    <tr><td>127</td><td><code>0111 1111</code></td><td><code>0x7F</code></td><td>低 7 位全是 1</td></tr>
+    <tr><td>128</td><td><code>1000 0000</code></td><td><code>0x80</code></td><td>只有最高位是 1</td></tr>
+    <tr><td>255</td><td><code>1111 1111</code></td><td><code>0xFF</code></td><td>最大的字节</td></tr>
+  </table>
+  <p>看二进制时，一个十六进制位对应 4 个二进制位：<code>0x8</code> = <code>1000</code>，<code>0xF</code> = <code>1111</code>，所以 <code>0x8F</code> 就是 <code>1000 1111</code>。练几次就能一眼看出来。</p>
+
+  <h3>1.2 整数类型：为什么不只用 int</h3>
+  <p>刷题时 <code>int</code> 和 <code>long long</code> 基本够用。但网络协议会精确规定「这个字段占 1 个字节」「那个字段占 2 个字节」，所以网络代码喜欢用<strong>写明了位数的类型</strong>：</p>
+  <table>
+    <tr><th>类型</th><th>占几个字节</th><th>能存的范围</th><th>网络代码里常用来存</th></tr>
+    <tr><td><code>uint8_t</code></td><td>1</td><td>0 ～ 255</td><td>一个原始字节、操作码</td></tr>
+    <tr><td><code>uint16_t</code></td><td>2</td><td>0 ～ 65535</td><td>端口号、关闭码</td></tr>
+    <tr><td><code>uint32_t</code></td><td>4</td><td>0 ～ 约 42 亿</td><td>IPv4 地址、长度</td></tr>
+    <tr><td><code>uint64_t</code></td><td>8</td><td>0 ～ 约 1.8×10<sup>19</sup></td><td>大长度、连接编号</td></tr>
+    <tr><td><code>int8_t</code> / <code>int16_t</code> …</td><td>同上</td><td>可以是负数</td><td>很少用</td></tr>
+    <tr><td><code>size_t</code></td><td>64 位系统上是 8</td><td>非负</td><td>「大小」「长度」「下标」，<code>vector.size()</code> 返回的就是它</td></tr>
+    <tr><td><code>char</code></td><td>1</td><td>看平台，可能是 -128～127</td><td>字符串里的一个字节</td></tr>
+  </table>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：怎么读类型名</div>
+    <p><code>uint8_t</code> 拆开读：<strong>u</strong>（unsigned，无符号，不能是负数）+ <strong>int</strong>（整数）+ <strong>8</strong>（8 位）+ <strong>_t</strong>（type，表示这是个类型名）。所以 <code>int32_t</code> 就是「有符号的 32 位整数」。</p>
+    <p>使用前需要 <code>#include &lt;cstdint&gt;</code>。</p>
+  </div>
+  <div class="box danger"><div class="box-title">常见坑：char 可能是负数</div>
+    <p>在 Windows 和大多数 Linux 电脑上，<code>char</code> 是<strong>有符号</strong>的，范围是 -128～127。所以字节 <code>0x80</code>（128）存进 <code>char</code> 后，读出来会变成 <strong>-128</strong>。如果你拿它去做比较或位运算，结果就错了。</p>
+    <p>这就是为什么网络代码在处理原始字节时，几乎总是先转成 <code>uint8_t</code>（无符号）再操作。你项目里的帧解析就是这么做的：<a class="src-link" data-src="server/src/net/websocket_server.cpp:246"></a>。</p>
+  </div>
+
+  <h4>using：给类型起个别名</h4>
+  <pre><code class="cpp">using ConnId = uint64_t;   // 以后写 ConnId，就等于写 uint64_t
+using socket_t = int;      // 在 Linux 上，socket 其实就是一个 int</code></pre>
+  <p>起别名的好处是<strong>让代码说人话</strong>：看到 <code>ConnId id</code> 就知道它是「连接编号」，而不只是「某个整数」。刷题时你可能用过 <code>typedef long long ll;</code>，<code>using</code> 是它的现代写法。</p>
+
+  <h3>1.3 位运算：从一个字节里取出某几位</h3>
+  <p>网络协议为了省空间，经常把好几个信息<strong>挤在同一个字节里</strong>。比如 WebSocket 帧的第一个字节：最高 1 位表示「是不是最后一片」，最低 4 位表示「消息类型」。要把它们分别取出来，就要用位运算。</p>
+  <table>
+    <tr><th>运算</th><th>写法</th><th>规则</th><th>在网络代码里的用途</th></tr>
+    <tr><td>与</td><td><code>a &amp; b</code></td><td>两位都是 1 才得 1</td><td><strong>取出某几位</strong>（其他位清零）</td></tr>
+    <tr><td>或</td><td><code>a | b</code></td><td>有一位是 1 就得 1</td><td><strong>把某几位设成 1</strong>、把几部分拼起来</td></tr>
+    <tr><td>异或</td><td><code>a ^ b</code></td><td>两位不同才得 1</td><td>WebSocket 掩码加解密（异或两次等于没变）</td></tr>
+    <tr><td>取反</td><td><code>~a</code></td><td>0 变 1，1 变 0</td><td>清除某几位时配合 &amp; 使用</td></tr>
+    <tr><td>左移</td><td><code>a &lt;&lt; n</code></td><td>整体往左挪 n 位，右边补 0</td><td>把字节拼成大整数</td></tr>
+    <tr><td>右移</td><td><code>a &gt;&gt; n</code></td><td>整体往右挪 n 位</td><td>把大整数拆成字节</td></tr>
+  </table>
+  <p>最常用的套路就两个：</p>
+  <pre><code class="cpp">uint8_t b = 0x81;            // 1000 0001
+bool fin    = b &amp; 0x80;      // 0x80 = 1000 0000，只留最高位 → 结果非 0，fin = true
+uint8_t op  = b &amp; 0x0F;      // 0x0F = 0000 1111，只留低 4 位 → op = 1
+
+uint16_t port = 3000;        // 0x0BB8
+uint8_t high = (port &gt;&gt; 8) &amp; 0xFF;   // 拆出高字节 0x0B
+uint8_t low  = port &amp; 0xFF;          // 拆出低字节 0xB8
+uint16_t back = (high &lt;&lt; 8) | low;   // 再拼回去 0x0BB8</code></pre>
+  <p>这里的 <code>0x80</code>、<code>0x0F</code>、<code>0xFF</code> 叫<strong>掩码（mask）</strong>：像一块挖了洞的纸板盖在字节上，只有洞下面的位能露出来。</p>
+
+  <div class="demo" id="demo-bits">
+    <div class="demo-title">位运算计算器</div>
+    <div class="controls">
+      <label>a = <input type="number" id="bits-a" min="0" max="255" value="129" style="width:80px"></label>
+      <label>b = <input type="number" id="bits-b" min="0" max="255" value="15" style="width:80px"></label>
+      <label>移位 n = <input type="number" id="bits-n" min="0" max="7" value="4" style="width:60px"></label>
+      <span class="muted" style="font-size:13px">（a、b 取 0～255，也就是一个字节）</span>
+    </div>
+    <div id="bits-out"></div>
+  </div>
+
+  <h3>1.4 内存、地址、指针和引用</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>把内存想成一条很长的街，每个字节是一间房子，每间房子有一个门牌号，这个门牌号就是<strong>地址</strong>。变量就是住在某几间房子里的数据。</p>
+    <p><strong>指针</strong>就是一张写着门牌号的纸条。你把纸条给别人，别人就能找到那间房子，去看甚至改里面的东西，而不需要把整个房子搬过去。</p>
+  </div>
+  <pre><code class="cpp">int hp = 100;        // 一个变量，住在内存某处
+int* p = &amp;hp;        // &amp;hp：取 hp 的地址；int*：「指向 int 的指针」类型
+*p = 80;             // *p：顺着地址找到那个变量，把它改成 80
+// 现在 hp == 80</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：* 和 &amp; 的三种意思</div>
+    <p>这两个符号在不同位置意思不同，这是新手最晕的地方：</p>
+    <table>
+      <tr><th>写法</th><th>出现在哪</th><th>意思</th></tr>
+      <tr><td><code>int* p</code></td><td>声明变量/参数时，跟在类型后面</td><td>p 是一个指针，指向 int</td></tr>
+      <tr><td><code>*p</code></td><td>表达式里，放在指针前面</td><td>解引用：取出 p 指向的那个东西</td></tr>
+      <tr><td><code>&amp;hp</code></td><td>表达式里，放在变量前面</td><td>取地址：得到 hp 的门牌号</td></tr>
+      <tr><td><code>int&amp; r = hp</code></td><td>声明变量/参数时，跟在类型后面</td><td>r 是 hp 的<strong>引用</strong>（别名）</td></tr>
+      <tr><td><code>a &amp; b</code></td><td>两个值中间</td><td>按位与（上一节）</td></tr>
+    </table>
+  </div>
+
+  <h4>数组和缓冲区：一段连续的房子</h4>
+  <p>网络代码里最常见的东西叫<strong>缓冲区（buffer，常缩写成 buf）</strong>，就是一段用来临时存放字节的连续内存：</p>
+  <pre><code class="cpp">char buf[16 * 1024];                        // 一块 16KB 的缓冲区，在栈上
+long n = recv(sock, buf, sizeof buf, 0);    // 让操作系统把收到的字节写进 buf，最多写满
+// 返回值 n 告诉你实际写了多少个字节</code></pre>
+  <p>注意 <code>recv</code> 的参数：它要的是<strong>「从哪里开始写」（指针 buf）+「最多写多少」（sizeof buf）</strong>。这是 C 语言风格接口的通用套路：<strong>传一块内存，永远是「指针 + 长度」成对出现</strong>，因为光给一个指针，函数不知道这块内存有多大。</p>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：数组名就是指针，sizeof 是大小</div>
+    <p>把数组 <code>buf</code> 传给函数时，它会自动变成指向第一个元素的指针 <code>char*</code>。<code>sizeof buf</code> 在编译时算出数组占多少字节（这里是 16384）。<code>sizeof</code> 后面跟变量名时可以不加括号。</p>
+  </div>
+
+  <h4>引用：不复制，直接用原来那个</h4>
+  <pre><code class="cpp">void heal(int&amp; x) { x += 10; }      // 参数是引用：x 就是调用者传进来的那个变量本身
+void heal2(int x)  { x += 10; }     // 参数是值：x 是一份复制品，改了不影响外面
+
+int hp = 50;
+heal(hp);    // hp 变成 60
+heal2(hp);   // hp 还是 60</code></pre>
+  <p>在服务端代码里，你会看到大量 <code>Connection&amp; c</code> 这样的参数。原因有两个：<strong>一是不想复制</strong>（一个连接对象里有好几个缓冲区，复制很浪费）；<strong>二是要修改原来的对象</strong>（比如往连接的发送缓冲区里加数据）。</p>
+  <p>还有一种常见写法叫<strong>输出参数</strong>：函数用返回值表示成功或失败，用引用参数把额外信息「带出来」。</p>
+  <pre><code class="cpp">socket_t listenTcp(uint16_t port, std::string&amp; error);
+// 调用：
+std::string err;
+socket_t s = listenTcp(3000, err);
+if (s == kInvalidSocket) printf("失败原因：%s\n", err.c_str());   // err 被函数填上了</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：const 引用</div>
+    <p><code>const std::string&amp; s</code> 意思是「借你看，但你不许改」。既不复制，又保证安全。读函数签名时看到 <code>const X&amp;</code> 就可以理解成「只读地传进来」。</p>
+  </div>
+
+  <h3>1.5 std::string 当字节缓冲区用</h3>
+  <p>在你的项目里，<code>std::string</code> 不光用来存文字，还被当作「可以自动变长的字节缓冲区」。它可以存任何字节（包括 0），而且会自己管理内存。下面这几个操作在网络代码里反复出现：</p>
+  <table>
+    <tr><th>写法</th><th>作用</th></tr>
+    <tr><td><code>s.append(buf, n)</code></td><td>把 buf 开头的 n 个字节追加到 s 末尾</td></tr>
+    <tr><td><code>s += x</code></td><td>追加一个字符或一个字符串</td></tr>
+    <tr><td><code>s.erase(0, n)</code></td><td>删掉开头的 n 个字节（已经处理完的数据）</td></tr>
+    <tr><td><code>s.size()</code></td><td>当前有多少字节</td></tr>
+    <tr><td><code>s.data()</code></td><td>拿到指向第一个字节的指针（给 C 风格接口用）</td></tr>
+    <tr><td><code>s.find("\r\n")</code></td><td>找子串第一次出现的位置，找不到返回 <code>std::string::npos</code></td></tr>
+    <tr><td><code>s.substr(pos, len)</code></td><td>截取一段</td></tr>
+  </table>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：npos 是什么</div>
+    <p><code>std::string::npos</code> 是一个特殊值（<code>size_t</code> 能表示的最大数），意思是「没找到」。所以 <code>if (pos == std::string::npos)</code> 就是「如果没找到」。作用和刷题时 <code>find</code> 返回 <code>-1</code> 的约定一样。</p>
+  </div>
+  <h4>std::string_view：只看不拷贝</h4>
+  <p><code>std::string_view</code> 是一扇「窗户」，透过它看一段已经存在的字符串，<strong>本身不存数据</strong>，只记录「从哪开始、有多长」。截取子串时不需要复制，所以很快。</p>
+  <pre><code class="cpp">std::string req = "GET /ws HTTP/1.1";
+std::string_view v(req);
+std::string_view method = v.substr(0, 3);    // "GET"，没有发生复制，只是一扇更小的窗户</code></pre>
+  <div class="box danger"><div class="box-title">常见坑</div><p>窗户后面的房子拆了，窗户就看到垃圾了。如果原来的 <code>std::string</code> 被销毁或修改了，之前的 <code>string_view</code> 就失效了，再用就会出错。所以 <code>string_view</code> 一般只在函数内部临时用。</p></div>
+
+  <h3>1.6 类型转换：static_cast 和 reinterpret_cast</h3>
+  <p>网络代码里会经常看到这两个长长的单词，它们都是「把一个值当成另一种类型」：</p>
+  <table>
+    <tr><th>写法</th><th>意思</th><th>比喻</th></tr>
+    <tr><td><code>static_cast&lt;T&gt;(x)</code></td><td>合理的数值转换，比如 <code>long</code> 转 <code>size_t</code>、<code>int</code> 转 <code>char</code></td><td>把 3.7 元四舍五入成 4 元：值变了形式，意思没变</td></tr>
+    <tr><td><code>reinterpret_cast&lt;T&gt;(p)</code></td><td>把一块内存<strong>原封不动</strong>地当成另一种类型来看（通常是指针之间转换）</td><td>同一张纸，换一副眼镜看：内容一点没变，只是解读方式变了</td></tr>
+  </table>
+  <pre><code class="cpp">long n = recv(...);
+c.in.append(buf, static_cast&lt;size_t&gt;(n));   // n 已经确认 &gt; 0，转成 size_t 是安全的
+
+// in 里存的是 char（可能是负数），换成 uint8_t 的眼镜来看同一块内存
+const uint8_t* p = reinterpret_cast&lt;const uint8_t*&gt;(c.in.data());
+uint8_t first = p[0];   // 现在 0x81 读出来就是 129，而不是 -127</code></pre>
+  <p>你可能还见过 C 语言风格的转换 <code>(int)x</code>，它能做上面所有事情，但看不出是哪一种，所以 C++ 代码里推荐用带名字的写法。</p>
+
+  <h3>1.7 读服务端代码要认识的其他语法</h3>
+  <h4>struct / class：把相关的数据打包</h4>
+  <pre><code class="cpp">struct Connection {
+  ConnId id = 0;              // 成员变量，可以直接写默认值
+  socket_t sock = kInvalidSocket;
+  std::string in;             // 收到但还没处理的字节
+  std::string out;            // 准备发出但还没发完的字节
+};
+
+Connection c;
+c.id = 5;                     // 用 . 访问成员
+Connection* pc = &amp;c;
+pc-&gt;id = 6;                   // 通过指针访问成员用 -&gt;，等于 (*pc).id</code></pre>
+  <p><code>struct</code> 和 <code>class</code> 几乎一样，唯一区别是默认的访问权限：<code>struct</code> 的成员默认谁都能访问（public），<code>class</code> 默认只有自己能访问（private）。习惯上纯数据用 <code>struct</code>，有很多函数的用 <code>class</code>。</p>
+
+  <h4>成员函数和 :: 作用域</h4>
+  <pre><code class="cpp">class WebSocketServer {
+ public:
+  void poll(int timeoutMs);        // 在 .hpp 头文件里声明：「我有这个函数」
+ private:
+  std::string path_;               // 名字末尾的下划线：约定表示「这是成员变量」
+};
+
+void WebSocketServer::poll(int timeoutMs) {   // 在 .cpp 里实现。:: 读作「的」
+  // ... 这里可以直接用 path_
+}</code></pre>
+  <p><code>::</code> 是「作用域」符号，<code>WebSocketServer::poll</code> 读作「WebSocketServer 的 poll 函数」，<code>std::string</code> 读作「std 名字空间里的 string」。<code>namespace net { ... }</code> 就是把一批代码放进叫 net 的「姓氏」里，避免和别人重名。</p>
+
+  <h4>enum 和 enum class：给数字起名字</h4>
+  <pre><code class="cpp">enum Opcode : uint8_t { kText = 0x1, kClose = 0x8, kPing = 0x9 };   // 可以直接当数字用
+enum class State { Handshake, Open, Closing, Dropped };             // 必须写 State::Open
+if (c.state == State::Open) { ... }</code></pre>
+
+  <h4>auto 和范围 for 循环</h4>
+  <pre><code class="cpp">auto x = 3.5;                          // 让编译器自己推断类型，这里是 double
+for (auto&amp; [id, c] : conns_) { ... }   // 遍历 map，每次拿到一对 (键, 值)，分别叫 id 和 c</code></pre>
+  <p>第二行叫<strong>结构化绑定</strong>，等价于刷题时的 <code>for (auto&amp; kv : mp) { auto id = kv.first; auto c = kv.second; }</code>，只是写起来更短。加 <code>&amp;</code> 表示不复制、直接引用 map 里那一项。</p>
+
+  <h4>lambda：写在函数里面的小函数</h4>
+  <pre><code class="cpp">auto reject = [&amp;](std::string_view status) {   // [&amp;]：可以直接使用外面的变量
+  c.out += "HTTP/1.1 ";
+  c.out += status;
+};
+reject("404 Not Found");</code></pre>
+  <p>你刷题时可能在 <code>sort</code> 里写过 <code>[](int a, int b){ return a &lt; b; }</code>，那就是 lambda。方括号里写「要用外面的哪些变量」，<code>[&amp;]</code> 表示外面的变量全部按引用使用。</p>
+
+  <h4>constexpr：编译时就确定的常量</h4>
+  <pre><code class="cpp">constexpr size_t kMaxMessage = 64 * 1024;   // 名字以 k 开头：约定表示「常量」</code></pre>
+
+  <h4>智能指针 unique_ptr：自动释放的指针</h4>
+  <pre><code class="cpp">auto c = std::make_unique&lt;Connection&gt;();   // 在堆上创建一个 Connection
+c-&gt;id = 1;
+// 不需要 delete：c 离开作用域、或者被从容器里删掉时，Connection 会自动释放</code></pre>
+  <p>在 C 语言和老式 C++ 里，<code>new</code> 出来的东西必须手动 <code>delete</code>，忘了就<strong>内存泄漏</strong>（服务器一直跑，内存越占越多，最后崩溃）。智能指针让释放变成自动的，这个思想叫 <strong>RAII</strong>（资源获取即初始化）：<strong>把资源的生命周期绑在一个对象上，对象销毁时资源自动释放</strong>。这是 C++ 面试的高频题。</p>
+
+  <h4>头文件 .hpp 和源文件 .cpp</h4>
+  <p>刷题时所有代码都写在一个文件里。工程项目会把每个模块拆成两个文件：</p>
+  <ul>
+    <li><code>.hpp</code>（头文件）：只写「有哪些函数、类长什么样」，相当于目录。</li>
+    <li><code>.cpp</code>（源文件）：写函数的具体实现。</li>
+    <li>其他文件想用这个模块，就 <code>#include "websocket_server.hpp"</code>，只看目录就够了。</li>
+    <li>头文件开头的 <code>#pragma once</code> 是说「这个文件被 include 多次时只算一次」。</li>
+  </ul>
+
+  <h4>virtual：接口和回调</h4>
+  <pre><code class="cpp">class WebSocketHandler {               // 一个「接口」：只规定有哪些函数，不写实现
+ public:
+  virtual void onMessage(ConnId id, std::string_view text) = 0;   // = 0：必须由子类实现
+};
+class GameServer : public WebSocketHandler {   // GameServer 实现了这个接口
+ public:
+  void onMessage(ConnId id, std::string_view text) override { /* 处理游戏消息 */ }
+};</code></pre>
+  <p>网络层收到消息时调用 <code>handler_-&gt;onMessage(...)</code>，它不需要知道 handler 背后是什么游戏，只知道「这个对象有 onMessage 函数」。这样网络层和游戏层就分开了，网络层的代码可以拿去给别的项目用。</p>
+
+  <h3>1.8 变量名词典</h3>
+  <p>网络代码里的变量名大量使用缩写，这些缩写在整个行业里都通用。看不懂变量名时来这里查：</p>
+  <table class="vocab">
+    <tr><th>缩写</th><th>全称</th><th>意思</th></tr>
+    <tr><td>fd</td><td>file descriptor</td><td>文件描述符。Linux 用一个整数代表一个打开的文件或 socket，就是它（第 4 章）</td></tr>
+    <tr><td>fds</td><td>fd 的复数</td><td>一组文件描述符，poll 用的数组</td></tr>
+    <tr><td>s / sock</td><td>socket</td><td>一个 socket</td></tr>
+    <tr><td>listener / lfd</td><td>listen fd</td><td>监听用的 socket，只负责接新连接</td></tr>
+    <tr><td>conn / c</td><td>connection</td><td>一个连接（对象）</td></tr>
+    <tr><td>buf</td><td>buffer</td><td>缓冲区，临时放字节的内存</td></tr>
+    <tr><td>in / out</td><td>input / output buffer</td><td>收到还没处理的数据 / 准备发出还没发完的数据</td></tr>
+    <tr><td>n</td><td>number</td><td>通常是「实际读到/写出了多少字节」</td></tr>
+    <tr><td>len / size</td><td>length</td><td>长度（字节数）</td></tr>
+    <tr><td>avail</td><td>available</td><td>当前可用（还剩多少）的字节数</td></tr>
+    <tr><td>pos / off</td><td>position / offset</td><td>当前处理到哪个位置 / 偏移量</td></tr>
+    <tr><td>p</td><td>pointer</td><td>一个指针，通常指向正在解析的数据</td></tr>
+    <tr><td>rc / ret</td><td>return code</td><td>函数的返回值，常用来判断成功失败</td></tr>
+    <tr><td>err / errno</td><td>error number</td><td>错误码。<code>errno</code> 是系统自带的全局变量，记录上一次系统调用失败的原因</td></tr>
+    <tr><td>addr</td><td>address</td><td>网络地址（IP + 端口）</td></tr>
+    <tr><td>msg</td><td>message</td><td>一条消息</td></tr>
+    <tr><td>payload</td><td>有效载荷</td><td>一个数据包里真正有用的内容（去掉各种头之后）</td></tr>
+    <tr><td>header / hdr</td><td>头部</td><td>数据包开头描述「后面是什么」的那几个字节</td></tr>
+    <tr><td>opcode / op</td><td>operation code</td><td>操作码，表示消息类型</td></tr>
+    <tr><td>fin</td><td>final</td><td>是否是最后一片</td></tr>
+    <tr><td>revents</td><td>returned events</td><td>poll 返回后告诉你「实际发生了什么事件」</td></tr>
+    <tr><td>eol</td><td>end of line</td><td>行尾的位置</td></tr>
+    <tr><td>sp1 / sp2</td><td>space 1 / 2</td><td>第 1、2 个空格的位置</td></tr>
+    <tr><td>it</td><td>iterator</td><td>迭代器，在 STL 容器里指向某个元素</td></tr>
+    <tr><td>cb</td><td>callback</td><td>回调函数</td></tr>
+    <tr><td>ctx</td><td>context</td><td>上下文，干活需要的一堆相关信息</td></tr>
+    <tr><td>dt</td><td>delta time</td><td>两帧之间经过的时间（秒）</td></tr>
+    <tr><td>tick</td><td>滴答</td><td>游戏逻辑更新一次（第 10 章）</td></tr>
+    <tr><td>ws</td><td>WebSocket</td><td>WebSocket 服务器或连接</td></tr>
+    <tr><td>tmp</td><td>temporary</td><td>临时变量</td></tr>
+    <tr><td>kXxx</td><td>constant</td><td>以小写 k 开头的名字是<strong>常量</strong>，例如 <code>kMaxMessage</code>（Google C++ 风格）</td></tr>
+    <tr><td>xxx_</td><td>member</td><td>以下划线结尾的名字是<strong>类的成员变量</strong>，例如 <code>conns_</code></td></tr>
+    <tr><td>Xxx_t</td><td>type</td><td>以 _t 结尾的是<strong>类型名</strong>，例如 <code>size_t</code>、<code>socket_t</code></td></tr>
+  </table>
+
+  <details class="quiz"><summary><code>uint8_t x = 0xC5;</code> 那么 <code>x &amp; 0x0F</code>、<code>x &gt;&gt; 4</code> 分别等于多少？</summary>
+    <p>0xC5 = 1100 0101。<code>x &amp; 0x0F</code> 只留低 4 位 = 0101 = <strong>5</strong>；<code>x &gt;&gt; 4</code> 把高 4 位挪下来 = 1100 = <strong>12</strong>（0xC）。也就是说，十六进制的两个位正好被拆开了。</p>
+  </details>
+  <details class="quiz"><summary>为什么 recv 的参数是 <code>(char* buf, size_t size)</code> 两个，而不是只传一个 buf？</summary>
+    <p>因为指针只记录「从哪开始」，不记录「有多长」。操作系统需要知道最多能往里写多少字节，否则会写出界、破坏别的内存（这叫缓冲区溢出，是很严重的安全漏洞）。</p>
+  </details>
+  <details class="quiz"><summary><code>void f(Connection c)</code> 和 <code>void f(Connection&amp; c)</code> 有什么区别？服务端代码为什么用后者？</summary>
+    <p>前者会把整个 Connection（包括里面的缓冲区）复制一份，函数里改的是复制品，外面的连接不会变；后者直接操作原来的连接。服务端既要避免复制的开销，又需要修改连接状态，所以用引用。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch2" data-num="2" data-title="数据是怎么送到的：IP、端口、分层" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 2 章</span>数据是怎么送到的：IP、端口、分层 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">在讲 Socket 之前，先搞清楚一条消息从你的电脑到服务器，路上发生了什么。这一章没有代码，只有概念，但后面每一章都建立在它上面。</p>
+
+  <h3>2.1 寄快递：网络通信的整体比喻</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>你要给住在大厦里的朋友寄一个快递：</p>
+    <ul>
+      <li>你得知道<strong>大厦的地址</strong>（哪栋楼）→ 这就是 <strong>IP 地址</strong>，表示网络上的哪台电脑。</li>
+      <li>还得知道<strong>房间号</strong>（这栋楼里找谁）→ 这就是<strong>端口号</strong>，表示这台电脑上的哪个程序。</li>
+      <li>你把东西装进盒子，快递员贴上面单，运输公司再装进集装箱……每一层都只关心自己那一层的事 → 这就是<strong>分层</strong>。</li>
+    </ul>
+  </div>
+
+  <h3>2.2 IP 地址：找到那台电脑</h3>
+  <ul>
+    <li><strong>IPv4</strong> 地址长这样：<code>192.168.1.23</code>，4 个 0～255 的数，一共 4 个字节（所以用 <code>uint32_t</code> 就能存下）。</li>
+    <li><strong>IPv6</strong> 地址长这样：<code>2408:8207:1234::5</code>，16 个字节，因为 IPv4 的 42 亿个地址不够用了。</li>
+    <li><code>127.0.0.1</code>（IPv6 写成 <code>::1</code>）是特殊地址，<strong>永远指本机</strong>，名字叫 <code>localhost</code>。你在自己电脑上开服务端、自己连自己，用的就是它。</li>
+    <li><code>192.168.x.x</code>、<code>10.x.x.x</code> 是<strong>局域网地址</strong>，只在你家或公司内部有效。</li>
+    <li><code>0.0.0.0</code>（IPv6 写成 <code>::</code>）在服务端监听时表示「本机所有网卡」，也就是局域网里的其他设备也能连进来。</li>
+  </ul>
+  <h4>域名和 DNS</h4>
+  <p>IP 地址不好记，所以有了<strong>域名</strong>，比如 <code>www.bilibili.com</code>。浏览器访问域名前，会先问 <strong>DNS 服务器</strong>：「这个名字对应哪个 IP？」拿到 IP 后才真正去连接。DNS 就是网络世界的通讯录。</p>
+
+  <h3>2.3 端口：找到那个程序</h3>
+  <p>一台电脑上同时跑着浏览器、微信、游戏服务端……数据到了这台电脑，交给谁？靠<strong>端口号</strong>区分。端口号是 0～65535 的整数（所以是 <code>uint16_t</code>）。</p>
+  <table>
+    <tr><th>端口</th><th>谁在用</th></tr>
+    <tr><td>80</td><td>HTTP 网站</td></tr>
+    <tr><td>443</td><td>HTTPS 网站</td></tr>
+    <tr><td>3306</td><td>MySQL 数据库</td></tr>
+    <tr><td>6379</td><td>Redis</td></tr>
+    <tr><td>3000</td><td>你的荒野求生服务端</td></tr>
+    <tr><td>5173</td><td>你的客户端开发服务器（Vite）</td></tr>
+  </table>
+  <p>一个端口同一时间只能被一个程序「占住」用来监听。启动服务端时如果报错「端口被占用」，就是已经有程序（通常是上次没关掉的服务端）在用 3000 了。</p>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p><strong>IP 找电脑，端口找程序。</strong>一个网络连接由 4 个值唯一确定：<code>(客户端 IP, 客户端端口, 服务端 IP, 服务端端口)</code>，叫<strong>四元组</strong>。所以服务端虽然只用 3000 一个端口，却可以同时和成千上万个客户端连接：每个客户端的 IP 或端口不同，四元组就不同。</p>
+  </div>
+
+  <h3>2.4 分层：每一层只管自己的事</h3>
+  <p>网络通信要解决的问题太多了：电信号怎么传、怎么找到对方、丢了怎么办、内容是什么格式……如果一个程序全管，会复杂到没法写。所以人们把它拆成了几层，<strong>每一层只和上下两层打交道</strong>。最常用的是 TCP/IP 四层模型：</p>
+  <table>
+    <tr><th style="width:110px">层</th><th>负责什么</th><th>代表协议</th><th>快递比喻</th></tr>
+    <tr><td><strong>应用层</strong></td><td>消息内容是什么意思</td><td>HTTP、WebSocket、你的游戏 JSON 消息</td><td>信的内容</td></tr>
+    <tr><td><strong>传输层</strong></td><td>交给哪个程序（端口）；要不要保证不丢不乱</td><td><strong>TCP</strong>、<strong>UDP</strong></td><td>房间号 + 是否挂号信</td></tr>
+    <tr><td><strong>网络层</strong></td><td>交给哪台电脑（IP），一路怎么转发</td><td>IP</td><td>大厦地址 + 全国物流路线</td></tr>
+    <tr><td><strong>链路层</strong></td><td>在一根网线或一段 WiFi 上怎么传</td><td>以太网、WiFi</td><td>每一段路上的货车</td></tr>
+  </table>
+  <p>你可能还听过 <strong>OSI 七层模型</strong>，它是把四层模型拆得更细的教科书版本，面试偶尔会问各层名字，知道它和四层模型是对应的就行。</p>
+  <p><strong>服务端程序员主要工作在应用层</strong>，通过 Socket 使用传输层。下面三层由操作系统和网卡负责，你基本不用管。</p>
+
+  <h4>封装：一层套一层</h4>
+  <p>发送数据时，每往下走一层，就在外面加一个<strong>头部（header）</strong>，写上这一层需要的信息；接收方每往上走一层，就拆掉一个头。点下面的按钮看一条游戏消息是怎么被包起来、又怎么被拆开的。</p>
+  <div class="demo" id="demo-encap">
+    <div class="demo-title">一条消息的封装与拆封</div>
+    <div class="controls">
+      <button type="button" class="primary nx">下一步</button>
+      <button type="button" class="pv">上一步</button>
+      <button type="button" class="rs">重来</button>
+      <span class="muted cnt" style="font-size:13px"></span>
+    </div>
+    <div class="layers"><div data-l="0">应用层</div><div data-l="1">传输层 TCP</div><div data-l="2">网络层 IP</div><div data-l="3">链路层</div></div>
+    <div class="packet"></div>
+    <div class="explain"></div>
+  </div>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>每一层的头部只给<strong>对面同一层</strong>看。TCP 头里的端口号只有对方的 TCP 层关心，IP 头里的地址只有路由器和对方的 IP 层关心。所以写服务端时，你只需要关心最里面那层「数据」的格式，也就是<strong>应用层协议</strong>。</p>
+  </div>
+
+  <div class="video" data-bv="BV1c4411d7jb" data-title="计算机网络微课堂（湖科大教书匠）" data-desc="B 站最受欢迎的计算机网络入门课，动画做得非常清楚。这是整个系列的入口，第 1 章讲分层和体系结构，可以先看「计算机网络体系结构」那几集。"></div>
+
+  <details class="quiz"><summary>为什么服务端只开了 3000 一个端口，却能同时和 100 个玩家通信？</summary>
+    <p>一个连接由四元组（客户端 IP、客户端端口、服务端 IP、服务端端口）确定。100 个玩家的客户端 IP 或端口各不相同，所以是 100 个不同的连接，操作系统能把数据分别交给对应的 socket。</p>
+  </details>
+  <details class="quiz"><summary>在自己电脑上用 <code>ws://localhost:3000/ws</code> 能连上服务端，但室友用这个地址连不上，为什么？应该用什么地址？</summary>
+    <p>localhost 永远指「自己这台电脑」，室友访问 localhost 是在连他自己的电脑。室友应该用你电脑的局域网 IP，比如 <code>ws://192.168.1.23:3000/ws</code>（可以在命令行运行 <code>ipconfig</code> 查看）。另外服务端要监听所有网卡（你的项目监听的就是 <code>::</code>，可以），并且 Windows 防火墙要放行。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch3" data-num="3" data-title="TCP 与 UDP" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 3 章</span>TCP 与 UDP <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">传输层有两个主角。TCP 是「打电话」，先接通、再说话、保证对方一个字都不漏；UDP 是「发短信」，发出去就不管了。这一章是面试问得最多的内容。</p>
+
+  <h3>3.1 网络本身是不可靠的</h3>
+  <p>底层的 IP 网络只负责「尽力送」，不做任何保证。数据被切成一个个<strong>包（packet）</strong>发出去，每个包可能：</p>
+  <ul>
+    <li><strong>丢失</strong>：路由器太忙直接扔掉了，WiFi 信号不好没收到。</li>
+    <li><strong>乱序</strong>：先发的包走了一条绕远的路，后发的包反而先到。</li>
+    <li><strong>重复</strong>：某个包被重发了，结果两份都到了。</li>
+  </ul>
+  <p>TCP 和 UDP 就是在这个不可靠的网络上，给出两种不同的选择。</p>
+
+  <h3>3.2 TCP 和 UDP 的对比</h3>
+  <table>
+    <tr><th></th><th>TCP</th><th>UDP</th></tr>
+    <tr><td>比喻</td><td>打电话</td><td>发短信 / 寄明信片</td></tr>
+    <tr><td>是否要先建立连接</td><td>是，先「三次握手」</td><td>否，直接发</td></tr>
+    <tr><td>可靠性</td><td>保证<strong>不丢、不重、不乱序</strong></td><td>不保证，可能丢、可能乱</td></tr>
+    <tr><td>数据形式</td><td><strong>字节流</strong>：没有消息边界</td><td><strong>数据报</strong>：一次发送就是一个完整的包</td></tr>
+    <tr><td>速度</td><td>丢包时要等重传，延迟可能突然变大</td><td>快，没有等待</td></tr>
+    <tr><td>典型用途</td><td>网页、聊天、数据库、大多数游戏的登录和逻辑消息</td><td>视频通话、直播、射击/格斗游戏的实时位置同步</td></tr>
+  </table>
+  <p>你的荒野求生项目用的是 WebSocket，而 WebSocket 建立在 <strong>TCP</strong> 之上。浏览器里的网页没办法直接用 UDP，这也是网页游戏都用 WebSocket 的原因。</p>
+
+  <h3>3.3 TCP 怎么做到可靠：序号、确认、重传</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>你通过一个经常丢信的邮局给朋友寄一本 300 页的书，每次寄 10 页：</p>
+    <ol>
+      <li>给每封信<strong>编号</strong>（第 1～10 页、第 11～20 页……）→ 朋友收到后可以按编号排好顺序，重复的也能认出来扔掉。</li>
+      <li>朋友每收到一封就<strong>回信说「我已经收到第 20 页之前的了」</strong> → 这叫确认（ACK）。</li>
+      <li>你寄出一封信后开始计时，<strong>超过一段时间没收到确认，就重寄</strong> → 这叫超时重传。</li>
+    </ol>
+  </div>
+  <p>TCP 正是这么做的：</p>
+  <ul>
+    <li><strong>序号（seq）</strong>：每个字节都有编号，TCP 头里写着「这一包数据从第几个字节开始」。</li>
+    <li><strong>确认号（ack）</strong>：接收方回复「我已经连续收到第 N 个字节之前的所有数据，下一个想要第 N 个」。</li>
+    <li><strong>重传</strong>：发送方没按时收到确认，就重发。</li>
+    <li><strong>流量控制</strong>：接收方告诉发送方「我的缓冲区还剩多少空间」（窗口），发送方不会发得太快把对方撑爆。</li>
+    <li><strong>拥塞控制</strong>：发现网络堵了（丢包变多），就主动放慢速度。</li>
+  </ul>
+  <p>这些都由操作系统自动完成。<strong>你写服务端时完全看不到它们</strong>，你看到的只是「一根可靠的字节水管」，往这头写进去的字节，那头会按顺序、一个不少地读出来。</p>
+
+  <h3>3.4 三次握手：建立连接</h3>
+  <p>打电话前要先确认「对方能听见我、我也能听见对方」。TCP 用三个包完成这件事：</p>
+  <div class="demo" id="demo-tcp">
+    <div class="demo-title">TCP 连接的一生：握手 → 收发数据 → 挥手</div>
+  </div>
+  <h4>为什么是三次，不是两次？</h4>
+  <p>这是面试经典题。核心原因：<strong>双方都要确认「自己发的东西对方能收到」</strong>。</p>
+  <ul>
+    <li>第 1 次（SYN）：服务端知道了「客户端能发」。</li>
+    <li>第 2 次（SYN+ACK）：客户端知道了「服务端能收、也能发」。</li>
+    <li>第 3 次（ACK）：服务端知道了「客户端能收」。到这里双方都确认了来回都通。</li>
+  </ul>
+  <p>另一个原因是<strong>防止旧的连接请求造成混乱</strong>：如果网络里滞留了一个很久以前的 SYN 包，现在突然到达服务端，两次握手的话服务端会直接建立一个没人用的连接、白白占用资源；有了第三次，客户端不会对这个过期的请求回 ACK，连接就不会建立。</p>
+
+  <h3>3.5 四次挥手：断开连接</h3>
+  <p>TCP 连接是<strong>双向</strong>的，可以想成两根方向相反的水管。断开时<strong>每个方向要分别关闭</strong>，所以需要四个包：</p>
+  <ol>
+    <li>A 发 <strong>FIN</strong>：「我没有数据要发了」（关掉 A→B 这根管）。</li>
+    <li>B 回 <strong>ACK</strong>：「知道了」。但 B 可能还有数据没发完，可以继续发。</li>
+    <li>B 发完了，也发 <strong>FIN</strong>：「我也没数据了」（关掉 B→A 这根管）。</li>
+    <li>A 回 <strong>ACK</strong>。连接完全关闭。</li>
+  </ol>
+  <p>上面的动画里包含了完整的四次挥手，可以往后点着看。</p>
+
+  <h4>TIME_WAIT：主动关闭的一方要多等一会</h4>
+  <p>发出最后一个 ACK 的一方（主动关闭方）不会马上释放连接，而是进入 <strong>TIME_WAIT</strong> 状态，等大约 1～4 分钟。原因：</p>
+  <ul>
+    <li>万一最后那个 ACK 丢了，对方会重发 FIN，这时还得能回应。</li>
+    <li>让网络里这个连接残留的旧包都过期，避免干扰后来用同样端口的新连接。</li>
+  </ul>
+  <p>实际影响：服务端刚关掉立刻重启，有时会报「端口被占用」，就是因为还有处于 TIME_WAIT 的连接。解决办法是给监听 socket 设置 <code>SO_REUSEADDR</code> 选项。</p>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p><a class="src-link" data-src="server/src/net/platform.cpp:105"></a> 在 Linux 上设置了 <code>SO_REUSEADDR</code>，注释里写了原因。Windows 上这个选项的含义不同（会允许别的程序抢占端口），所以项目特意只在非 Windows 平台开启。</p>
+    <p>另外，<a class="src-link" data-src="server/src/net/websocket_server.cpp:370"></a> 的注释讲的是关闭时的另一个细节：要关连接时，项目先用 <code>shutdown</code> 只关「发送方向」（发出 FIN），而不是直接 <code>close</code>。因为如果对方还有数据在路上，直接 close 会让系统发出 <strong>RST</strong>（强制重置），对方可能连最后一条消息都收不到。</p>
+  </div>
+
+  <h3>3.6 FIN 和 RST：正常挂断与直接摔电话</h3>
+  <table>
+    <tr><th></th><th>FIN</th><th>RST</th></tr>
+    <tr><td>意思</td><td>「我发完了」，正常结束</td><td>「这个连接出错了，立刻作废」</td></tr>
+    <tr><td>对方 recv 看到</td><td>返回 0</td><td>返回 -1，错误是「连接被重置」（Connection reset）</td></tr>
+    <tr><td>什么时候出现</td><td>调用 close / shutdown</td><td>连接到没人监听的端口、进程崩溃、关闭时还有没读的数据</td></tr>
+  </table>
+
+  <h3>3.7 Nagle 算法和 TCP_NODELAY</h3>
+  <p>TCP 默认有个「攒一攒再发」的优化，叫 <strong>Nagle 算法</strong>：如果你发的数据很小，而前面还有数据没被确认，TCP 会先等一等，把多个小包合并成一个大包再发，以减少网络上小包的数量。</p>
+  <p>这对下载文件很好，但对游戏是灾难：玩家位置每秒同步 20 次，每次几十字节，被攒着不发会导致<strong>明显的延迟</strong>。所以游戏服务端几乎都会关掉它：</p>
+  <pre><code class="cpp">int on = 1;
+setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast&lt;const char*&gt;(&amp;on), sizeof on);</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：setsockopt 为什么要传指针和大小</div>
+    <p><code>setsockopt</code>（set socket option，设置 socket 选项）是一个通用接口，不同选项的值类型不同（有的是 int，有的是结构体）。所以它统一接收「指向值的指针 + 值的大小」，这正是 1.4 节说的「指针 + 长度」套路。<code>&amp;on</code> 取 on 的地址，<code>sizeof on</code> 是 4。<code>reinterpret_cast&lt;const char*&gt;</code> 是因为 Windows 版本的接口要求 <code>const char*</code> 类型。</p>
+  </div>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p><a class="src-link" data-src="server/src/net/websocket_server.cpp:133"></a>：每接受一个新连接，就关闭 Nagle 算法，注释写得很清楚：「位置同步这类小包立即发出」。</p>
+  </div>
+
+  <h3>3.8 游戏为什么有时用 UDP</h3>
+  <p>TCP 的可靠是有代价的：<strong>只要有一个包丢了，后面所有数据都要等它重传成功才能交给程序</strong>（因为 TCP 保证顺序）。这叫<strong>队头阻塞</strong>。网络不好时，玩家会感觉「卡一下，然后一堆动作瞬间发生」。</p>
+  <p>可是对于位置同步来说，旧的位置丢了就丢了，反正马上有新的。所以对实时性要求极高的游戏（射击、格斗、MOBA）常用 UDP，再在应用层自己实现「只对重要消息做重传」，比如 KCP 协议（第 12 章会简单介绍）。</p>
+  <p>回合制、卡牌、MMO、休闲游戏、网页游戏通常直接用 TCP（或者 WebSocket），简单可靠。</p>
+
+  <div class="video" data-bv="BV1kV411j7hA" data-title="一条视频讲清楚TCP协议与UDP协议-什么是三次握手与四次挥手" data-desc="播放量 60 多万的经典科普，讲 TCP 和 UDP 的区别、三次握手、确认和四次挥手，适合第一次接触时看。"></div>
+  <div class="video" data-bv="BV1c4411d7jb" data-title="计算机网络微课堂（湖科大教书匠）· 第 5 章 运输层" data-desc="想更系统地学，看这个系列第 5 章「运输层」：TCP 和 UDP 的对比、流量控制、拥塞控制、超时重传、TCP 的运输连接管理（就是握手和挥手），每集十几分钟，动画非常清楚。在分 P 列表里找对应标题。"></div>
+
+  <details class="quiz"><summary>TCP 保证可靠靠的是哪三个机制？</summary>
+    <p>序号（给每个字节编号，用来排序和去重）、确认（接收方告诉发送方收到了哪里）、超时重传（没收到确认就重发）。再加上流量控制和拥塞控制，防止发太快。</p>
+  </details>
+  <details class="quiz"><summary>客户端那边网线被拔了（没来得及发 FIN），服务端会知道连接断了吗？</summary>
+    <p>不会立刻知道。TCP 只有在收发数据时才能发现问题，如果双方都不说话，服务端会一直以为连接还在。这就是为什么服务端需要<strong>心跳</strong>：定期发一个小消息，长时间没有回应就认定连接已断（第 9 章）。</p>
+  </details>
+  <details class="quiz"><summary>为什么游戏服务端要设置 TCP_NODELAY？</summary>
+    <p>关闭 Nagle 算法，让小包立刻发出，而不是等着和后面的数据合并。游戏消息小而频繁，攒包会造成几十毫秒甚至更多的额外延迟。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch4" data-num="4" data-title="Socket：程序和网络之间的接口" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 4 章</span>Socket：程序和网络之间的接口 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">TCP 的握手、重传都是操作系统在做。那你的程序怎么告诉操作系统「我要连那台电脑」「帮我把这些字节发出去」？答案就是 Socket。</p>
+
+  <h3>4.1 Socket 到底是什么</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>Socket 的英文原意是「插座」。想象墙上的一个电话插孔：你不需要知道电话线怎么铺、交换机怎么转接，只要把电话插上去，就能打电话。</p>
+    <p>Socket 就是操作系统在你的程序上开的一个「网络插孔」。你往里写字节，操作系统负责把它们通过 TCP 送出去；对方发来的字节，操作系统先收好，等你来读。</p>
+  </div>
+  <p>更准确地说：</p>
+  <ul>
+    <li>Socket 是操作系统提供的一组函数（<code>socket</code>、<code>bind</code>、<code>listen</code>、<code>accept</code>、<code>connect</code>、<code>send</code>、<code>recv</code>、<code>close</code>），也叫 <strong>Socket API</strong>。这组函数几乎所有操作系统、所有编程语言都有，长得都差不多。</li>
+    <li>你调用 <code>socket()</code> 后，操作系统在内部创建一个连接对象，然后给你一个<strong>编号</strong>。之后你用这个编号告诉系统「对这个连接做什么」。在 Linux 上这个编号是一个小整数，叫<strong>文件描述符（fd）</strong>；在 Windows 上叫 <code>SOCKET</code> 句柄。</li>
+  </ul>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>你手里的 socket 只是一个<strong>号码牌</strong>（比如 5），真正的连接状态、TCP 的序号、收发缓冲区都在操作系统<strong>内核</strong>里。你通过号码牌请操作系统帮你办事。这和你去银行拿号办业务一样，钱不在号码牌上。</p>
+  </div>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：为什么叫「文件」描述符</div>
+    <p>Linux 有一个设计哲学：「一切皆文件」。普通文件、键盘、socket 都用同一种整数编号表示，都可以用 <code>read</code>/<code>write</code>/<code>close</code> 操作。0、1、2 号分别是标准输入、标准输出、标准错误（你刷题用的 <code>cin</code>/<code>cout</code> 就是在读写 0 号和 1 号），所以新建的 socket 一般从 3 号开始。</p>
+  </div>
+
+  <h3>4.2 每个 socket 都有两个缓冲区</h3>
+  <p>这是理解后面所有内容的关键：操作系统给每个 TCP socket 准备了两块内存。</p>
+  <div class="dg"><div class="dg-buf">
+    <div class="hd">你的程序</div><div></div><div class="hd">操作系统内核</div><div></div><div class="hd">网络</div>
+    <div class="node main tall">你的程序</div>
+    <div class="arrow"><span>send() 复制进去</span><b>⟶</b></div>
+    <div class="node">发送缓冲区</div>
+    <div class="arrow"><span>TCP 慢慢发出去</span><b>⟶</b></div>
+    <div class="node tall">对方</div>
+    <div class="arrow"><span>recv() 复制出来</span><b>⟵</b></div>
+    <div class="node">接收缓冲区</div>
+    <div class="arrow"><span>TCP 收到就放进来</span><b>⟵</b></div>
+  </div></div>
+  <ul>
+    <li><code>send()</code> 并不是「把数据发到对方那里」，而是<strong>把数据复制进发送缓冲区</strong>就返回了。什么时候真正发出去、要不要重传，由 TCP 决定。</li>
+    <li><code>recv()</code> 也不是「从网线上读数据」，而是<strong>从接收缓冲区里把已经到达的数据复制出来</strong>。</li>
+    <li>所以：发送缓冲区满了，<code>send</code> 就没法立刻完成；接收缓冲区空了，<code>recv</code> 就没东西可读。下一章的「阻塞」问题就是从这里来的。</li>
+  </ul>
+
+  <h3>4.3 一次完整的通信过程</h3>
+  <p>服务端和客户端调用的函数不一样。服务端要先「开门营业」，客户端去「敲门」：</p>
+  <div class="demo" id="demo-sockapi">
+    <div class="demo-title">Socket API 调用顺序</div>
+  </div>
+  <table>
+    <tr><th>函数</th><th>谁调用</th><th>做什么</th><th>比喻</th></tr>
+    <tr><td><code>socket()</code></td><td>双方</td><td>创建一个 socket，拿到号码牌</td><td>装一部电话</td></tr>
+    <tr><td><code>bind()</code></td><td>服务端</td><td>把 socket 绑定到一个端口（比如 3000）</td><td>给电话分配一个号码</td></tr>
+    <tr><td><code>listen()</code></td><td>服务端</td><td>开始接受连接请求</td><td>打开电话铃声，等别人打来</td></tr>
+    <tr><td><code>connect()</code></td><td>客户端</td><td>连接服务端的 IP 和端口，这一步触发三次握手</td><td>拨号</td></tr>
+    <tr><td><code>accept()</code></td><td>服务端</td><td>取出一个已经握手完成的连接，<strong>返回一个新的 socket</strong></td><td>接起电话</td></tr>
+    <tr><td><code>send()</code> / <code>recv()</code></td><td>双方</td><td>发送 / 接收字节</td><td>说话 / 听</td></tr>
+    <tr><td><code>close()</code></td><td>双方</td><td>关闭连接，触发四次挥手</td><td>挂电话</td></tr>
+  </table>
+  <div class="box key"><div class="box-title">一定要记住：监听 socket 和连接 socket 是两种东西</div>
+    <p>服务端一开始创建的那个 socket 叫<strong>监听 socket</strong>，它<strong>从来不收发数据</strong>，只负责「迎宾」。每次 <code>accept()</code> 都会返回一个<strong>新的</strong> socket，专门用来和这一个客户端通信。100 个玩家在线，服务端就有 1 个监听 socket + 100 个连接 socket。</p>
+    <p>可以想成餐厅门口的迎宾员（监听 socket）和每桌的服务员（连接 socket）：迎宾员把客人领进来交给服务员，然后回到门口继续等下一位。</p>
+  </div>
+
+  <h3>4.4 最小的 TCP 服务器：回声服务器</h3>
+  <p>「回声服务器」（echo server）是网络编程的 Hello World：客户端发什么，服务器就原样发回什么。下面是 Linux 上最简单的写法，一次只服务一个客户端。每一行都有注释，先通读一遍。</p>
+  <pre><span class="fname">echo_server.cpp（Linux，仅作教学）</span><code class="cpp">#include &lt;arpa/inet.h&gt;    // htons 等
+#include &lt;sys/socket.h&gt;   // socket、bind、listen、accept
+#include &lt;unistd.h&gt;       // close
+#include &lt;cstdio&gt;
+
+int main() {
+  // ① 创建 socket。AF_INET = IPv4，SOCK_STREAM = TCP（字节流）
+  int lfd = socket(AF_INET, SOCK_STREAM, 0);
+  if (lfd &lt; 0) { perror("socket"); return 1; }
+
+  // ② 准备地址：监听本机所有网卡的 3000 端口
+  sockaddr_in addr{};                       // {} 把所有字段清零
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_ANY); // INADDR_ANY = 0.0.0.0，所有网卡
+  addr.sin_port = htons(3000);              // 端口要转成网络字节序（第 6 章讲）
+
+  // ③ 绑定端口
+  if (bind(lfd, reinterpret_cast&lt;sockaddr*&gt;(&amp;addr), sizeof addr) &lt; 0) {
+    perror("bind");                         // 最常见的失败原因：端口被占用
+    return 1;
+  }
+
+  // ④ 开始监听。第二个参数是「排队等 accept 的连接」最多几个
+  listen(lfd, 128);
+  printf("listening on 3000\n");
+
+  while (true) {
+    // ⑤ 等一个客户端连进来。没有客户端时，程序会停在这一行（阻塞）
+    int cfd = accept(lfd, nullptr, nullptr);
+    if (cfd &lt; 0) continue;
+
+    // ⑥ 和这个客户端来回收发
+    char buf[1024];
+    while (true) {
+      long n = recv(cfd, buf, sizeof buf, 0);   // 没有数据时，停在这一行（阻塞）
+      if (n &lt;= 0) break;                        // 0：对方关闭；&lt;0：出错
+      send(cfd, buf, n, 0);                     // 原样发回去
+    }
+    close(cfd);                                 // ⑦ 关闭这个连接，回去等下一个
+  }
+}</code></pre>
+
+  <div class="box cpp"><div class="box-title">C++ 小课堂：这段代码里的新东西</div>
+    <ul>
+      <li><code>sockaddr_in addr{};</code>：<code>sockaddr_in</code> 是系统定义的结构体，表示「一个 IPv4 地址 + 端口」。后面的 <code>{}</code> 把它所有字段初始化为 0，不写的话里面是随机的垃圾值。</li>
+      <li><code>addr.sin_port</code>：<code>sin</code> 是 socket internet 的缩写，<code>sin_family</code> 是地址类型，<code>sin_addr</code> 是 IP，<code>sin_port</code> 是端口。</li>
+      <li><code>reinterpret_cast&lt;sockaddr*&gt;(&amp;addr)</code>：<code>bind</code> 是个通用函数，IPv4、IPv6 都要支持，所以它接收「通用地址」类型 <code>sockaddr*</code>。我们把具体的 IPv4 地址 <code>sockaddr_in</code> 的地址「换副眼镜」当成通用地址传进去，再用 <code>sizeof addr</code> 告诉它实际多大。这是 C 语言模拟「多态」的老办法。</li>
+      <li><code>perror("bind")</code>：打印「bind: 具体的错误原因」，原因来自系统的 <code>errno</code>。</li>
+      <li><code>nullptr</code>：空指针。<code>accept</code> 的后两个参数可以用来获取客户端地址，传空表示不关心。</li>
+    </ul>
+  </div>
+
+  <h4>recv 返回值的三种情况（极其重要）</h4>
+  <table>
+    <tr><th>返回值</th><th>含义</th><th>你该做什么</th></tr>
+    <tr><td><code>n &gt; 0</code></td><td>读到了 n 个字节</td><td>处理这些数据（注意：<strong>n 可能比你期望的少</strong>）</td></tr>
+    <tr><td><code>n == 0</code></td><td>对方正常关闭了连接（收到了 FIN）</td><td>关闭 socket，清理这个连接</td></tr>
+    <tr><td><code>n &lt; 0</code></td><td>出错了。<strong>但在非阻塞模式下</strong>，也可能只是「现在暂时没数据」</td><td>看错误码：如果是 <code>EAGAIN</code>/<code>EWOULDBLOCK</code> 就下次再读，否则关闭连接</td></tr>
+  </table>
+  <div class="box danger"><div class="box-title">常见坑：send 不一定一次发完</div>
+    <p><code>send(cfd, buf, 1000, 0)</code> 的返回值可能小于 1000，意思是「发送缓冲区只放得下这么多，剩下的你等会再发」。阻塞模式下这种情况少见，但非阻塞模式下很常见。正确的做法是：<strong>把没发完的部分存起来，等能写的时候继续发</strong>。你的项目里的 <code>Connection::out</code> 就是干这个的（第 5 章）。</p>
+  </div>
+
+  <h4>试着运行一下</h4>
+  <p>上面的代码只能在 Linux 上编译。如果你想在 Windows 上体验，最简单的办法是直接跑你的荒野求生服务端，然后在浏览器按 <kbd>F12</kbd> 打开控制台，输入：</p>
+  <pre><code class="js">const ws = new WebSocket('ws://localhost:3000/ws');
+ws.onmessage = e =&gt; console.log('收到：', e.data);
+// 等一秒，连接成功后服务端会主动发来大厅信息</code></pre>
+  <p>这一行 <code>new WebSocket(...)</code> 背后，浏览器调用了 <code>socket()</code> 和 <code>connect()</code>，服务端 <code>accept()</code> 了它。下一章会解释服务端是怎么同时盯住所有这些连接的。</p>
+
+  <h3>4.5 这个回声服务器的致命问题</h3>
+  <p>仔细看上面的代码：服务器在 ⑥ 那个 <code>while</code> 循环里服务第一个客户端时，会一直卡在 <code>recv</code> 上等它说话。这时第二个客户端连进来，<strong>没人去 accept 它</strong>，它只能干等。</p>
+  <p>对于游戏服务器来说这完全不能接受，几十个玩家必须同时被服务。怎么办？这就是下一章的内容。</p>
+
+  <h3>4.6 对照你的项目：platform 层</h3>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>你的服务端要同时支持 Windows 和 Linux。两个系统的 Socket API 几乎一样，但有些名字不同（Windows 叫 <code>closesocket</code>，Linux 叫 <code>close</code>）。项目用 <a class="src-link" data-src="server/src/net/platform.hpp:1"></a> 把差异包起来，其他代码只调用统一的函数。</p>
+    <p><a class="src-link" data-src="server/src/net/platform.cpp:90"></a> 的 <code>listenTcp</code> 就是上面 ①～④ 步的完整版，额外做了两件事：</p>
+    <ul>
+      <li><strong>优先用 IPv6 双栈</strong>：创建 IPv6 socket 并关闭 <code>IPV6_V6ONLY</code>，这样同一个 socket 能同时接受 IPv4 和 IPv6 的客户端。</li>
+      <li><strong>设成非阻塞</strong>：最后调用了 <code>setNonBlocking</code>。为什么要这样做，下一章揭晓。</li>
+    </ul>
+  </div>
+  <pre><span class="fname">server/src/net/platform.hpp（节选）</span><code class="cpp">#ifdef _WIN32                 // 如果是在 Windows 上编译
+using socket_t = SOCKET;      // Windows 的 socket 类型
+inline constexpr socket_t kInvalidSocket = INVALID_SOCKET;
+#else                         // 否则（Linux / macOS）
+using socket_t = int;         // 就是一个 int（文件描述符）
+inline constexpr socket_t kInvalidSocket = -1;
+#endif
+
+/** 返回读取的字节数；0 表示对方关闭；-1 表示出错或暂无数据 */
+long recvSome(socket_t s, char* buf, size_t size);</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：#ifdef 条件编译</div>
+    <p><code>#</code> 开头的行是给<strong>预处理器</strong>看的，它在真正编译之前运行，像一个自动的文本编辑器。<code>#ifdef _WIN32</code> 的意思是「如果定义了 _WIN32 这个名字，就保留下面这段，否则删掉」。Windows 上的编译器会自动定义 <code>_WIN32</code>，所以在 Windows 上编译时，<code>#else</code> 后面的 Linux 代码根本不存在。</p>
+    <p><code>inline constexpr</code>：定义在头文件里的常量，被多个 .cpp 包含时不会重复定义报错。</p>
+  </div>
+
+  <div class="video" data-bv="BV1Ce411b7so" data-title="C++网络编程，从Socket基础到Epoll" data-desc="用 C++ 一步步写客户端和服务端，19 集，从 socket 基础讲到 epoll。适合读完这一章和下一章后，跟着视频亲手写一遍。"></div>
+
+  <details class="quiz"><summary>服务端有 50 个玩家在线，一共有多少个 socket？</summary>
+    <p>51 个：1 个监听 socket（只负责 accept）+ 50 个连接 socket（每个玩家一个）。</p>
+  </details>
+  <details class="quiz"><summary><code>send</code> 返回成功了，是不是说明对方已经收到了？</summary>
+    <p>不是。<code>send</code> 成功只表示数据已经复制进<strong>本机的发送缓冲区</strong>。数据可能还在网络上，甚至可能永远到不了（比如对方断网）。如果需要确认对方收到，要在应用层让对方回一个确认消息。</p>
+  </details>
+  <details class="quiz"><summary>recv 返回 0 表示什么？</summary>
+    <p>对方正常关闭了连接（发来了 FIN）。服务端应该关闭这个 socket 并清理对应的玩家数据。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch5" data-num="5" data-title="一个线程管所有连接：IO 多路复用" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 5 章</span>一个线程管所有连接：IO 多路复用 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">上一章的回声服务器一次只能服务一个人。这一章讲服务端最核心的技术：怎么让一个程序同时照顾成百上千个连接。面试必问 select / poll / epoll。</p>
+
+  <h3>5.1 阻塞是什么</h3>
+  <p>默认情况下，socket 是<strong>阻塞（blocking）</strong>的：</p>
+  <ul>
+    <li><code>accept()</code> 时没有新客户端 → 程序停在这里等。</li>
+    <li><code>recv()</code> 时接收缓冲区是空的 → 程序停在这里等。</li>
+    <li><code>send()</code> 时发送缓冲区满了 → 程序停在这里等。</li>
+  </ul>
+  <p>「停在这里等」的意思是：这个线程睡着了，什么别的事都干不了，直到操作系统把它叫醒。</p>
+
+  <h3>5.2 三种解决思路</h3>
+  <div class="box analogy"><div class="box-title">生活比喻：一家餐厅怎么服务很多桌客人</div>
+    <ol>
+      <li><strong>一桌配一个服务员</strong>（多线程）：每个服务员站在自己那桌旁边，客人不点菜就一直等着。简单，但 1000 桌就要 1000 个服务员，人工成本太高，而且服务员们抢同一个厨房时容易撞在一起。</li>
+      <li><strong>一个服务员不停地挨桌问</strong>（非阻塞 + 轮询）：「你要点菜吗？」「不要。」「你呢？」「不要。」……一刻不停地跑，累死也没干成什么事（CPU 100%）。</li>
+      <li><strong>每桌装一个呼叫铃，服务员坐在前台看呼叫面板</strong>（IO 多路复用）：没人按铃时服务员就休息；面板一亮，就知道是哪几桌叫了，过去处理完再回来看面板。<strong>一个服务员就能照顾整个餐厅。</strong></li>
+    </ol>
+  </div>
+  <p>对应到程序里：</p>
+  <table>
+    <tr><th>方案</th><th>做法</th><th>优点</th><th>缺点</th></tr>
+    <tr><td>多线程阻塞</td><td>每个连接开一个线程，各自阻塞地 recv</td><td>代码最直观</td><td>线程多了内存和切换开销大；线程共享游戏数据要加锁，容易出 bug</td></tr>
+    <tr><td>非阻塞轮询</td><td>把 socket 设成非阻塞，循环挨个 recv</td><td>单线程</td><td>没数据时也一直空转，CPU 占满</td></tr>
+    <tr><td><strong>IO 多路复用</strong></td><td>非阻塞 socket + 让操作系统告诉你「哪些 socket 有事了」</td><td>单线程管成千上万连接，没事时不占 CPU</td><td>代码要写成「事件驱动」的风格，比阻塞写法复杂</td></tr>
+  </table>
+
+  <h3>5.3 非阻塞 socket</h3>
+  <p>把 socket 设成<strong>非阻塞（non-blocking）</strong>后，所有操作都会<strong>立刻返回</strong>，绝不等待：</p>
+  <ul>
+    <li><code>recv</code> 时没数据 → 立刻返回 -1，错误码是 <code>EAGAIN</code> / <code>EWOULDBLOCK</code>（Windows 上是 <code>WSAEWOULDBLOCK</code>），意思是「如果是阻塞模式，这里本来要等的」。</li>
+    <li><code>send</code> 时缓冲区满 → 只发能放下的部分，返回实际发了多少；一点都放不下就返回 -1 + <code>EWOULDBLOCK</code>。</li>
+  </ul>
+  <pre><code class="cpp">// Linux 上把 socket 设成非阻塞
+int flags = fcntl(s, F_GETFL, 0);           // 读出当前的标志位
+fcntl(s, F_SETFL, flags | O_NONBLOCK);      // 用「或」把非阻塞那一位设成 1，再写回去</code></pre>
+  <p>注意这里又出现了 1.3 节的位运算：标志位（flags）是把很多开关挤在一个整数里，<code>| O_NONBLOCK</code> 就是只打开其中一个开关，别的不动。</p>
+
+  <h3>5.4 IO 多路复用：select、poll、epoll</h3>
+  <p>「多路复用」的意思是：<strong>一个线程（一路）同时监视多个 socket（多路）</strong>。三个函数都在做同一件事：你给操作系统一组 socket，说「帮我盯着，任何一个能读或能写了就叫醒我」。</p>
+  <pre><code class="cpp">pollfd fds[3];
+fds[0].fd = listenSocket; fds[0].events = POLLIN;   // 监听 socket：关心「有新连接」
+fds[1].fd = playerA;      fds[1].events = POLLIN;   // 玩家 A：关心「有数据可读」
+fds[2].fd = playerB;      fds[2].events = POLLIN;
+
+int ready = poll(fds, 3, 50);   // 最多等 50 毫秒
+// 返回后，检查每一项的 revents（returned events，实际发生的事件）
+if (fds[1].revents &amp; POLLIN) { /* 玩家 A 发消息来了，去 recv */ }</code></pre>
+  <table>
+    <tr><th>事件</th><th>含义</th></tr>
+    <tr><td><code>POLLIN</code></td><td>有数据可读。对监听 socket 来说，表示有新连接可以 accept</td></tr>
+    <tr><td><code>POLLOUT</code></td><td>可以写了（发送缓冲区有空位）</td></tr>
+    <tr><td><code>POLLHUP</code></td><td>对方挂断</td></tr>
+    <tr><td><code>POLLERR</code></td><td>出错</td></tr>
+  </table>
+  <p><code>events</code> 是你填的「我关心什么」，<code>revents</code> 是系统填的「实际发生了什么」。它们都是标志位，用 <code>&amp;</code> 检查某一位。</p>
+
+  <h4>三者的区别（面试高频）</h4>
+  <table>
+    <tr><th></th><th>select</th><th>poll</th><th>epoll（Linux 专有）</th></tr>
+    <tr><td>出现时间</td><td>最早（1983）</td><td>之后</td><td>最新（2002）</td></tr>
+    <tr><td>最多监视多少个</td><td>通常 1024 个</td><td>没有限制</td><td>没有限制</td></tr>
+    <tr><td>每次调用</td><td>要把整个列表交给内核</td><td>要把整个列表交给内核</td><td>列表提前注册在内核里，不用每次传</td></tr>
+    <tr><td>返回后怎么找到有事的</td><td>遍历全部</td><td>遍历全部</td><td><strong>直接只给你有事的那些</strong></td></tr>
+    <tr><td>时间复杂度</td><td>O(总连接数)</td><td>O(总连接数)</td><td>O(有事的连接数)</td></tr>
+    <tr><td>适合</td><td>很少用了</td><td>几百个连接以内、需要跨平台</td><td>上万连接的 Linux 服务器</td></tr>
+  </table>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>select 和 poll 像是：服务员每次都拿着全部 1000 桌的名单去问前台「这些桌里谁按铃了？」，前台一桌桌查一遍，然后把名单还回来，服务员自己再从头翻一遍看哪些桌被打了勾。</p>
+    <p>epoll 像是：服务员提前把要照顾的桌子登记在前台（<code>epoll_ctl</code>），之后只问「谁按铃了？」（<code>epoll_wait</code>），前台直接递过来一张只写着按了铃的那几桌的小纸条。</p>
+  </div>
+  <p>Windows 上对应的高性能方案叫 <strong>IOCP</strong>，macOS 上叫 <strong>kqueue</strong>。很多游戏公司的服务器跑在 Linux 上，所以 <strong>epoll 是重点</strong>。它还有「水平触发（LT）」和「边缘触发（ET）」两种模式，面试常问：</p>
+  <ul>
+    <li><strong>水平触发 LT</strong>（默认）：只要缓冲区里还有数据，每次 <code>epoll_wait</code> 都会告诉你。你这次没读完也没关系，下次还会提醒。比较安全。</li>
+    <li><strong>边缘触发 ET</strong>：只在「从没数据变成有数据」那一刻通知一次。你必须一口气把数据全读完（读到 <code>EAGAIN</code> 为止），否则剩下的数据再也不会提醒你了。效率略高，但更容易写出 bug。</li>
+  </ul>
+
+  <h3>5.5 事件循环：服务器的心脏</h3>
+  <p>把上面这些拼起来，就得到了几乎所有高性能服务器的骨架，叫<strong>事件循环（event loop）</strong>：</p>
+  <pre><code class="cpp">while (true) {
+  等待事件(fds, 超时时间);            // poll / epoll_wait，没事时在这里休息
+  if (监听 socket 可读) accept 所有新连接;
+  for (每个有事件的连接) {
+    if (可读) 把数据全部 recv 进这个连接的接收缓冲区，然后尝试解析出完整的消息并处理;
+    if (可写) 把这个连接还没发完的数据继续 send;
+    if (出错或挂断) 关闭这个连接;
+  }
+  处理定时任务（游戏 tick、心跳、超时检查）;
+}</code></pre>
+  <p>这种结构有个正式名字叫 <strong>Reactor 模式</strong>（反应器模式）：程序不主动去等某一个连接，而是等「事件」来了再做出「反应」。Nginx、Redis、Node.js、绝大多数游戏服务器都是这个结构。</p>
+
+  <div class="demo" id="demo-loop">
+    <div class="demo-title">事件循环模拟器</div>
+    <p style="margin:0 0 6px;font-size:14.5px">点玩家下面的「发消息」按钮，模拟客户端发来数据。观察服务器的事件循环怎么发现它、处理它，以及在没有消息时如何按时推进游戏 tick。</p>
+  </div>
+
+  <h3>5.6 对照你的项目：逐行读 poll()</h3>
+  <p>现在你已经有了全部背景知识，可以读懂项目里最核心的函数了。</p>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:86</span><code class="cpp">void WebSocketServer::poll(int timeoutMs) {
+  std::vector&lt;pollfd_t&gt; fds;        // 要交给 poll 的数组
+  std::vector&lt;ConnId&gt; ids;          // 记住 fds[i] 对应哪个连接
+  fds.reserve(conns_.size() + 1);   // 提前分配好空间（+1 是监听 socket）
+
+  pollfd_t lp{};
+  lp.fd = listener_;                // 第 0 项永远是监听 socket
+  lp.events = POLLIN;               // 关心「有新连接」
+  fds.push_back(lp);
+  for (auto&amp; [id, c] : conns_) {   // 遍历所有连接
+    pollfd_t p{};
+    p.fd = c-&gt;sock;
+    // 永远关心「可读」；只有当还有数据没发完时，才关心「可写」
+    p.events = static_cast&lt;short&gt;(POLLIN | (c-&gt;out.empty() ? 0 : POLLOUT));
+    fds.push_back(p);
+    ids.push_back(id);
+  }
+
+  if (pollSockets(fds.data(), fds.size(), timeoutMs) &lt;= 0) {   // 等待！
+    sweepTimeouts();                // 超时了也没事件：顺便检查一下超时的连接
+    removeDropped();
+    return;
+  }
+
+  if (fds[0].revents &amp; POLLIN) acceptAll();   // 有新玩家连进来
+
+  for (size_t i = 1; i &lt; fds.size(); i++) {
+    auto it = conns_.find(ids[i - 1]);
+    if (it == conns_.end()) continue;
+    Connection&amp; c = *it-&gt;second;
+    short re = fds[i].revents;
+    if (re &amp; (POLLIN | POLLHUP)) handleReadable(c);                       // 能读：去读
+    if (c.state != Connection::State::Dropped &amp;&amp; (re &amp; (POLLERR | POLLNVAL))) drop(c);   // 出错：断开
+    if (c.state != Connection::State::Dropped &amp;&amp; (re &amp; POLLOUT)) flush(c);   // 能写：继续发
+  }
+  sweepTimeouts();
+  removeDropped();
+}</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：这段代码里的新东西</div>
+    <ul>
+      <li><code>std::vector&lt;pollfd_t&gt;</code>：你刷题用过的 vector，这里装的是 poll 要的结构体。<code>fds.data()</code> 拿到内部数组的指针，交给 C 风格的 poll 函数。</li>
+      <li><code>reserve(n)</code>：提前分配能装 n 个元素的空间，避免 push_back 时反复扩容。</li>
+      <li><code>conns_</code> 的类型是 <code>std::unordered_map&lt;ConnId, std::unique_ptr&lt;Connection&gt;&gt;</code>：一个哈希表，键是连接编号，值是指向连接对象的智能指针。所以 <code>c-&gt;sock</code> 用箭头访问。</li>
+      <li><code>auto it = conns_.find(...)</code>：在哈希表里找，找不到时返回 <code>conns_.end()</code>。找到时 <code>it-&gt;second</code> 是值（unique_ptr），<code>*it-&gt;second</code> 是它指向的 Connection 本身。</li>
+      <li><code>Connection&amp; c = *it-&gt;second;</code>：给这个连接起一个短名字 c，后面不用每次都写一长串。</li>
+      <li><code>c-&gt;out.empty() ? 0 : POLLOUT</code>：三目运算符，「如果发送缓冲区是空的就是 0，否则是 POLLOUT」。</li>
+    </ul>
+  </div>
+  <div class="box key"><div class="box-title">为什么只在「有数据没发完」时才关心 POLLOUT？</div>
+    <p>发送缓冲区绝大多数时候都有空位，也就是说 socket 几乎<strong>永远</strong>是可写的。如果一直关心 POLLOUT，poll 会每次都立刻返回「可写」，事件循环就变成了空转，CPU 100%。所以正确做法是：平时直接 send；只有 send 没发完（缓冲区满了）时，才让 poll 帮你盯着「什么时候又能写了」。</p>
+  </div>
+
+  <h4>主循环：把网络事件和游戏 tick 结合起来</h4>
+  <pre><span class="fname">server/src/main.cpp:140</span><code class="cpp">auto nextTick = net::Clock::now() + kTick;    // kTick = 50ms，每秒 20 次 tick
+while (true) {
+  auto now = net::Clock::now();
+  auto wait = /* 距离下一次 tick 还有多少毫秒 */;
+  ws.poll(static_cast&lt;int&gt;(std::max&lt;long long&gt;(0, wait)));   // ① 最多等到下一次 tick
+
+  now = net::Clock::now();
+  if (now &gt;= nextTick) {           // ② 到时间了就推进一次游戏逻辑
+    game.tick(dt, now);
+    nextTick += kTick;
+  }
+  if (now &gt;= nextHeartbeat) {      // ③ 每 30 秒发一次心跳
+    ws.heartbeat();
+    nextHeartbeat = now + kHeartbeat;
+  }
+}</code></pre>
+  <p>这里最巧妙的是 poll 的超时参数：<strong>离下一次 tick 还有多久，就最多等多久</strong>。有消息来，poll 立刻返回去处理；没消息，到点 poll 超时返回，正好去推进游戏。CPU 在等待时完全休息。上面的事件循环模拟器演示的就是这个过程。</p>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>整个荒野求生服务端是<strong>单线程</strong>的：网络收发、游戏逻辑、心跳全在这一个循环里。好处是游戏数据只有一个线程在改，<strong>完全不需要加锁</strong>。几十个玩家的规模下，单线程绰绰有余。第 11 章会讲什么时候需要多线程。</p>
+    <p>项目用的是 poll 而不是 epoll，因为 poll 在 Windows（<code>WSAPoll</code>）和 Linux 上都能用，见 <a class="src-link" data-src="server/src/net/platform.cpp:32"></a>。</p>
+  </div>
+
+  <div class="video" data-bv="BV1gN411e7gd" data-title="腾讯面试：请描述 select、poll、epoll 这三种IO多路复用技术的执行原理" data-desc="面试角度讲三者的原理和区别，有动画，收藏量很高。读完 5.4 节后看。"></div>
+  <div class="video" data-bv="BV1gqMy6NEqv" data-title="从 select、poll、epoll 到 io_uring" data-desc="讲 IO 多路复用的演进史，一直讲到 Linux 最新的 io_uring。想深入了解为什么 epoll 快时看。"></div>
+  <div class="video" data-bv="BV11Z4y157RY" data-title="C++网络编程，从0实现Reactor高并发服务器" data-desc="58 集的进阶课，从零写一个 Reactor 模式的服务器。入门之后想深入网络库设计时再看，属于加分项。"></div>
+
+  <details class="quiz"><summary>如果 poll 的超时参数一直传 0，会发生什么？</summary>
+    <p>poll 立刻返回，主循环变成「忙等」：一刻不停地检查，CPU 占用 100%。项目传的是「距离下一次 tick 的毫秒数」，等待时不占 CPU。</p>
+  </details>
+  <details class="quiz"><summary>为什么 epoll 在连接数很多时比 poll 快？</summary>
+    <p>poll 每次调用都要把全部 socket 列表复制给内核，内核要逐个检查，返回后程序还要再遍历一遍，都是 O(总连接数)。epoll 把列表注册在内核里，有事件的 socket 会被内核放进一个就绪列表，epoll_wait 直接返回这个列表，开销只和「有事件的连接数」有关。一万个连接里通常只有少数在同一时刻有消息。</p>
+  </details>
+  <details class="quiz"><summary>非阻塞的 recv 返回 -1，一定是出错了吗？</summary>
+    <p>不一定。如果错误码是 EAGAIN / EWOULDBLOCK，只是表示「现在没数据了」，是正常情况。项目里用 <code>lastErrorWouldBlock()</code> 来区分这两种情况，见 <a class="src-link" data-src="server/src/net/websocket_server.cpp:156"></a>。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch6" data-num="6" data-title="字节流、粘包与协议设计" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 6 章</span>字节流、粘包与协议设计 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">这是新手写网络程序最容易出 bug 的地方，也是面试的高频题。核心只有一句话：TCP 只保证字节的顺序，不保证你每次 send 的边界。</p>
+
+  <h3>6.1 TCP 没有「消息」的概念</h3>
+  <p>假设客户端连续调用了三次 send：</p>
+  <pre><code class="cpp">send(s, "hello", 5, 0);
+send(s, "world", 5, 0);
+send(s, "abc",   3, 0);</code></pre>
+  <p>你可能以为服务端会 recv 三次，分别拿到 <code>hello</code>、<code>world</code>、<code>abc</code>。<strong>实际上不一定</strong>。服务端可能：</p>
+  <ul>
+    <li>一次 recv 拿到 <code>helloworldabc</code>（三条粘在一起了，这叫<strong>粘包</strong>）</li>
+    <li>第一次拿到 <code>hel</code>，第二次拿到 <code>loworldab</code>，第三次拿到 <code>c</code>（一条被拆开了，这叫<strong>拆包</strong>或半包）</li>
+    <li>……任何切法都有可能</li>
+  </ul>
+  <p>原因是：TCP 是<strong>字节流</strong>。发送方的数据先进发送缓冲区，被 TCP 按自己的规则（Nagle、网络包大小上限等）切分发送；接收方的数据先进接收缓冲区，recv 时缓冲区里有多少就给你多少。<strong>中间没有任何地方记录「你当初是分几次 send 的」。</strong></p>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>TCP 像一根水管。你往里倒了三杯水，对面拿桶接，接到的就是一桶水，分不出哪些是第一杯、哪些是第二杯。想要分得开，你得在水里加点「标记」。</p>
+  </div>
+  <div class="box key"><div class="box-title">「粘包」这个词</div>
+    <p>严格来说 TCP 本来就没有「包」的概念，所以「粘包」是一个不太准确的叫法，但国内面试、博客里都这么叫，知道它指的是「TCP 字节流没有消息边界，需要应用层自己划分」就行。<strong>UDP 没有这个问题</strong>，UDP 每次发送就是一个完整的数据报。</p>
+  </div>
+
+  <div class="demo" id="demo-sticky">
+    <div class="demo-title">亲眼看看粘包</div>
+    <p style="margin:0 0 6px;font-size:14.5px">点上面的按钮发送消息（字节进入对方的接收缓冲区），再点 <code>recv()</code>。每次 recv 读到的字节数是随机的，模拟真实网络。先在「不处理边界」模式下玩几次，再切到「长度前缀」模式对比。</p>
+  </div>
+
+  <h3>6.2 解决办法：自己规定消息边界</h3>
+  <p>既然 TCP 不管消息边界，那就在<strong>应用层协议</strong>里自己规定。常见的三种方法：</p>
+  <table>
+    <tr><th>方法</th><th>做法</th><th>例子</th><th>优缺点</th></tr>
+    <tr><td>固定长度</td><td>每条消息都是 N 字节，不够就补齐</td><td>某些硬件协议</td><td>最简单，但浪费空间、不灵活</td></tr>
+    <tr><td>分隔符</td><td>每条消息以特殊字符结尾，比如换行 <code>\n</code></td><td>HTTP 头部用 <code>\r\n\r\n</code> 表示头部结束、Redis 协议</td><td>适合文本，但消息内容本身不能出现分隔符（或者要转义）</td></tr>
+    <tr><td><strong>长度前缀</strong></td><td>每条消息前面先放几个字节写明「后面的内容有多长」</td><td><strong>WebSocket 帧</strong>、几乎所有游戏的自定义二进制协议</td><td>最通用、最高效，<strong>游戏服务端的标准做法</strong></td></tr>
+  </table>
+
+  <h4>长度前缀的收包代码</h4>
+  <p>接收方的处理套路永远是这三步，务必记住：</p>
+  <ol>
+    <li><strong>收到多少都先追加</strong>到这个连接自己的接收缓冲区。</li>
+    <li>循环：看缓冲区里的数据<strong>够不够一条完整消息</strong>。先看够不够读出长度，再看够不够长度指定的内容。</li>
+    <li>够了就取出这条消息处理掉、从缓冲区删掉；不够就<strong>停下来，等下次 recv</strong>。</li>
+  </ol>
+  <pre><code class="cpp">// 协议：每条消息 = 2 字节长度（大端序）+ 内容
+std::string inbuf;   // 每个连接一个
+
+void onReadable(int fd) {
+  char buf[4096];
+  long n = recv(fd, buf, sizeof buf, 0);
+  if (n &lt;= 0) { /* 关闭或出错，略 */ return; }
+  inbuf.append(buf, n);                                  // ① 先追加
+
+  while (true) {                                         // ② 能拆几条拆几条
+    if (inbuf.size() &lt; 2) break;                         //    连长度都不够，等下次
+    const uint8_t* p = reinterpret_cast&lt;const uint8_t*&gt;(inbuf.data());
+    size_t len = (p[0] &lt;&lt; 8) | p[1];                     //    读出长度（大端序）
+    if (inbuf.size() &lt; 2 + len) break;                   //    内容还没到齐，等下次
+    std::string msg = inbuf.substr(2, len);              // ③ 取出一条完整消息
+    handleMessage(msg);
+    inbuf.erase(0, 2 + len);                             //    从缓冲区删掉
+  }
+}</code></pre>
+  <div class="box analogy"><div class="box-title">刷题对照</div>
+    <p>这和你读题目输入是一回事：题目规定「第一行是 n，接下来 n 个数」，你就先读 n，再读 n 个数。网络协议就是在规定「输入格式」。区别只是：网络数据是一点点到达的，读到一半可能就没了，要等下次再继续。</p>
+  </div>
+  <div class="box danger"><div class="box-title">常见坑：不检查长度上限</div>
+    <p>如果恶意客户端发来一个长度字段写着「40 亿字节」，而你的代码老老实实地等着收齐，内存就会被耗光。<strong>一定要给消息长度设上限</strong>，超过就直接断开。你的项目里 <code>kMaxMessage = 64 * 1024</code> 就是干这个的，见 <a class="src-link" data-src="server/src/net/websocket_server.cpp:16"></a>。</p>
+  </div>
+
+  <h3>6.3 字节序：大端和小端</h3>
+  <p>一个 2 字节的整数，比如端口 3000（十六进制 <code>0x0BB8</code>），在内存里是由 <code>0x0B</code> 和 <code>0xB8</code> 两个字节组成的。问题来了：<strong>哪个字节放在前面？</strong></p>
+  <table>
+    <tr><th></th><th>大端序（Big Endian）</th><th>小端序（Little Endian）</th></tr>
+    <tr><td>规则</td><td>高位字节放前面（和我们写数字的习惯一样）</td><td>低位字节放前面</td></tr>
+    <tr><td>0x0BB8 的存法</td><td><code>0B B8</code></td><td><code>B8 0B</code></td></tr>
+    <tr><td>谁在用</td><td><strong>网络协议</strong>（所以也叫<strong>网络字节序</strong>）</td><td>你的电脑 CPU（Intel、AMD、手机的 ARM 一般也是）</td></tr>
+  </table>
+  <p>所以：<strong>把整数发到网络上之前，要从「主机字节序」转成「网络字节序」；收到之后再转回来</strong>。系统提供了现成的函数：</p>
+  <table>
+    <tr><th>函数</th><th>全称</th><th>作用</th></tr>
+    <tr><td><code>htons(x)</code></td><td>host to network short</td><td>16 位整数：主机序 → 网络序</td></tr>
+    <tr><td><code>htonl(x)</code></td><td>host to network long</td><td>32 位整数：主机序 → 网络序</td></tr>
+    <tr><td><code>ntohs(x)</code> / <code>ntohl(x)</code></td><td>network to host</td><td>反过来</td></tr>
+  </table>
+  <p>这就是为什么第 4 章的代码里写 <code>addr.sin_port = htons(3000)</code>。另一种做法是像上面收包代码那样，<strong>用位运算手动按大端序拼字节</strong>，这样不管电脑是大端还是小端，结果都对。你的项目用的就是手动拼的方式。</p>
+
+  <div class="demo" id="demo-endian">
+    <div class="demo-title">字节序观察器</div>
+    <div class="controls">
+      <label>输入一个整数 <input type="number" id="endian-n" value="3000" min="0" max="4294967295" style="width:150px"></label>
+      <label><input type="radio" name="endian-w" value="2" checked> 16 位（uint16_t）</label>
+      <label><input type="radio" name="endian-w" value="4"> 32 位（uint32_t）</label>
+    </div>
+    <div id="endian-out"></div>
+  </div>
+
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>WebSocket 帧头里的长度字段是大端序的。项目在 <a class="src-link" data-src="server/src/net/websocket_server.cpp:255"></a> 读取 2 字节长度：<code>len = (uint64_t(p[2]) &lt;&lt; 8) | p[3];</code>，在 <a class="src-link" data-src="server/src/net/websocket_server.cpp:345"></a> 写入：先写 <code>(n &gt;&gt; 8) &amp; 0xFF</code>（高字节），再写 <code>n &amp; 0xFF</code>（低字节）。和上面观察器里「大端」那一行一模一样。</p>
+  </div>
+
+  <h3>6.4 消息内容用什么格式：序列化</h3>
+  <p>解决了「消息从哪到哪」之后，还要决定「消息内容怎么表示」。把程序里的数据（结构体、对象）变成字节的过程叫<strong>序列化</strong>，反过来叫<strong>反序列化</strong>。</p>
+  <table>
+    <tr><th>格式</th><th>样子</th><th>优点</th><th>缺点</th></tr>
+    <tr><td><strong>JSON</strong></td><td><code>{"type":"move","x":12,"y":30}</code></td><td>人能直接看懂，调试方便，浏览器原生支持</td><td>体积大，解析慢</td></tr>
+    <tr><td><strong>Protobuf</strong></td><td>一串二进制，人看不懂</td><td>体积小（通常是 JSON 的几分之一），解析快，有严格的字段定义</td><td>需要先写 .proto 文件、生成代码</td></tr>
+    <tr><td>自定义二进制</td><td>自己规定「第 0 字节是类型，第 1～4 字节是 x……」</td><td>极致紧凑</td><td>难维护、容易出错</td></tr>
+  </table>
+  <p>你的项目用 JSON（客户端 <code>JSON.stringify</code>，服务端用 <a class="src-link" data-src="server/src/util/json.cpp:1">util/json.cpp</a> 手写的解析器）。很多商业游戏用 Protobuf。第 12 章会再简单介绍一下 Protobuf。</p>
+
+  <div class="video" data-bv="BV1924y127sK" data-title="TCP 粘包问题详解【C/C++/Qt】（爱编程的大丙）" data-desc="15 集，有粘包现象的演示、封包和拆包的实现、readn/writen 函数。用 C/C++ 讲，正好对应这一章。"></div>
+
+  <details class="quiz"><summary>客户端连续 send 了两条 100 字节的消息，服务端第一次 recv 读到了 150 字节，正确的处理方法是什么？</summary>
+    <p>把 150 字节追加到连接的接收缓冲区，按协议解析：拆出第一条完整的 100 字节消息处理掉，剩下的 50 字节留在缓冲区里，等下次 recv 收到剩下的 50 字节后再拼成第二条。</p>
+  </details>
+  <details class="quiz"><summary>为什么网络协议要统一规定字节序？</summary>
+    <p>不同 CPU 的字节序可能不同。如果发送方按小端序写，接收方按大端序读，3000 就会被读成 47115（0xB80B）。双方约定统一用大端序（网络字节序），就不会出错。</p>
+  </details>
+  <details class="quiz"><summary>UDP 会有粘包问题吗？</summary>
+    <p>不会。UDP 是数据报协议，每次 sendto 发出的就是一个独立的包，接收方每次 recvfrom 收到的也是一个完整的包（要么完整收到，要么整个丢失）。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch7" data-num="7" data-title="HTTP 快速入门" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 7 章</span>HTTP 快速入门 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">WebSocket 连接是从一个 HTTP 请求开始的，所以要先认识 HTTP。HTTP 本身也是服务端最常用的协议之一（登录、充值、后台管理接口通常都是 HTTP）。</p>
+
+  <h3>7.1 HTTP 是什么</h3>
+  <p>HTTP 是浏览器和网站之间说话的格式，建立在 TCP 之上。它是一个<strong>文本协议</strong>，你完全可以用肉眼读懂。模式非常简单：<strong>客户端发一个请求，服务端回一个响应</strong>，一问一答。</p>
+  <p>在浏览器里按 <kbd>F12</kbd> 打开开发者工具，切到「网络（Network）」标签，刷新任意网页，点开任意一条，你就能看到真实的请求和响应。</p>
+
+  <h3>7.2 请求长什么样</h3>
+  <pre>GET /index.html?lang=zh HTTP/1.1          ← 请求行：方法 路径 版本
+Host: www.example.com                      ← 头部（header）：一行一个「名字: 值」
+User-Agent: Mozilla/5.0 ...
+Accept: text/html
+                                           ← 一个空行，表示头部结束
+（如果是 POST，这里是请求体 body）</pre>
+  <ul>
+    <li><strong>方法</strong>：<code>GET</code>（获取）、<code>POST</code>（提交数据）、<code>PUT</code>、<code>DELETE</code> 等。</li>
+    <li><strong>路径</strong>：要访问的资源，<code>?</code> 后面是参数。</li>
+    <li><strong>头部</strong>：各种附加信息，名字不区分大小写。</li>
+    <li>每一行都以 <code>\r\n</code>（回车 + 换行，两个字节）结尾。<strong>头部和正文之间是一个空行，所以头部的结尾标志是 <code>\r\n\r\n</code></strong>，这就是 6.2 节说的「分隔符」方法。</li>
+  </ul>
+
+  <h3>7.3 响应长什么样</h3>
+  <pre>HTTP/1.1 200 OK                           ← 状态行：版本 状态码 状态说明
+Content-Type: text/html; charset=utf-8
+Content-Length: 1234                       ← 正文有多少字节（这是「长度前缀」方法！）
+
+&lt;html&gt;...（正文）</pre>
+  <p>有意思的是，HTTP 同时用了两种划分边界的方法：头部用<strong>分隔符</strong>（<code>\r\n\r\n</code>）找结尾，正文用<strong>长度</strong>（<code>Content-Length</code>）。</p>
+
+  <h3>7.4 常见状态码</h3>
+  <table>
+    <tr><th>状态码</th><th>意思</th><th>什么时候出现</th></tr>
+    <tr><td><code>101</code></td><td>Switching Protocols，切换协议</td><td><strong>WebSocket 握手成功</strong>（下一章的主角）</td></tr>
+    <tr><td><code>200</code></td><td>OK</td><td>成功</td></tr>
+    <tr><td><code>301</code> / <code>302</code></td><td>重定向</td><td>资源搬家了，去另一个地址</td></tr>
+    <tr><td><code>400</code></td><td>Bad Request</td><td>请求格式不对</td></tr>
+    <tr><td><code>401</code> / <code>403</code></td><td>未登录 / 没权限</td><td></td></tr>
+    <tr><td><code>404</code></td><td>Not Found</td><td>路径不存在</td></tr>
+    <tr><td><code>500</code></td><td>Internal Server Error</td><td>服务端代码出错了</td></tr>
+  </table>
+  <p>记忆方法：<strong>1 开头是「处理中」，2 开头是成功，3 开头是去别处，4 开头是客户端的错，5 开头是服务端的错</strong>。</p>
+
+  <h3>7.5 HTTP 的局限：服务端不能主动说话</h3>
+  <p>HTTP 是严格的一问一答：<strong>只有客户端问了，服务端才能答</strong>。服务端想主动告诉客户端「有人打了你一下」，是做不到的。</p>
+  <p>在 WebSocket 出现之前，网页聊天室只能用「轮询」：浏览器每隔一秒问一次服务端「有新消息吗？」。绝大多数时候答案是「没有」，白白浪费资源，而且消息最多要延迟一秒才能看到。对于每秒要同步几十次位置的游戏，这完全不可用。</p>
+  <p>这就是 WebSocket 要解决的问题。</p>
+  <div class="box key"><div class="box-title">HTTPS 是什么</div>
+    <p>HTTPS = HTTP + TLS 加密。内容和 HTTP 完全一样，只是在 TCP 和 HTTP 之间多了一层加密，防止数据在路上被偷看或篡改。同理，<code>wss://</code> 就是加密的 WebSocket（第 12 章）。</p>
+  </div>
+
+  <div class="video" data-bv="BV1js411g7Fw" data-title="HTTP协议详解" data-desc="9 集，讲 HTTP 的概念和工作流程、方法与状态码，还有用 socket 手写发送 GET 请求，能把这一章和第 4 章连起来。"></div>
+
+  <details class="quiz"><summary>服务端怎么知道一个 HTTP 请求的头部已经收完了？</summary>
+    <p>找到连续的 <code>\r\n\r\n</code>（一个空行）就说明头部结束了。如果收到的数据里还没有它，就说明头部还没收完，要等下次 recv。</p>
+  </details>
+  <details class="quiz"><summary>为什么网页游戏不能只用 HTTP 做实时同步？</summary>
+    <p>HTTP 只能由客户端发起请求，服务端不能主动推送。要实时知道其他玩家的动作只能不停地轮询，延迟高、浪费资源。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch8" data-num="8" data-title="WebSocket 全解" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 8 章</span>WebSocket 全解 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">WebSocket 在一条 TCP 连接上实现了「双方随时都能说话」。它只规定了两件事：开始时怎么打招呼（握手），之后的字节怎么切成一条条消息（帧）。标准文档编号是 RFC 6455。</p>
+
+  <h3>8.1 WebSocket 在哪一层</h3>
+  <div class="dg dg-stack">
+    <div class="layer" style="background:var(--seg-4)"><b>你的游戏消息（JSON）</b><code>{"type":"move","x":12,"y":30}</code></div>
+    <div class="down">↓ 装进</div>
+    <div class="layer" style="background:var(--seg-2)"><b>WebSocket 帧</b><span>[帧头：类型、长度、掩码] + 消息内容</span></div>
+    <div class="down">↓ 写进</div>
+    <div class="layer" style="background:var(--seg-1)"><b>TCP 字节流</b><span>可靠、有序，但没有消息边界</span></div>
+    <div class="down">↓</div>
+    <div class="layer" style="background:var(--seg-3)"><b>IP 网络</b><span>尽力送，可能丢、可能乱</span></div>
+  </div>
+  <p>WebSocket 的作用就是第 6 章说的「应用层协议」：<strong>它用帧头里的长度字段解决了 TCP 的粘包问题</strong>。浏览器的 <code>ws.send(text)</code> 发出一帧，服务端解析出完整的一帧再交给游戏逻辑，游戏逻辑永远拿到的是完整的消息。</p>
+  <table>
+    <tr><th></th><th>HTTP</th><th>WebSocket</th></tr>
+    <tr><td>谁能发起</td><td>只有客户端</td><td><strong>双方随时都能发</strong>（全双工）</td></tr>
+    <tr><td>连接</td><td>一问一答（可以复用连接，但仍是一问一答）</td><td>一直保持连接（长连接）</td></tr>
+    <tr><td>每条消息的额外开销</td><td>几百字节的头部</td><td>2～14 字节的帧头</td></tr>
+    <tr><td>地址</td><td><code>http://</code>、<code>https://</code></td><td><code>ws://</code>、<code>wss://</code></td></tr>
+  </table>
+
+  <h3>8.2 浏览器这边：只要几行</h3>
+  <pre><span class="fname">client/src/net/GameClient.ts（简化）</span><code class="js">const ws = new WebSocket('ws://localhost:3000/ws');   // 发起连接（TCP 握手 + WebSocket 握手）
+ws.onopen    = () =&gt; ws.send(JSON.stringify({ type: 'join', name: '小明' }));   // 连上了
+ws.onmessage = (ev) =&gt; { const msg = JSON.parse(ev.data); /* 处理服务端消息 */ };
+ws.onclose   = () =&gt; { /* 连接断了 */ };</code></pre>
+  <p>浏览器把握手、分帧、掩码全都替你做好了。但服务端（尤其是你这个不用第三方库的项目）要自己实现这一切，下面就来看看具体怎么做。</p>
+
+  <h3>8.3 握手：从 HTTP「升级」成 WebSocket</h3>
+  <p>TCP 连接建立后，浏览器先发一个<strong>普通的 HTTP 请求</strong>，但带了几个特殊的头部，意思是「我想把这条连接升级成 WebSocket」：</p>
+  <pre>GET /ws HTTP/1.1
+Host: localhost:3000
+Upgrade: websocket                              ← 我想升级成 websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==     ← 一个随机生成的 16 字节值（Base64 编码）
+Sec-WebSocket-Version: 13                       ← 协议版本，目前只有 13
+</pre>
+  <p>服务端同意的话，回复状态码 <strong>101</strong>：</p>
+  <pre>HTTP/1.1 101 Switching Protocols
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=   ← 根据 Key 算出来的值
+</pre>
+  <p><strong>从这一刻起，这条 TCP 连接上就不再说 HTTP 了</strong>，双方改用 WebSocket 帧格式通信。</p>
+
+  <h4>Sec-WebSocket-Accept 是怎么算出来的</h4>
+  <p>规则是固定的：</p>
+  <ol>
+    <li>把客户端发来的 Key 和一个<strong>写死在标准里的字符串</strong> <code>258EAFA5-E914-47DA-95CA-C5AB0DC85B11</code> 拼在一起。</li>
+    <li>对拼好的字符串做 <strong>SHA-1</strong> 哈希，得到 20 个字节。</li>
+    <li>把这 20 个字节做 <strong>Base64</strong> 编码，就是 Accept。</li>
+  </ol>
+  <p>为什么要这么麻烦？这不是为了加密（这个算法是公开的），而是为了<strong>证明服务端真的理解 WebSocket 协议</strong>，而不是一个碰巧回了 101 的普通 HTTP 服务器。浏览器会自己也算一遍，对不上就拒绝连接。</p>
+  <div class="box cpp"><div class="box-title">术语解释：SHA-1 和 Base64</div>
+    <ul>
+      <li><strong>哈希（Hash）</strong>：把任意长度的数据变成固定长度的「指纹」。同样的输入永远得到同样的输出，输入稍微改一点，输出就完全不同。刷题时你用过的字符串哈希是同一个思想，SHA-1 是一种设计得更复杂的哈希，输出 20 字节。</li>
+      <li><strong>Base64</strong>：把任意字节变成只包含 <code>A-Z a-z 0-9 + /</code> 这 64 个可打印字符的文本。因为 HTTP 头部只能放文本，SHA-1 输出的原始字节里可能有换行符之类的东西，所以要转一下。每 3 个字节变成 4 个字符，所以 20 字节变成 28 个字符。</li>
+    </ul>
+  </div>
+  <div class="demo" id="demo-accept">
+    <div class="demo-title">握手计算器</div>
+    <div class="controls">
+      <label>Sec-WebSocket-Key: <input type="text" id="accept-key" value="dGhlIHNhbXBsZSBub25jZQ==" style="width:260px"></label>
+      <button type="button" id="accept-rand">随机生成一个 Key</button>
+    </div>
+    <div id="accept-out" class="mono" style="font-size:13.5px;line-height:1.9"></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">默认值是 RFC 6455 标准文档里的示例，算出来的结果应该正好是 <code>s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>。这个计算器的 SHA-1 是在网页里用 JavaScript 实现的，和你项目里 <code>util/crypto.cpp</code> 做的是同一件事。</p>
+  </div>
+
+  <div class="demo" id="demo-wshs">
+    <div class="demo-title">一个 WebSocket 连接从头到尾的完整过程</div>
+  </div>
+
+  <h3>8.4 帧格式：每条消息前面的「帧头」</h3>
+  <p>握手之后，每条消息都被装进一个<strong>帧（frame）</strong>。帧头最短 2 字节，最长 14 字节：</p>
+  <div class="dg" style="overflow-x:auto"><div class="frame-bar">
+    <div class="fb" style="flex:1.2;background:var(--seg-1)"><small>第 0 字节</small><div class="fb-in"><span style="flex:1">FIN<br>1 位</span><span style="flex:1.6">RSV<br>3 位</span><span style="flex:2">opcode<br>4 位</span></div></div>
+    <div class="fb" style="flex:1.2;background:var(--seg-2)"><small>第 1 字节</small><div class="fb-in"><span style="flex:1">MASK<br>1 位</span><span style="flex:2.6">payload len<br>7 位</span></div></div>
+    <div class="fb" style="flex:1;background:var(--seg-3)"><small>接下来 0 / 2 / 8 字节</small><div class="fb-in"><span>扩展长度<br>（可选）</span></div></div>
+    <div class="fb" style="flex:.9;background:var(--seg-5)"><small>接下来 0 / 4 字节</small><div class="fb-in"><span>掩码 key<br>（可选）</span></div></div>
+    <div class="fb" style="flex:1.4;background:var(--seg-4)"><small>剩下的全部</small><div class="fb-in"><span>消息内容<br>payload</span></div></div>
+  </div></div>
+  <table>
+    <tr><th>字段</th><th>位置</th><th>意思</th></tr>
+    <tr><td><strong>FIN</strong></td><td>第 0 字节最高位</td><td>1 = 这是一条消息的最后一帧。一条很长的消息可以拆成多帧发（分片），绝大多数时候一帧就是一条完整消息，FIN = 1</td></tr>
+    <tr><td><strong>RSV1-3</strong></td><td>接下来 3 位</td><td>保留给扩展用（比如压缩），没有协商扩展时必须是 0</td></tr>
+    <tr><td><strong>opcode</strong></td><td>第 0 字节低 4 位</td><td>帧类型：<code>0x1</code> 文本，<code>0x2</code> 二进制，<code>0x0</code> 续帧（分片的后续部分），<code>0x8</code> 关闭，<code>0x9</code> Ping，<code>0xA</code> Pong</td></tr>
+    <tr><td><strong>MASK</strong></td><td>第 1 字节最高位</td><td>1 = 内容用了掩码。<strong>客户端发给服务端的帧必须是 1，服务端发给客户端的必须是 0</strong></td></tr>
+    <tr><td><strong>payload len</strong></td><td>第 1 字节低 7 位</td><td>0～125：这就是内容长度。126：真正的长度在后面 2 字节里。127：真正的长度在后面 8 字节里</td></tr>
+    <tr><td><strong>掩码 key</strong></td><td>MASK=1 时有 4 字节</td><td>客户端随机生成的 4 个字节</td></tr>
+    <tr><td><strong>payload</strong></td><td>最后</td><td>消息内容。如果有掩码，第 i 个字节要和 <code>key[i % 4]</code> 做异或才能还原</td></tr>
+  </table>
+  <p>为什么长度要搞「126 和 127」这么绕？为了<strong>省字节</strong>：游戏消息绝大多数不到 125 字节，帧头只要 2 字节；只有长消息才需要额外的长度字节。这是变长编码的常见技巧。</p>
+
+  <div class="demo" id="demo-frame">
+    <div class="demo-title">WebSocket 帧编码器</div>
+    <div class="controls">
+      <label>消息内容 <input type="text" id="frame-text" value='{"type":"move","x":12}' style="width:280px"></label>
+    </div>
+    <div class="controls">
+      <label><input type="radio" name="frame-dir" value="c2s" checked> 客户端 → 服务端（带掩码）</label>
+      <label><input type="radio" name="frame-dir" value="s2c"> 服务端 → 客户端（不带掩码）</label>
+      <label><input type="checkbox" id="frame-long"> 把内容重复 10 遍（看看长度超过 125 时的变化）</label>
+    </div>
+    <div class="legend">
+      <span style="--c:var(--seg-1)">第 0 字节 FIN+opcode</span>
+      <span style="--c:var(--seg-2)">第 1 字节 MASK+长度</span>
+      <span style="--c:var(--seg-3)">扩展长度</span>
+      <span style="--c:var(--seg-5)">掩码 key</span>
+      <span style="--c:var(--seg-4)">消息内容</span>
+    </div>
+    <div id="frame-out"></div>
+  </div>
+
+  <h4>为什么客户端要加掩码？</h4>
+  <p>不是为了加密（掩码 key 就明文放在帧头里，谁都能解）。这是为了防一种针对<strong>网络中间代理</strong>的攻击：如果允许恶意网页随意控制发出的字节，它可以构造出看起来像 HTTP 请求的数据，骗过某些老旧的缓存代理服务器，污染它们的缓存。加上随机掩码后，网页就无法控制实际在网线上出现的字节了。</p>
+  <p>你只需要记住结论：<strong>客户端→服务端必须带掩码，服务端→客户端不能带掩码</strong>。服务端收到不带掩码的帧，按标准应该断开连接。</p>
+
+  <h4>控制帧：Close、Ping、Pong</h4>
+  <ul>
+    <li><strong>Close（0x8）</strong>：想关闭连接时先发一个 Close 帧，内容是 2 字节的<strong>关闭码</strong>（大端序），对方回一个 Close 帧，然后关闭 TCP。常见关闭码：<code>1000</code> 正常关闭，<code>1001</code> 离开（比如关闭网页），<code>1002</code> 协议错误，<code>1009</code> 消息太大。</li>
+    <li><strong>Ping（0x9）/ Pong（0xA）</strong>：心跳。一方发 Ping，另一方必须尽快回 Pong（内容原样带回）。浏览器会自动回 Pong，不需要你写代码。</li>
+    <li>控制帧不能分片，内容最多 125 字节。</li>
+  </ul>
+
+  <h3>8.5 对照你的项目：握手代码</h3>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:166（节选）</span><code class="cpp">void WebSocketServer::handleHandshake(Connection&amp; c) {
+  size_t end = c.in.find("\r\n\r\n");      // 找 HTTP 头部的结尾
+  if (end == std::string::npos) {          // 还没收完整
+    if (c.in.size() &gt; kMaxHandshake) reject("431 ...", "请求头过长");   // 太长了，可能是攻击
+    return;                                // 等下次 recv 再来
+  }
+  // ... 逐行解析请求行和头部，取出 upgrade、key、version ...
+
+  if (method != "GET" || path != path_) { reject("404 Not Found", ...); return; }
+  if (upgrade.find("websocket") == std::string::npos || key.empty()) { reject("426 Upgrade Required", ...); return; }
+  if (version != "13") { reject("400 Bad Request", ...); return; }
+
+  auto digest = util::sha1(key + kWebSocketGuid);          // SHA-1(Key + 固定字符串)
+  c.out += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
+  c.out += util::base64Encode(digest.data(), digest.size());   // Base64
+  c.out += "\r\n\r\n";
+  c.in.erase(0, end + 4);                  // 删掉已处理的握手请求（+4 是 \r\n\r\n）
+  c.state = Connection::State::Open;       // 状态切换：握手中 → 已打开
+  flush(c);                                // 把 101 响应发出去
+  if (c.state == Connection::State::Open &amp;&amp; handler_) handler_-&gt;onOpen(c.id);   // 通知游戏层：有新玩家
+}</code></pre>
+  <p>注意第一行的 <code>find("\r\n\r\n")</code>：握手请求也可能被拆成好几次 recv 收到（第 6 章的拆包），所以先检查头部是否完整，不完整就 return 等下次。这就是「分隔符」方法的实际应用。</p>
+  <div class="box cpp"><div class="box-title">C++ 小课堂</div>
+    <p><code>reject</code> 是在函数开头定义的一个 lambda（1.7 节），作用是「给客户端回一个错误的 HTTP 响应，然后准备关闭连接」。因为有好几种拒绝情况，所以写成一个小函数复用。</p>
+    <p><code>auto digest = ...</code>：<code>util::sha1</code> 返回一个装着 20 个字节的 <code>std::array</code>，<code>digest.data()</code> 是指针，<code>digest.size()</code> 是 20，又是「指针 + 长度」。</p>
+  </div>
+
+  <h3>8.6 对照你的项目：帧解析代码</h3>
+  <p>这是整个项目网络部分最精华的一段。有了上面的帧格式表格和帧编码器，你应该能逐行对上了：</p>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:241（节选，略去了部分类型转换）</span><code class="cpp">void WebSocketServer::handleFrames(Connection&amp; c) {
+  size_t pos = 0;                                    // 当前解析到缓冲区的哪个位置
+  while (c.state == Connection::State::Open) {
+    size_t avail = c.in.size() - pos;                // 还剩多少字节没解析
+    if (avail &lt; 2) break;                            // 连最短的帧头（2 字节）都不够，等下次
+    const auto* p = reinterpret_cast&lt;const uint8_t*&gt;(c.in.data() + pos);   // 换成无符号字节来看
+    bool fin = p[0] &amp; 0x80;                          // 第 0 字节最高位
+    uint8_t rsv = p[0] &amp; 0x70;                       // 0x70 = 0111 0000，中间 3 位
+    uint8_t opcode = p[0] &amp; 0x0F;                    // 低 4 位
+    bool masked = p[1] &amp; 0x80;                       // 第 1 字节最高位
+    uint64_t len = p[1] &amp; 0x7F;                      // 低 7 位
+    size_t header = 2;
+    if (len == 126) {                                // 真正的长度在后面 2 字节
+      if (avail &lt; 4) break;
+      len = (uint64_t(p[2]) &lt;&lt; 8) | p[3];            // 大端序拼起来
+      header = 4;
+    } else if (len == 127) {                         // 真正的长度在后面 8 字节
+      if (avail &lt; 10) break;
+      len = 0;
+      for (int i = 0; i &lt; 8; i++) len = (len &lt;&lt; 8) | p[2 + i];
+      header = 10;
+    }
+    if (rsv || !masked) { startClose(c, 1002); break; }   // 客户端必须加掩码 → 否则协议错误
+    if (len &gt; kMaxMessage) { startClose(c, 1009); break; } // 太大 → 拒绝
+    if (avail &lt; header + 4 + len) break;             // 整帧还没到齐，等下次（+4 是掩码 key）
+
+    const uint8_t* mask = p + header;                // 掩码 key 的位置
+    std::string payload(reinterpret_cast&lt;const char*&gt;(p + header + 4), len);
+    for (size_t i = 0; i &lt; payload.size(); i++) payload[i] = payload[i] ^ mask[i % 4];   // 解掩码
+    pos += header + 4 + len;                         // 跳过这一整帧
+
+    // ... 根据 opcode 处理：控制帧（Close/Ping/Pong），或者拼接文本消息 ...
+    // 完整的一条文本消息拼好后：
+    //   handler_-&gt;onMessage(c.id, text);            // 交给游戏层
+  }
+  if (c.state == Connection::State::Open) c.in.erase(0, pos);   // 一次性删掉所有处理完的字节
+}</code></pre>
+  <div class="box key"><div class="box-title">这段代码就是第 6 章收包套路的真实版本</div>
+    <p>① 数据已经在 <code>handleReadable</code> 里追加到 <code>c.in</code> 了；② 循环：先看够不够帧头，再看够不够整帧，<strong>每个 <code>if (avail &lt; ...) break;</code> 都是在说「数据还不够，等下次」</strong>；③ 够了就取出来处理，最后统一 erase。</p>
+    <p>还有一个细节：代码用 <code>pos</code> 记录位置，循环结束后才一次性 <code>erase</code>，而不是每处理一帧就 erase 一次。因为 erase 开头的数据要把后面所有字节往前挪，一次挪比挪很多次快。</p>
+  </div>
+
+  <h4>发送：sendFrame</h4>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:337（节选）</span><code class="cpp">void WebSocketServer::sendFrame(Connection&amp; c, uint8_t opcode, std::string_view payload) {
+  size_t n = payload.size();
+  c.out += static_cast&lt;char&gt;(0x80 | opcode);    // FIN=1 + opcode。服务端发的帧不加掩码
+  if (n &lt; 126) {
+    c.out += static_cast&lt;char&gt;(n);               // MASK=0 + 长度
+  } else if (n &lt;= 0xFFFF) {
+    c.out += static_cast&lt;char&gt;(126);             // 用 2 字节扩展长度
+    c.out += static_cast&lt;char&gt;((n &gt;&gt; 8) &amp; 0xFF);
+    c.out += static_cast&lt;char&gt;(n &amp; 0xFF);
+  } else { /* 8 字节扩展长度 */ }
+  c.out += payload;                               // 内容
+  if (c.out.size() &gt; kMaxOutBuffer) { drop(c); return; }   // 对方太久不读，积压太多，断开
+  flush(c);                                       // 尽量立刻发出去
+}</code></pre>
+  <p>注意它不是直接调用 send，而是<strong>先追加到 <code>c.out</code>（这个连接的发送缓冲区），再调用 flush</strong>。flush 会尽量发，发不完的留在 <code>c.out</code> 里，等 poll 报告 POLLOUT 时再继续。这就是第 4 章「send 不一定一次发完」的正确处理方式。</p>
+
+  <div class="video" data-bv="BV1af846kEA7" data-title="WebSocket 和 HTTP 到底什么关系？握手、帧、掩码、心跳全讲清" data-desc="用动画把握手、帧结构、掩码和心跳串起来讲，重点讲握手后连接发生了什么变化，正好对应这一章的内容。"></div>
+
+  <details class="quiz"><summary>客户端发了一条 5 字节的文本消息 "hello"，这一帧一共多少字节？</summary>
+    <p>2（帧头）+ 4（掩码 key，客户端必须带）+ 5（内容）= <strong>11 字节</strong>。如果是服务端发同样的消息，就是 2 + 5 = 7 字节。可以用上面的帧编码器验证。</p>
+  </details>
+  <details class="quiz"><summary>一帧的第 1 字节是 <code>0xFE</code>，说明什么？</summary>
+    <p>0xFE = 1111 1110。最高位 MASK = 1（带掩码）；低 7 位 = 111 1110 = 126，说明真正的长度在后面 2 个字节里。</p>
+  </details>
+  <details class="quiz"><summary>为什么握手响应里的 Accept 值要服务端算，而不是随便回一个？</summary>
+    <p>为了让客户端确认对方真的是一个 WebSocket 服务端，而不是一个误把请求当普通 HTTP 处理的服务器。客户端知道 Key，会用同样的算法验证 Accept。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch9" data-num="9" data-title="连接的一生：状态机、超时与心跳" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 9 章</span>连接的一生：状态机、超时与心跳 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">能收发消息只是开始。真实的网络里，玩家会突然断网、恶意程序会故意发垃圾数据、手机会切到后台。服务端必须在任何情况下都不崩溃、不泄漏资源。这一章讲怎么做到。</p>
+
+  <h3>9.1 用状态机管理连接</h3>
+  <p>一个连接在不同阶段，能做的事情不一样：握手完成前不能收游戏消息，正在关闭时不应该再发新消息。用一个变量记住「当前处于哪个阶段」，并规定「什么事件会让它进入哪个阶段」，这就是<strong>状态机</strong>。</p>
+  <div class="dg"><div class="dg-sm">
+    <div class="node">Handshake<br><small>握手中</small></div>
+    <div class="arrow"><span>握手成功</span><b>⟶</b></div>
+    <div class="node main">Open<br><small>已打开</small></div>
+    <div class="arrow"><span>发出或收到 Close 帧</span><b>⟶</b></div>
+    <div class="node">Closing<br><small>关闭中</small></div>
+    <div class="down">↓<br>握手失败 / 超时 10 秒</div><div></div>
+    <div class="down">↓<br>对方断开 / 出错 / 心跳超时</div><div></div>
+    <div class="down">↓<br>对方断开 / 超时 5 秒</div>
+    <div class="node bad" style="grid-column:1 / -1">Dropped 已断开（socket 已关闭，等 removeDropped 从表里删掉）</div>
+  </div></div>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:50</span><code class="cpp">struct WebSocketServer::Connection {
+  enum class State { Handshake, Open, Closing, Dropped };
+  ConnId id = 0;
+  socket_t sock = kInvalidSocket;
+  State state = State::Handshake;        // 新连接一开始处于握手阶段
+  bool opened = false;                   // 是否握手成功过（决定断开时要不要通知游戏层）
+  bool awaitingPong = false;             // 是否在等对方回 Pong（心跳用）
+  Clock::time_point since = Clock::now();   // 进入当前状态的时间（超时检查用）
+  std::string in;                        // 接收缓冲区：收到但还没解析的字节
+  std::string out;                       // 发送缓冲区：要发但还没发完的字节
+  std::string message;                   // 分片消息的拼接区
+  uint8_t messageOpcode = 0;
+};</code></pre>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>每个连接都要有<strong>自己的</strong>接收缓冲区和发送缓冲区，因为每个连接的数据进度都不一样。玩家 A 的半条消息和玩家 B 的半条消息绝对不能混在一起。这是写多连接服务器的基本功。</p>
+  </div>
+
+  <h3>9.2 超时：不能无限等</h3>
+  <p>任何「等待」都必须有期限，否则恶意客户端可以只连上不说话，一直占着资源。如果有人开几万个这样的连接，服务器就被拖垮了（这类攻击叫 Slowloris）。</p>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:416</span><code class="cpp">void WebSocketServer::sweepTimeouts() {
+  auto now = Clock::now();
+  for (auto&amp; [id, c] : conns_) {
+    if (c-&gt;state == Connection::State::Handshake &amp;&amp; now - c-&gt;since &gt; kHandshakeTimeout) drop(*c);   // 10 秒还没握手完
+    else if (c-&gt;state == Connection::State::Closing &amp;&amp; now - c-&gt;since &gt; kClosingTimeout) drop(*c);  // 5 秒还没关完
+  }
+}</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：std::chrono 时间</div>
+    <p><code>Clock::now()</code> 获取当前时间点，两个时间点相减得到一段时长，可以直接和 <code>std::chrono::seconds(10)</code> 这样的时长比较。<code>steady_clock</code> 是「只会往前走的时钟」，不受用户修改系统时间影响，所以服务端计时都用它。</p>
+  </div>
+
+  <h3>9.3 心跳：发现「假在线」的连接</h3>
+  <p>第 3 章的自测题提到：如果客户端突然断网（拔网线、手机进电梯），根本来不及发 FIN，服务端的 TCP 不会知道连接已经断了，会一直以为玩家在线。</p>
+  <p>解决办法是<strong>心跳</strong>：定期给对方发一个小消息，对方必须回复；长时间没回复，就认定连接已断。</p>
+  <pre><span class="fname">server/src/net/websocket_server.cpp:424</span><code class="cpp">void WebSocketServer::heartbeat() {          // 主循环每 30 秒调用一次
+  for (auto&amp; [id, c] : conns_) {
+    if (c-&gt;state != Connection::State::Open) continue;
+    if (c-&gt;awaitingPong) {
+      drop(*c);                               // 上一轮发的 Ping，到现在都没回 Pong → 断开
+    } else {
+      c-&gt;awaitingPong = true;                 // 标记「在等回复」
+      sendFrame(*c, kPing, {});               // 发一个 Ping
+    }
+  }
+  removeDropped();
+}
+// 收到 Pong 时（handleFrames 里）：c.awaitingPong = false;</code></pre>
+  <p>这个设计很简洁：每 30 秒检查一次，所以一个断网的玩家最多 60 秒后会被发现。浏览器收到 Ping 会自动回 Pong，客户端代码不用管。</p>
+  <div class="box key"><div class="box-title">TCP 自己没有心跳吗？</div>
+    <p>TCP 有一个叫 <strong>keepalive</strong> 的机制，但它默认要 2 小时没数据才开始检测，对游戏来说太慢了。所以游戏服务端几乎都在应用层自己做心跳。</p>
+  </div>
+
+  <h3>9.4 防御性编程：永远不要相信客户端</h3>
+  <p>服务端代码最重要的心态：<strong>客户端发来的任何数据都可能是恶意的或损坏的</strong>。你的项目在网络层做了这些检查：</p>
+  <table>
+    <tr><th>检查</th><th>项目里的常量</th><th>防的是什么</th></tr>
+    <tr><td>握手请求头最大 8KB</td><td><code>kMaxHandshake</code></td><td>发超长请求头耗内存</td></tr>
+    <tr><td>单条消息最大 64KB</td><td><code>kMaxMessage</code></td><td>长度字段写一个巨大的数</td></tr>
+    <tr><td>接收缓冲区最大 256KB</td><td><code>kMaxInBuffer</code></td><td>疯狂发数据</td></tr>
+    <tr><td>发送缓冲区最大 8MB</td><td><code>kMaxOutBuffer</code></td><td>客户端故意不读，让服务端的待发数据越积越多</td></tr>
+    <tr><td>握手超时 10 秒、关闭超时 5 秒</td><td><code>kHandshakeTimeout</code>、<code>kClosingTimeout</code></td><td>连上不说话，占着连接</td></tr>
+    <tr><td>帧必须带掩码、RSV 必须为 0、控制帧不超过 125 字节</td><td></td><td>格式错误的数据</td></tr>
+  </table>
+  <p>这些常量都在文件开头：<a class="src-link" data-src="server/src/net/websocket_server.cpp:13"></a>。游戏逻辑层也一样：玩家说「我移动到了 (x, y)」，服务端要检查这个位置合不合理（是不是瞬移了、是不是穿墙了），不合理就拒绝。这是反作弊的基础。</p>
+
+  <h3>9.5 断开连接时的清理</h3>
+  <p>连接断开时要做两件事：<strong>释放网络资源</strong>（关闭 socket）和<strong>通知游戏层</strong>（把玩家从房间里移除、告诉其他玩家「某某离开了」）。</p>
+  <p>项目里这两件事是分开做的：<code>drop()</code> 只关闭 socket 并标记为 Dropped，真正从 <code>conns_</code> 里删除和通知游戏层，统一在 <code>removeDropped()</code> 里做（<a class="src-link" data-src="server/src/net/websocket_server.cpp:395"></a>）。为什么不在 drop 里直接删？</p>
+  <div class="box danger"><div class="box-title">常见坑：一边遍历容器一边删除</div>
+    <p>drop 可能在 <code>for (auto&amp; [id, c] : conns_)</code> 循环中间被调用（比如心跳检查时）。如果在遍历一个 <code>unordered_map</code> 时删除它的元素，迭代器会失效，程序会崩溃或出现奇怪的行为。所以先打标记，等遍历结束再统一删除。这是 C++ 里非常常见的 bug 来源。</p>
+  </div>
+
+  <h3>9.6 客户端：断线重连</h3>
+  <p>服务端发现断线后会清理玩家；客户端也要处理断线：<code>ws.onclose</code> 里提示玩家，或者自动重连。重连后通常需要重新登录（发 token），服务端再把玩家放回原来的房间。重连逻辑是游戏服务端面试中常被问到的设计题。</p>
+
+  <details class="quiz"><summary>为什么每个连接都要有自己的 in 和 out 缓冲区？</summary>
+    <p>因为每个连接的数据到达进度、发送进度都不同。A 的半条消息要等 A 的后续数据来拼，B 发不完的数据要等 B 的 socket 可写时再发，不能混在一起。</p>
+  </details>
+  <details class="quiz"><summary>玩家拔掉网线，服务端在项目的设置下最长多久能发现？</summary>
+    <p>最长约 60 秒。心跳每 30 秒一次：第一次心跳发出 Ping 并标记 awaitingPong；30 秒后第二次心跳发现还没回 Pong，就断开。如果拔网线正好发生在一次心跳之后，就要等将近两个周期。</p>
+  </details>
+  <details class="quiz"><summary>如果不设置 kMaxOutBuffer，会有什么风险？</summary>
+    <p>一个客户端如果一直不读数据（故意的，或者网络极差），服务端发给它的数据会在 out 缓冲区里无限堆积。几十个这样的连接就可能耗光服务器内存。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch10" data-num="10" data-title="游戏服务端的核心：tick 与同步" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 10 章</span>游戏服务端的核心：tick 与同步 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">前面讲的都是「通用服务端」也要会的网络知识。这一章讲游戏服务端特有的东西：游戏世界怎么在服务器上「动起来」，以及怎么让每个玩家看到的画面基本一致。</p>
+
+  <h3>10.1 游戏循环和 tick</h3>
+  <p>网站服务器是「有请求才干活」。游戏服务器不一样：就算没有任何玩家操作，子弹也要继续飞、怪物也要继续走。所以游戏服务器会<strong>按固定的时间间隔推进游戏世界</strong>，每推进一次叫一个 <strong>tick</strong>（也叫逻辑帧）。</p>
+  <ul>
+    <li><strong>tick 频率</strong>：每秒推进多少次。你的项目是 20 次（每 50 毫秒一次，<code>kTick = 50ms</code>）。射击游戏常见 30～128 次，MMO 常见 10～20 次。</li>
+    <li><strong>dt</strong>（delta time）：两个 tick 之间经过的时间（秒）。移动的计算方式是 <code>位置 += 速度 × dt</code>，这样不管 tick 频率是多少，物体每秒移动的距离都一样。</li>
+  </ul>
+  <pre><span class="fname">server/src/game/room.cpp:640</span><code class="cpp">void Room::tick(double dt, Clock::time_point now) {
+  stepBullets(dt, now);      // 推进所有子弹，检查是否打中人
+  updateMines(now);          // 检查地雷
+  processRespawns(now);      // 处理复活
+  broadcastPositions();      // 把这一轮移动过的玩家和怪物的位置发给所有人
+}</code></pre>
+  <div class="box analogy"><div class="box-title">刷题对照</div>
+    <p>这就是一道「实时模拟题」：每一步按规则更新所有对象的状态。区别是输入（玩家操作）不是一开始就全部给你的，而是在模拟过程中通过网络陆续到达的。事件循环在两次 tick 之间收下这些操作，下一个 tick 再一起结算。</p>
+  </div>
+  <div class="box project"><div class="box-title">对照你的项目：子弹为什么要「分段推进」</div>
+    <p><a class="src-link" data-src="server/src/game/room.cpp:647"></a> 的 <code>stepBullets</code> 里，每颗子弹每个 tick 不是一步走完，而是切成每段不超过 8 像素的小步。因为子弹很快，一个 tick 可能飞 30 像素，而角色半径只有十几像素，一步走完可能会直接「跳过」角色，没检测到碰撞。这是游戏物理里经典的<strong>穿透（tunneling）问题</strong>。</p>
+  </div>
+
+  <h3>10.2 服务器权威</h3>
+  <p>谁说了算？如果客户端说「我打中了他，他掉了 100 血」，服务端就信，那外挂可以随便改这个数。所以原则是：</p>
+  <div class="box key"><div class="box-title">一定要记住：永远不要相信客户端</div>
+    <p>客户端只上报<strong>意图</strong>（「我朝这个方向开了一枪」），服务端负责<strong>计算结果</strong>（子弹飞到哪、打中了谁、扣多少血）。关键的游戏数据（血量、金币、背包、伤害）只能由服务端修改。这叫<strong>服务器权威（server authoritative）</strong>。</p>
+  </div>
+  <p>但完全由服务端算也有代价：玩家每个操作都要等一来一回的网络延迟才能看到效果，手感会很差。所以实际项目会在「安全」和「手感」之间取舍。</p>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>你的项目就是一个很好的取舍例子：</p>
+    <ul>
+      <li><strong>攻击、子弹、伤害、怪物 AI</strong>：完全由服务端计算（服务器权威）。客户端只发 <code>{"type":"attack","dirX":..,"dirY":..}</code> 这样的意图，服务端还会检查攻击冷却时间，防止客户端发得太快（<a class="src-link" data-src="server/src/game/room.cpp:154"></a>）。</li>
+      <li><strong>玩家移动</strong>：由客户端计算后上报坐标，服务端只做了边界限制（<a class="src-link" data-src="server/src/game/room.cpp:142"></a>，注释写着「移动与碰撞由客户端计算，服务端只做边界限制」）。这样移动手感最好，但理论上外挂可以瞬移。如果要做成竞技游戏，服务端还应该检查「两次上报之间移动的距离是否超过了最大速度」。</li>
+    </ul>
+    <p>这是一个很好的练习题：试着在 <code>Room::move</code> 里加上速度检查。</p>
+  </div>
+
+  <h3>10.3 两种同步方式：状态同步和帧同步</h3>
+  <p>多人游戏要让每个玩家看到的世界一致，主流有两种做法：</p>
+  <table>
+    <tr><th></th><th>状态同步</th><th>帧同步（锁步）</th></tr>
+    <tr><td>谁计算游戏逻辑</td><td><strong>服务端</strong></td><td><strong>每个客户端各自算</strong>，服务端只转发操作</td></tr>
+    <tr><td>服务端发给客户端什么</td><td>计算<strong>结果</strong>：「A 在 (10,20)，B 掉了 30 血」</td><td>所有人的<strong>操作</strong>：「第 105 帧：A 按了左，B 按了攻击」</td></tr>
+    <tr><td>前提条件</td><td>无</td><td>所有客户端的计算必须<strong>完全一致</strong>（同样的输入一定得到同样的结果，连浮点数误差都要一样）</td></tr>
+    <tr><td>流量</td><td>较大（对象多时要发很多状态）</td><td>很小（只发操作）</td></tr>
+    <tr><td>反作弊</td><td>好（逻辑在服务端）</td><td>差（每个客户端都有完整数据，容易出「全图挂」）</td></tr>
+    <tr><td>断线重连</td><td>简单（把当前状态发过去就行）</td><td>麻烦（要从头重放所有操作，或者要有存档点）</td></tr>
+    <tr><td>典型游戏</td><td>MMO、大多数射击游戏、你的项目</td><td>RTS（星际争霸）、部分 MOBA、格斗游戏</td></tr>
+  </table>
+  <p>状态同步是更常见、更适合入门的方式，你的项目就是状态同步。面试时能讲清楚两者的区别和各自的适用场景就够了。</p>
+
+  <h3>10.4 延迟：网络游戏永远的敌人</h3>
+  <p>从客户端发消息到服务端，再到服务端的回复传回来，这一来一回的时间叫 <strong>RTT</strong>（往返时间），也就是游戏里显示的「延迟 / ping 值」。同城一般 10～30 毫秒，跨省 30～80 毫秒，跨国可能 150 毫秒以上。</p>
+  <p>延迟带来两个问题：</p>
+  <ol>
+    <li><strong>别人的动作会「一跳一跳」的</strong>：服务端每秒只发 20 次位置，客户端画面却每秒刷新 60 次。如果收到新位置就直接把角色放过去，角色会每 50 毫秒瞬移一下。再加上网络抖动，消息时快时慢，跳得更厉害。</li>
+    <li><strong>自己的操作会「慢半拍」</strong>：按下键后要等服务端确认才动，至少慢一个 RTT。</li>
+  </ol>
+  <p>对应的经典解决方案：</p>
+  <table>
+    <tr><th>技术</th><th>解决什么</th><th>做法</th></tr>
+    <tr><td><strong>插值（Interpolation）</strong></td><td>别人一跳一跳</td><td>不直接跳到新位置，而是在旧位置和新位置之间平滑过渡。通常会故意晚一点点（比如 100 毫秒）显示，保证手里总有两个快照可以在中间插值</td></tr>
+    <tr><td><strong>客户端预测（Prediction）</strong></td><td>自己慢半拍</td><td>按下键后客户端<strong>先自己动起来</strong>，同时把操作发给服务端。服务端的结果回来后如果和预测不一致，再纠正（和解，Reconciliation）</td></tr>
+    <tr><td><strong>延迟补偿（Lag Compensation）</strong></td><td>开枪时瞄准的是「过去的」敌人</td><td>服务端判定命中时，把其他玩家的位置「倒回」到开枪者看到的那个时刻再算</td></tr>
+  </table>
+
+  <div class="demo" id="demo-lag">
+    <div class="demo-title">延迟与插值演示</div>
+    <p style="margin:0 0 6px;font-size:14.5px">上面是服务端里真实的位置，下面两个是客户端看到的画面。拖动滑块改变延迟、抖动和服务端每秒发送位置的次数，对比「收到就直接跳过去」和「插值」的效果。</p>
+    <div class="controls">
+      <label>网络延迟 <input type="range" id="lag-delay" min="0" max="400" value="100"> <span id="lag-delay-v" class="mono"></span></label>
+      <label>抖动 <input type="range" id="lag-jitter" min="0" max="150" value="40"> <span id="lag-jitter-v" class="mono"></span></label>
+      <label>发送频率 <input type="range" id="lag-rate" min="2" max="30" value="10"> <span id="lag-rate-v" class="mono"></span></label>
+      <label>丢包率 <input type="range" id="lag-loss" min="0" max="50" value="0"> <span id="lag-loss-v" class="mono"></span></label>
+    </div>
+    <canvas id="lag-canvas" width="900" height="330"></canvas>
+  </div>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>客户端收到 <code>positions</code> 消息后，不是直接设置其他玩家的坐标，而是只更新 <code>targetX / targetY</code>（<a class="src-link" data-src="client/src/game/scenes/MainScene.ts:1178"></a>），然后每一帧用 <code>Phaser.Math.Linear</code> 让角色向目标位置靠近一点（<a class="src-link" data-src="client/src/game/scenes/MainScene.ts:1078"></a>）。这是一种简化版的平滑插值。</p>
+    <p>服务端的 <code>broadcastPositions</code> 也做了优化：<strong>只发这一轮移动过的玩家</strong>（用 <code>moved</code> 标记），站着不动的玩家不发，节省流量。这叫<strong>增量同步</strong>。</p>
+  </div>
+
+  <h3>10.5 房间与 AOI</h3>
+  <ul>
+    <li><strong>房间（Room）</strong>：把玩家分成一个个互不相干的小组，每个房间独立 tick、独立广播。你的项目里有组队对战房间和闯关房间（<code>team_room.cpp</code>、<code>campaign_room.cpp</code>）。</li>
+    <li><strong>AOI（Area of Interest，兴趣区域）</strong>：在大地图的 MMO 里，几千个玩家在同一个场景，不可能把每个人的移动都发给所有人。所以只把你「附近」的玩家的消息发给你。常见实现是把地图切成格子（九宫格），只同步周围格子里的对象。这是 MMO 服务端的经典面试题。</li>
+  </ul>
+
+  <div class="video" data-bv="BV1HN4y157Zq" data-title="GAMES104 第 18 讲：网络游戏的架构基础 (Part 2)" data-desc="GAMES104 是国内很有名的游戏引擎公开课。这一讲讲网络游戏的同步：状态同步、帧同步、延迟、插值、预测等，讲得很系统。这是第 18 讲的下半部分，上半部分（网络协议基础、TCP/UDP）在同一个系列里可以找到。"></div>
+
+  <details class="quiz"><summary>为什么移动要写成 <code>x += speed * dt</code>，而不是 <code>x += speed</code>？</summary>
+    <p>这样移动速度就和 tick 频率无关了。speed 的单位是「像素/秒」，乘以 dt（秒）就是这一个 tick 应该走的距离。改 tick 频率、或者某次 tick 因为卡顿延后了，物体每秒走的距离都不变。</p>
+  </details>
+  <details class="quiz"><summary>状态同步和帧同步最本质的区别是什么？</summary>
+    <p>游戏逻辑在哪里算。状态同步在服务端算，发结果；帧同步在每个客户端各自算，服务端只转发操作。其他区别（流量、反作弊、断线重连）都是从这一点推出来的。</p>
+  </details>
+  <details class="quiz"><summary>服务端收到客户端「我捡到了 100 金币」的消息，应该怎么处理？</summary>
+    <p>不能直接加。正确做法是客户端只说「我要捡地上编号为 X 的物品」，服务端检查这个物品是否存在、玩家离它是否足够近，通过后由服务端决定加多少金币，再通知客户端。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch11" data-num="11" data-title="并发：线程、锁与竞态条件" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 11 章</span>并发：线程、锁与竞态条件 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">你的项目是单线程的，所以完全不需要考虑这一章的问题。但商业游戏服务器几乎都会用到多线程，C++ 服务端面试必问线程和锁。</p>
+
+  <h3>11.1 进程和线程</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p><strong>进程</strong>像一家餐厅：有自己的厨房、仓库、账本（独立的内存空间）。两家餐厅之间互不干扰，要交流得打电话（进程间通信）。</p>
+    <p><strong>线程</strong>像餐厅里的厨师：同一家餐厅的厨师<strong>共用</strong>厨房和仓库（共享内存），各自做各自的菜，可以同时干活。但两个厨师同时去拿最后一个鸡蛋，就会出问题。</p>
+  </div>
+  <table>
+    <tr><th></th><th>进程</th><th>线程</th></tr>
+    <tr><td>内存</td><td>各自独立</td><td>同一进程的线程共享内存</td></tr>
+    <tr><td>创建和切换开销</td><td>大</td><td>小</td></tr>
+    <tr><td>一个崩溃</td><td>不影响别的进程</td><td><strong>整个进程一起崩溃</strong></td></tr>
+    <tr><td>通信</td><td>要通过管道、socket、共享内存等</td><td>直接读写同一个变量（但要加锁）</td></tr>
+  </table>
+  <p>你运行的荒野求生服务端就是一个进程，里面只有一个线程。</p>
+
+  <h3>11.2 竞态条件：为什么共享数据会出错</h3>
+  <p>假设两个线程同时执行 <code>count++</code>。你可能觉得这是一步操作，但 CPU 实际上要分三步：</p>
+  <ol>
+    <li>从内存读出 count 的值到 CPU 寄存器</li>
+    <li>在寄存器里加 1</li>
+    <li>把结果写回内存</li>
+  </ol>
+  <p>如果两个线程的这三步交错执行，结果就可能出错。这种「结果取决于执行顺序」的 bug 叫<strong>竞态条件（race condition）</strong>，它最可怕的地方是<strong>不是每次都出现</strong>，可能跑一万次才错一次，极难调试。</p>
+
+  <div class="demo" id="demo-race">
+    <div class="demo-title">竞态条件模拟器</div>
+    <p style="margin:0 0 6px;font-size:14.5px">你来扮演操作系统的调度器：决定每一步让哪个线程执行。两个线程各让 count 加 1，理想结果是 2。试试看能不能让结果变成 1？然后勾选「加锁」再试一次。</p>
+  </div>
+
+  <h3>11.3 互斥锁</h3>
+  <p>解决办法是<strong>互斥锁（mutex）</strong>：一段代码在同一时刻只允许一个线程执行。另一个线程想进来，就得等前一个出来。</p>
+  <pre><code class="cpp">#include &lt;mutex&gt;
+std::mutex m;
+int count = 0;
+
+void addOne() {
+  std::lock_guard&lt;std::mutex&gt; guard(m);   // 构造时加锁
+  count++;                                // 这里同一时刻只有一个线程能进来
+}                                         // guard 销毁时自动解锁（RAII，第 1 章）</code></pre>
+  <div class="box cpp"><div class="box-title">C++ 小课堂：lock_guard 和 RAII</div>
+    <p>你也可以手动写 <code>m.lock(); count++; m.unlock();</code>，但如果中间的代码抛了异常或者提前 return 了，unlock 就不会执行，锁永远不会释放，其他线程永远卡住。<code>lock_guard</code> 利用「对象离开作用域时一定会调用析构函数」这一点，保证锁一定被释放。这正是 1.7 节讲的 RAII。</p>
+  </div>
+  <p>对于简单的计数，还可以用<strong>原子变量</strong> <code>std::atomic&lt;int&gt; count;</code>，CPU 会保证 <code>count++</code> 不可分割，比加锁更快。</p>
+
+  <h3>11.4 死锁</h3>
+  <p>线程 1 拿着锁 A 等锁 B，线程 2 拿着锁 B 等锁 A，两个都永远等下去，这叫<strong>死锁</strong>。避免方法：所有线程<strong>按同样的顺序</strong>加锁；尽量不要同时持有多把锁；加锁的范围尽量小。</p>
+
+  <h3>11.5 游戏服务端常见的线程模型</h3>
+  <p>游戏逻辑如果用多线程，到处加锁会非常复杂且容易出错。所以游戏服务端的常见设计是：<strong>让游戏逻辑仍然保持单线程，把其他耗时的事情交给别的线程</strong>。</p>
+  <table>
+    <tr><th>模型</th><th>做法</th><th>适合</th></tr>
+    <tr><td>单线程（你的项目）</td><td>网络 + 逻辑全在一个线程</td><td>小规模、开发简单</td></tr>
+    <tr><td>网络线程 + 逻辑线程</td><td>网络线程负责收发和解析，解析好的消息放进一个<strong>消息队列</strong>；逻辑线程从队列取消息、单线程处理游戏逻辑</td><td>最常见的游戏服务端结构</td></tr>
+    <tr><td>每个房间/场景一个线程</td><td>房间之间互不相干，可以并行；房间内部仍是单线程</td><td>房间制游戏、大型场景</td></tr>
+    <tr><td>多进程分布式</td><td>网关、逻辑、数据库代理拆成不同进程，甚至不同机器，通过网络通信</td><td>MMO、大型在线游戏（第 12 章）</td></tr>
+  </table>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>线程之间传递数据，优先用<strong>消息队列</strong>（一个加了锁的队列，一边放、一边取），而不是让多个线程直接改同一份游戏数据。这样锁只出现在队列这一个地方，其余代码都可以当成单线程来写。</p>
+  </div>
+  <p>还有一种常见做法叫<strong>线程池</strong>：提前创建好几个线程，把「存数据库」「写日志」这类耗时又不影响游戏逻辑的任务丢给它们，避免卡住逻辑线程。</p>
+
+  <details class="quiz"><summary>为什么你的项目不需要任何锁？</summary>
+    <p>整个程序只有一个线程，网络收发、游戏逻辑、心跳都在主循环里依次执行，不存在两个线程同时访问同一份数据的情况。</p>
+  </details>
+  <details class="quiz"><summary><code>count++</code> 在多线程下为什么不安全？怎么改？</summary>
+    <p>它实际是「读、加、写」三步，两个线程交错执行会丢失一次更新。可以用 <code>std::mutex</code> + <code>std::lock_guard</code> 加锁，或者把 count 改成 <code>std::atomic&lt;int&gt;</code>。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch12" data-num="12" data-title="大略过一遍：其他服务端知识速览" data-part="第二部分 · 大略过一遍">
+  <h2><span class="ch">第 12 章</span>大略过一遍：其他服务端知识速览</h2>
+  <p class="lead">这一章的每个主题都可以单独写一本书。这里只讲三件事：它是什么、解决什么问题、在游戏服务端里怎么用。目标是听到这些词不陌生，需要时知道去学什么。</p>
+
+  <h3>12.1 要会用的 <span class="prio p2">★★ 要会用</span></h3>
+  <div class="cards">
+    <div class="card">
+      <h4>Linux 常用命令</h4>
+      <p>游戏服务器几乎都跑在 Linux 上，你会通过 SSH 远程登录到服务器，在命令行里操作。</p>
+      <ul>
+        <li><code>ls</code> <code>cd</code> <code>cat</code> <code>tail -f 日志文件</code>（实时看日志）</li>
+        <li><code>ps aux | grep 程序名</code>：看进程在不在</li>
+        <li><code>top</code> / <code>htop</code>：看 CPU、内存占用</li>
+        <li><code>ss -tlnp</code> / <code>netstat -tlnp</code>：看哪些端口在被监听、被谁占用</li>
+        <li><code>kill 进程号</code>：结束进程</li>
+      </ul>
+      <div class="when">怎么开始：装一个 WSL（Windows 里的 Linux）或者租一台最便宜的云服务器，把你的服务端编译跑起来。</div>
+    </div>
+    <div class="card">
+      <h4>gdb 调试器</h4>
+      <p>Linux 上的 C++ 调试器。可以让程序停在某一行、看变量的值、一步步执行。</p>
+      <p>最有用的场景：服务器崩溃了，用 gdb 打开崩溃时生成的 <strong>core dump</strong> 文件，输入 <code>bt</code>（backtrace），就能看到崩溃时正在执行哪个函数的哪一行。</p>
+      <div class="when">在 Windows 上，VS Code / Visual Studio 的调试器能做同样的事，先在那里练习断点调试。</div>
+    </div>
+    <div class="card">
+      <h4>Wireshark 抓包</h4>
+      <p>能看到网卡上收发的每一个数据包。可以亲眼看到三次握手的三个包、WebSocket 的握手请求和每一帧。</p>
+      <p>学网络最好的方式之一：打开 Wireshark，过滤 <code>tcp.port == 3000</code>，然后启动你的游戏，对照这份文档看每个包。（抓本机通信在 Windows 上要选「Adapter for loopback traffic capture」网卡。）</p>
+      <div class="when">Linux 服务器上没有图形界面时用命令行工具 <code>tcpdump</code>。</div>
+    </div>
+    <div class="card">
+      <h4>MySQL（关系型数据库）</h4>
+      <p>存玩家的永久数据：账号、角色、背包、充值记录。数据存在<strong>表</strong>里，像 Excel 一样有行有列，用 <strong>SQL</strong> 语言查询：</p>
+      <pre style="font-size:12.5px;margin:6px 0"><code>SELECT name, level FROM player WHERE id = 1001;</code></pre>
+      <p>要会：建表、增删改查、<strong>索引</strong>（让查询变快，原理是 B+ 树）、<strong>事务</strong>（几步操作要么全成功要么全失败，比如交易）。</p>
+      <div class="when">你的项目把账号存在 <code>server/data/accounts.json</code> 文件里（<code>accounts.cpp</code>，还用了「先写临时文件再替换」的技巧防止写坏存档），商业项目会用数据库。</div>
+    </div>
+    <div class="card">
+      <h4>Redis（内存数据库 / 缓存）</h4>
+      <p>数据存在内存里的键值数据库，读写极快（每秒十万次级别）。常用来：</p>
+      <ul>
+        <li><strong>缓存</strong>：热点数据先放 Redis，减轻 MySQL 压力</li>
+        <li><strong>排行榜</strong>：有序集合（ZSET）天然支持按分数排名</li>
+        <li><strong>在线状态、登录 token</strong>：可以设置过期时间</li>
+      </ul>
+      <div class="when">Redis 本身就是单线程 + epoll 事件循环的经典实现，和第 5 章是同一个结构。</div>
+    </div>
+    <div class="card">
+      <h4>Protobuf（序列化）</h4>
+      <p>Google 出的二进制序列化格式，游戏行业用得非常多。先写一个 <code>.proto</code> 文件描述消息结构：</p>
+      <pre style="font-size:12.5px;margin:6px 0"><code>message Move { int32 x = 1; int32 y = 2; }</code></pre>
+      <p>再用工具自动生成 C++、C#、TypeScript 的代码。比 JSON 小很多、快很多，而且客户端和服务端共用一份定义，不容易写错字段名。</p>
+      <div class="when">配合第 6 章的「长度前缀」使用：每条消息 = 长度 + 消息类型编号 + Protobuf 字节。</div>
+    </div>
+    <div class="card">
+      <h4>CMake 和 Git</h4>
+      <p><strong>CMake</strong>：C++ 项目的构建工具，描述「有哪些源文件、怎么编译成程序」。你的项目没有用 CMake，而是用 <code>server/build.bat</code> 直接调用 g++，把所有 .cpp 列出来编译。文件少时这样最简单，文件一多就需要 CMake 这样的工具来管理了。</p>
+      <p><strong>Git</strong>：版本管理，团队协作的必备工具。要会 <code>commit</code>、<code>branch</code>、<code>merge</code>、解决冲突。</p>
+      <div class="when">这两个工具进公司第一天就会用到。</div>
+    </div>
+    <div class="card">
+      <h4>日志</h4>
+      <p>服务器跑在远程机器上，出了问题你不能打断点，<strong>日志就是你唯一的眼睛</strong>。好的日志要有时间、级别（DEBUG / INFO / WARN / ERROR）、玩家 ID、关键参数。</p>
+      <p>原则：关键操作（登录、充值、道具变化）必须记日志；高频操作（每次移动）不能记，否则日志会爆。</p>
+      <div class="when">你的项目在 <code>util/log.hpp</code> 有一个最简单的日志函数。</div>
+    </div>
+  </div>
+
+  <h3>12.2 了解即可的 <span class="prio p1">★ 了解即可</span></h3>
+  <div class="cards">
+    <div class="card">
+      <h4>分布式游戏服务器架构</h4>
+      <p>一台服务器扛不住时，就把功能拆到多个进程/机器上：</p>
+      <ul>
+        <li><strong>网关服（Gate）</strong>：专门维持和客户端的连接，转发消息。就是把你项目里的 <code>WebSocketServer</code> 单独拆出去</li>
+        <li><strong>登录服</strong>：验证账号，发放 token</li>
+        <li><strong>逻辑服 / 场景服</strong>：跑游戏逻辑</li>
+        <li><strong>匹配服</strong>：把玩家凑成一局</li>
+        <li><strong>DB 代理服</strong>：统一读写数据库</li>
+      </ul>
+      <div class="when">服务器之间也是用 TCP 通信，用的还是第 4～6 章的知识。</div>
+    </div>
+    <div class="card">
+      <h4>可靠 UDP（KCP 等）</h4>
+      <p>第 3 章说过 TCP 有队头阻塞。很多实时对战游戏用 UDP，再在应用层自己实现「序号 + 确认 + 重传」，但重传更激进、可以选择哪些消息不需要可靠。<strong>KCP</strong> 是国内很流行的一个开源实现，用一些带宽换更低的延迟。</p>
+      <div class="when">要理解它，先把第 3 章 TCP 可靠传输的原理弄懂。</div>
+    </div>
+    <div class="card">
+      <h4>TLS 与 wss</h4>
+      <p>TLS 在 TCP 之上加密数据，HTTPS 和 wss 都是用它。部署到公网时必须用，否则密码、token 会被明文看到。</p>
+      <p>实际做法通常不在游戏服务端里自己实现，而是在前面放一个 <strong>Nginx</strong> 负责加解密，再把明文转发给游戏服务端。</p>
+      <div class="when">面试可能问 HTTPS 握手的大致过程：用非对称加密交换密钥，再用对称加密传数据。</div>
+    </div>
+    <div class="card">
+      <h4>消息队列（MQ）</h4>
+      <p>Kafka、RabbitMQ 等。服务之间异步传递消息的中间件：A 把消息放进队列就去干别的，B 有空再取。常用于日志收集、数据统计、跨服务的通知。</p>
+      <div class="when">和第 11 章的「线程间消息队列」是同一个思想，只是放大到了服务器之间。</div>
+    </div>
+    <div class="card">
+      <h4>Lua 脚本</h4>
+      <p>很多游戏公司的服务端是「C++ 底层 + Lua 写业务逻辑」：网络、性能敏感的部分用 C++，经常变动的玩法用 Lua，改了不用重新编译，还能<strong>热更新</strong>（不停服修 bug）。</p>
+      <div class="when">如果目标公司用 Lua（招聘要求里会写），花一两天学一下语法就够了。</div>
+    </div>
+    <div class="card">
+      <h4>Docker 与部署</h4>
+      <p>Docker 把程序和它需要的环境打包成一个「镜像」，在任何机器上都能一样地运行。公司里服务器的部署、扩容通常基于它和 Kubernetes。</p>
+      <div class="when">入门阶段知道是什么就行。</div>
+    </div>
+    <div class="card">
+      <h4>性能分析</h4>
+      <p>服务器卡了，怎么知道是哪个函数慢？用性能分析工具（Linux 的 <code>perf</code>、Visual Studio 的性能探查器）采样，生成<strong>火焰图</strong>，越宽的格子越耗时。</p>
+      <div class="when">原则：先测量，再优化。不要凭感觉优化。</div>
+    </div>
+    <div class="card">
+      <h4>其他高级 C++</h4>
+      <p>移动语义（<code>std::move</code>，你的项目里大量使用，用来「转移」而不是复制数据）、模板、内存池、对象池、无锁队列、协程（C++20）。</p>
+      <div class="when">移动语义和智能指针是 C++ 面试高频题，建议优先学。</div>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="ch13" data-num="13" data-title="学习路线与面试自测" data-part="第二部分 · 大略过一遍">
+  <h2><span class="ch">第 13 章</span>学习路线与面试自测</h2>
+  <p class="lead">读完这份文档只是入门。这一章告诉你接下来怎么学，以及怎么检验自己真的懂了。</p>
+
+  <h3>13.1 推荐的学习路线</h3>
+  <table>
+    <tr><th style="width:90px">阶段</th><th>学什么</th><th>怎么检验</th></tr>
+    <tr><td>第 1 阶段</td><td>把这份文档的第 1～9 章读完，所有交互演示都玩一遍，B 站视频看一遍</td><td>能不看文档，在纸上画出 TCP 三次握手、WebSocket 帧格式，并解释粘包怎么处理</td></tr>
+    <tr><td>第 2 阶段</td><td>对照文档，<strong>逐行读一遍</strong> <code>websocket_server.cpp</code>（437 行）和 <code>main.cpp</code></td><td>能给别人讲清楚一条消息从浏览器 <code>ws.send</code> 到服务端 <code>onMessage</code> 经过了哪些函数</td></tr>
+    <tr><td>第 3 阶段</td><td>装 WSL 或租一台 Linux 云服务器，<strong>自己写</strong>第 4 章的回声服务器，再改成 epoll 版本</td><td>用 <code>nc localhost 3000</code> 或自己写的客户端同时连多个，都能正常回声</td></tr>
+    <tr><td>第 4 阶段</td><td>在回声服务器上加「长度前缀」协议，做一个多人聊天室</td><td>一个人发言，所有人都能收到；故意发半条消息，服务器不出错</td></tr>
+    <tr><td>第 5 阶段</td><td>系统学习：《计算机网络：自顶向下方法》或湖科大的视频课；C++ 读《C++ Primer》的重点章节；操作系统学进程、线程、内存管理</td><td>刷面试题（「小林 coding 图解网络」是很受欢迎的免费网站）</td></tr>
+    <tr><td>第 6 阶段</td><td>学 MySQL、Redis 的基本使用，给你的游戏加上数据库存档</td><td>服务器重启后玩家数据还在</td></tr>
+  </table>
+
+  <h3>13.2 动手练习（在你的项目上改）</h3>
+  <ol>
+    <li><strong>加日志</strong>：在 <code>acceptAll</code> 和 <code>drop</code> 里加一行日志，打印连接编号。启动游戏，打开两个浏览器标签页，再关掉一个，观察日志。</li>
+    <li><strong>加统计</strong>：统计服务端每秒收到多少条消息、多少字节，每 10 秒打印一次。</li>
+    <li><strong>改心跳</strong>：把心跳间隔从 30 秒改成 5 秒，在客户端用浏览器开发者工具的网络面板（WS 标签）观察 Ping/Pong（浏览器可能不显示控制帧，可以在服务端打日志）。</li>
+    <li><strong>加速度检查</strong>：在 <code>Room::move</code> 里检查玩家两次上报之间的移动距离，超过「最大速度 × 时间 × 1.5」就拒绝，防止瞬移外挂。</li>
+    <li><strong>抓包</strong>：用 Wireshark 抓你的游戏的通信，找到三次握手、HTTP Upgrade 请求、101 响应，并手动解析一个 WebSocket 帧的前两个字节。</li>
+  </ol>
+
+  <h3>13.3 面试高频题自测</h3>
+  <p>这些题目都能在这份文档里找到答案。试着先自己说一遍，再点开看参考答案。</p>
+  <details class="quiz"><summary>TCP 和 UDP 的区别？</summary>
+    <p>TCP 面向连接、可靠（不丢、不重、有序）、字节流、有流量控制和拥塞控制，适合要求准确的场景；UDP 无连接、不可靠、数据报、开销小延迟低，适合实时音视频和对延迟敏感的游戏同步。（第 3 章）</p>
+  </details>
+  <details class="quiz"><summary>为什么 TCP 握手是三次？挥手为什么是四次？</summary>
+    <p>三次：双方都要确认自己的发送能力和对方的接收能力，同时防止历史连接请求造成错误连接。四次：TCP 是全双工的，两个方向要分别关闭，被动关闭方收到 FIN 后可能还有数据要发，所以 ACK 和自己的 FIN 分开发。（第 3 章）</p>
+  </details>
+  <details class="quiz"><summary>TIME_WAIT 是什么？为什么要有？</summary>
+    <p>主动关闭方发出最后一个 ACK 后进入的状态，持续约 2 倍最长报文寿命。作用：保证最后的 ACK 丢失时能响应对方重发的 FIN；让旧连接的残留数据包在网络中消失，不干扰新连接。（第 3 章）</p>
+  </details>
+  <details class="quiz"><summary>什么是粘包？怎么解决？</summary>
+    <p>TCP 是字节流，不保留发送边界，接收方一次读到的可能是多条消息粘在一起，也可能是半条。解决：在应用层定义消息边界，常用长度前缀（消息头写明内容长度）或分隔符。接收方把数据追加到缓冲区，循环解析出完整消息，不完整就等待。（第 6 章）</p>
+  </details>
+  <details class="quiz"><summary>select、poll、epoll 的区别？epoll 的 LT 和 ET 是什么？</summary>
+    <p>select 有 1024 个 fd 上限，select/poll 每次都要把全部 fd 拷贝进内核并线性扫描，O(n)；epoll 用 epoll_ctl 把 fd 注册在内核里，就绪的 fd 放进就绪链表，epoll_wait 只返回就绪的，效率和活跃连接数相关。LT 水平触发：只要有数据就一直通知；ET 边缘触发：状态变化时只通知一次，必须一次读到 EAGAIN。（第 5 章）</p>
+  </details>
+  <details class="quiz"><summary>阻塞 IO 和非阻塞 IO 的区别？</summary>
+    <p>阻塞 IO 在数据没准备好时让线程睡眠等待；非阻塞 IO 立即返回，没数据时返回 EAGAIN/EWOULDBLOCK。非阻塞 IO 通常配合 IO 多路复用使用，由 poll/epoll 告诉程序哪些 socket 就绪。（第 5 章）</p>
+  </details>
+  <details class="quiz"><summary>WebSocket 的握手过程？和 HTTP 的关系？</summary>
+    <p>客户端发送带 <code>Upgrade: websocket</code>、<code>Sec-WebSocket-Key</code> 的 HTTP GET 请求；服务端用 Key 拼接固定 GUID 后做 SHA-1、再 Base64 得到 Accept，返回 101 Switching Protocols。之后同一条 TCP 连接改用 WebSocket 帧通信，支持全双工。WebSocket 借用 HTTP 完成握手，之后就和 HTTP 无关了。（第 8 章）</p>
+  </details>
+  <details class="quiz"><summary>服务端怎么检测客户端掉线？</summary>
+    <p>正常断开时 recv 返回 0 或出错。但异常断网时 TCP 不会马上发现，需要应用层心跳：定期发 Ping（或自定义心跳包），超过一定时间没有回应就主动断开并清理。（第 9 章）</p>
+  </details>
+  <details class="quiz"><summary>状态同步和帧同步的区别？</summary>
+    <p>状态同步由服务端计算逻辑，下发结果状态，反作弊好、断线重连简单、流量较大；帧同步由服务端转发所有玩家的操作，每个客户端各自计算，要求严格的确定性，流量小，但反作弊和断线重连困难。（第 10 章）</p>
+  </details>
+  <details class="quiz"><summary>进程和线程的区别？多线程为什么要加锁？</summary>
+    <p>进程是资源分配的单位，有独立的地址空间；线程是 CPU 调度的单位，同一进程的线程共享内存。多个线程同时读写共享数据会产生竞态条件（如 count++ 丢失更新），需要用互斥锁或原子操作保证同一时刻只有一个线程修改。（第 11 章）</p>
+  </details>
+  <details class="quiz"><summary>什么是 RAII？智能指针有哪些？</summary>
+    <p>RAII：把资源的获取和释放绑定到对象的生命周期上，构造时获取、析构时自动释放，避免泄漏。智能指针：<code>unique_ptr</code>（独占所有权，不能复制只能移动）、<code>shared_ptr</code>（引用计数，计数为 0 时释放）、<code>weak_ptr</code>（不增加计数，用来打破 shared_ptr 的循环引用）。（第 1、11 章）</p>
+  </details>
+  <details class="quiz"><summary>大端和小端？网络字节序是哪个？</summary>
+    <p>大端：高位字节存在低地址（前面）；小端：低位字节存在前面。网络字节序是大端，x86 CPU 是小端，所以发送多字节整数前要用 htons/htonl 转换，或者用位运算按大端手动拼接。（第 6 章）</p>
+  </details>
+</section>
+
+<section class="chapter" id="glossary" data-title="附录：术语速查表" data-part="附录">
+  <h2>附录：术语速查表</h2>
+  <p class="lead">看到不认识的词，按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 在这里搜。</p>
+  <table class="vocab">
+    <tr><th>术语</th><th>一句话解释</th><th>章节</th></tr>
+    <tr><td>字节 byte</td><td>8 个二进制位，0～255，数据的基本单位</td><td>1</td></tr>
+    <tr><td>十六进制 0x</td><td>每位 0～F，1 个字节正好写成 2 位</td><td>1</td></tr>
+    <tr><td>指针</td><td>存着一个内存地址的变量</td><td>1</td></tr>
+    <tr><td>引用</td><td>一个已存在变量的别名，不复制</td><td>1</td></tr>
+    <tr><td>缓冲区 buffer</td><td>临时存放字节的一块内存</td><td>1、4</td></tr>
+    <tr><td>RAII</td><td>资源随对象生命周期自动释放的 C++ 惯用法</td><td>1、11</td></tr>
+    <tr><td>IP 地址</td><td>网络上一台电脑的地址</td><td>2</td></tr>
+    <tr><td>端口</td><td>一台电脑上区分不同程序的编号，0～65535</td><td>2</td></tr>
+    <tr><td>localhost / 127.0.0.1</td><td>本机</td><td>2</td></tr>
+    <tr><td>DNS</td><td>把域名翻译成 IP 地址的服务</td><td>2</td></tr>
+    <tr><td>四元组</td><td>客户端 IP、端口 + 服务端 IP、端口，唯一确定一个 TCP 连接</td><td>2</td></tr>
+    <tr><td>分层 / 封装</td><td>每层只管自己的事，发送时每层加一个头</td><td>2</td></tr>
+    <tr><td>TCP</td><td>面向连接、可靠的字节流传输协议</td><td>3</td></tr>
+    <tr><td>UDP</td><td>无连接、不可靠的数据报传输协议</td><td>3</td></tr>
+    <tr><td>SYN / ACK / FIN / RST</td><td>TCP 头里的标志：请求连接 / 确认 / 结束发送 / 强制重置</td><td>3</td></tr>
+    <tr><td>三次握手 / 四次挥手</td><td>TCP 建立 / 关闭连接的过程</td><td>3</td></tr>
+    <tr><td>TIME_WAIT</td><td>主动关闭方最后要等待一段时间的状态</td><td>3</td></tr>
+    <tr><td>RTT</td><td>往返时间，一个消息一去一回的时间</td><td>3、10</td></tr>
+    <tr><td>Nagle / TCP_NODELAY</td><td>TCP 合并小包的算法 / 关闭它的选项</td><td>3</td></tr>
+    <tr><td>队头阻塞</td><td>一个包丢了，后面的数据都要等它重传</td><td>3</td></tr>
+    <tr><td>Socket</td><td>操作系统提供的网络编程接口，也指一个连接的句柄</td><td>4</td></tr>
+    <tr><td>文件描述符 fd</td><td>Linux 用来代表打开的文件或 socket 的整数</td><td>4</td></tr>
+    <tr><td>监听 socket</td><td>只负责接受新连接的 socket</td><td>4</td></tr>
+    <tr><td>阻塞 / 非阻塞</td><td>操作不能立刻完成时，是等待还是立刻返回</td><td>5</td></tr>
+    <tr><td>EAGAIN / EWOULDBLOCK</td><td>非阻塞操作「暂时做不了」的错误码</td><td>5</td></tr>
+    <tr><td>IO 多路复用</td><td>一个线程同时监视多个 socket 的事件</td><td>5</td></tr>
+    <tr><td>select / poll / epoll</td><td>IO 多路复用的三种系统调用</td><td>5</td></tr>
+    <tr><td>LT / ET</td><td>epoll 的水平触发 / 边缘触发</td><td>5</td></tr>
+    <tr><td>事件循环 / Reactor</td><td>「等事件 → 处理事件」不断循环的服务器结构</td><td>5</td></tr>
+    <tr><td>粘包 / 拆包</td><td>TCP 字节流没有消息边界造成的现象</td><td>6</td></tr>
+    <tr><td>长度前缀</td><td>消息开头写明内容长度的分包方式</td><td>6</td></tr>
+    <tr><td>大端 / 小端 / 网络字节序</td><td>多字节整数的字节排列顺序；网络上统一用大端</td><td>6</td></tr>
+    <tr><td>htons / ntohs</td><td>主机字节序和网络字节序互相转换的函数</td><td>6</td></tr>
+    <tr><td>序列化</td><td>把数据结构变成字节（JSON、Protobuf）</td><td>6、12</td></tr>
+    <tr><td>HTTP</td><td>一问一答的文本应用层协议</td><td>7</td></tr>
+    <tr><td>状态码</td><td>HTTP 响应的结果编号，如 200、404、101</td><td>7</td></tr>
+    <tr><td>WebSocket</td><td>基于 TCP 的全双工消息协议，以 HTTP 握手开始</td><td>8</td></tr>
+    <tr><td>101 Switching Protocols</td><td>WebSocket 握手成功的响应</td><td>8</td></tr>
+    <tr><td>Sec-WebSocket-Key / Accept</td><td>握手时客户端的随机值 / 服务端据此算出的回应</td><td>8</td></tr>
+    <tr><td>SHA-1 / Base64</td><td>一种哈希算法 / 把字节转成可打印文本的编码</td><td>8</td></tr>
+    <tr><td>帧 frame</td><td>WebSocket 的传输单位：帧头 + 内容</td><td>8</td></tr>
+    <tr><td>opcode</td><td>帧类型：文本、二进制、关闭、Ping、Pong</td><td>8</td></tr>
+    <tr><td>掩码 mask</td><td>客户端帧内容要和 4 字节 key 异或</td><td>8</td></tr>
+    <tr><td>分片</td><td>一条消息拆成多帧发送，最后一帧 FIN=1</td><td>8</td></tr>
+    <tr><td>Ping / Pong / 心跳</td><td>定期探测对方是否还在</td><td>8、9</td></tr>
+    <tr><td>状态机</td><td>用一个状态变量 + 转换规则管理对象的生命周期</td><td>9</td></tr>
+    <tr><td>tick / dt</td><td>游戏逻辑更新一次 / 两次更新之间的时间</td><td>10</td></tr>
+    <tr><td>服务器权威</td><td>关键结果只由服务端计算</td><td>10</td></tr>
+    <tr><td>状态同步 / 帧同步</td><td>服务端下发结果 / 服务端转发操作、客户端各自算</td><td>10</td></tr>
+    <tr><td>插值 / 预测 / 延迟补偿</td><td>对抗网络延迟的三种客户端/服务端技术</td><td>10</td></tr>
+    <tr><td>AOI</td><td>兴趣区域，只同步附近的对象</td><td>10</td></tr>
+    <tr><td>进程 / 线程</td><td>独立内存的程序实例 / 进程内共享内存的执行流</td><td>11</td></tr>
+    <tr><td>竞态条件</td><td>结果取决于线程执行顺序的 bug</td><td>11</td></tr>
+    <tr><td>互斥锁 mutex / 原子变量</td><td>保证同一时刻只有一个线程访问共享数据</td><td>11</td></tr>
+    <tr><td>死锁</td><td>多个线程互相等待对方的锁，永远卡住</td><td>11</td></tr>
+  </table>
+</section>
+
+</main>
+</div>
+
+<script>
+/* ================= 通用：主题、目录、进度、代码高亮、源码链接、视频 ================= */
+(function () {
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('theme-btn');
+  const savedTheme = localStorage.getItem('ng-theme');
+  if (savedTheme) root.dataset.theme = savedTheme;
+  const syncThemeBtn = () => { themeBtn.textContent = root.dataset.theme === 'dark' ? '切换浅色' : '切换深色'; };
+  syncThemeBtn();
+  themeBtn.onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('ng-theme', root.dataset.theme);
+    syncThemeBtn();
+  };
+
+  // 目录
+  const chapters = [...document.querySelectorAll('section.chapter')];
+  const list = document.getElementById('toc-list');
+  let lastPart = null, ol = null;
+  const links = new Map();
+  for (const sec of chapters) {
+    if (sec.dataset.part && sec.dataset.part !== lastPart) {
+      lastPart = sec.dataset.part;
+      const p = document.createElement('div');
+      p.className = 'part'; p.textContent = lastPart;
+      list.appendChild(p);
+      ol = null;
+    }
+    if (!ol) { ol = document.createElement('ol'); list.appendChild(ol); }
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = '#' + sec.id;
+    a.innerHTML = '<span class="num"></span><span class="title"></span><span class="done-mark">✓</span>';
+    a.querySelector('.num').textContent = sec.dataset.num || '';
+    a.querySelector('.title').textContent = sec.dataset.title;
+    li.appendChild(a); ol.appendChild(li);
+    links.set(sec.id, a);
+  }
+
+  // 已读进度
+  const doneKey = 'ng-done';
+  const done = new Set(JSON.parse(localStorage.getItem(doneKey) || '[]'));
+  const counted = chapters.filter(s => s.dataset.num);
+  function renderProgress() {
+    for (const [id, a] of links) a.classList.toggle('done', done.has(id));
+    const n = counted.filter(s => done.has(s.id)).length;
+    document.getElementById('progress-bar').style.width = (100 * n / counted.length) + '%';
+    document.getElementById('progress-text').textContent = `已读 ${n} / ${counted.length} 章`;
+  }
+  for (const sec of counted) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'done-btn';
+    const sync = () => { b.classList.toggle('on', done.has(sec.id)); b.textContent = done.has(sec.id) ? '✓ 这一章我读完了' : '○ 这一章我读完了'; };
+    b.onclick = () => { done.has(sec.id) ? done.delete(sec.id) : done.add(sec.id); localStorage.setItem(doneKey, JSON.stringify([...done])); sync(); renderProgress(); };
+    sync(); sec.appendChild(b);
+  }
+  renderProgress();
+
+  // 当前章节高亮
+  const io = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      for (const a of links.values()) a.classList.remove('active');
+      links.get(e.target.id)?.classList.add('active');
+    }
+  }, { rootMargin: '0px 0px -70% 0px' });
+  chapters.forEach(s => io.observe(s));
+
+  // 代码高亮
+  const KW = new Set('if else while for do return break continue switch case default struct class public private protected virtual override const constexpr static inline auto using namespace new delete true false nullptr this enum template typename sizeof static_cast reinterpret_cast const_cast dynamic_cast explicit operator try catch throw void bool char short int long unsigned signed float double let var function async await of in typeof'.split(' '));
+  const TYPES = new Set('uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t socket_t pollfd_t pollfd string string_view vector unordered_map map unique_ptr shared_ptr ConnId Connection WebSocketServer WebSocketHandler GameServer sockaddr sockaddr_in sockaddr_in6 std chrono mutex lock_guard thread atomic Clock SOCKET'.split(' '));
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*#[a-z]+[^\n]*)|(\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)/gm;
+  function highlight(src) {
+    let out = '', last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      const t = esc(m[0]);
+      if (m[1]) out += `<span class="tk-com">${t}</span>`;
+      else if (m[2]) out += `<span class="tk-str">${t}</span>`;
+      else if (m[3]) out += `<span class="tk-pre">${t}</span>`;
+      else if (m[4]) out += `<span class="tk-num">${t}</span>`;
+      else if (KW.has(m[0])) out += `<span class="tk-kw">${t}</span>`;
+      else if (TYPES.has(m[0])) out += `<span class="tk-type">${t}</span>`;
+      else out += t;
+      last = re.lastIndex;
+    }
+    return out + esc(src.slice(last));
+  }
+  for (const code of document.querySelectorAll('pre > code.cpp, pre > code.js')) {
+    code.innerHTML = highlight(code.textContent);
+  }
+
+  // 源码链接：<a class="src-link" data-src="server/src/net/websocket_server.cpp:86">
+  const href = location.href;
+  const docsIdx = href.lastIndexOf('/docs/');
+  const projectRoot = docsIdx >= 0 ? href.slice(0, docsIdx + 1) : '../';
+  for (const a of document.querySelectorAll('a.src-link[data-src]')) {
+    const [file, line] = a.dataset.src.split(':');
+    if (!a.textContent.trim()) a.textContent = a.dataset.src;
+    if (projectRoot.startsWith('file:///')) {
+      const abs = decodeURIComponent(projectRoot.slice('file:///'.length)) + file;
+      a.href = 'vscode://file/' + abs + (line ? ':' + line : '');
+      a.title = '在 VS Code 中打开';
+    } else {
+      a.href = projectRoot + file;
+    }
+  }
+
+  // B 站视频：点击后再加载播放器，避免一打开页面就加载十几个播放器
+  for (const v of document.querySelectorAll('.video[data-bv]')) {
+    const bv = v.dataset.bv;
+    const page = v.dataset.p || '1';
+    v.innerHTML = `
+      <div class="v-head">
+        <div class="v-icon">B站</div>
+        <div class="v-info"><div class="v-title"></div><div class="v-desc"></div></div>
+        <div class="v-actions">
+          <button type="button" class="v-load">在这里播放</button>
+          <a class="btn" target="_blank" rel="noopener" href="https://www.bilibili.com/video/${bv}/?p=${page}">去 B 站看</a>
+        </div>
+      </div>`;
+    v.querySelector('.v-title').textContent = v.dataset.title;
+    v.querySelector('.v-desc').textContent = v.dataset.desc || '';
+    const btn = v.querySelector('.v-load');
+    btn.onclick = () => {
+      if (v.querySelector('iframe')) { v.querySelector('iframe').remove(); btn.textContent = '在这里播放'; return; }
+      const f = document.createElement('iframe');
+      f.className = 'v-frame';
+      f.src = `https://player.bilibili.com/player.html?bvid=${bv}&p=${page}&autoplay=0&high_quality=1`;
+      f.allowFullscreen = true;
+      f.setAttribute('scrolling', 'no');
+      f.setAttribute('allow', 'fullscreen');
+      v.appendChild(f);
+      btn.textContent = '收起播放器';
+    };
+  }
+})();
+
+/* ================= 通用：时序图步进器 ================= */
+function makeSeqDemo(el, cfg) {
+  el.innerHTML = `
+    <div class="controls">
+      <button type="button" class="primary nx">下一步</button>
+      <button type="button" class="pv">上一步</button>
+      <button type="button" class="rs">重来</button>
+      <span class="muted cnt" style="font-size:13px"></span>
+    </div>
+    <div class="seq">
+      <div class="actor">${cfg.left}</div><div></div><div class="actor">${cfg.right}</div>
+      <div class="state sl"></div><div></div><div class="state sr"></div>
+    </div>
+    <div class="rows"></div>
+    <div class="explain"></div>`;
+  const rows = el.querySelector('.rows');
+  const ex = el.querySelector('.explain');
+  let i = 0;
+  function render() {
+    rows.innerHTML = '';
+    let sl = cfg.initLeft || '', sr = cfg.initRight || '';
+    for (let k = 0; k < i; k++) {
+      const s = cfg.steps[k];
+      if (s.ls !== undefined) sl = s.ls;
+      if (s.rs !== undefined) sr = s.rs;
+      if (!s.msg) continue;
+      const row = document.createElement('div');
+      row.className = 'seq';
+      row.innerHTML = `<div class="row ${k === i - 1 ? 'cur' : ''}"><div class="lane"></div><div class="msg ${s.dir === 'L' ? 'left' : 'right'} ${s.kind || ''}"><div class="lbl"></div><div class="line"></div></div><div class="lane"></div></div>`;
+      row.querySelector('.lbl').textContent = s.msg;
+      row.querySelector('.lbl').title = s.msg;
+      rows.appendChild(row);
+    }
+    el.querySelector('.sl').textContent = sl;
+    el.querySelector('.sr').textContent = sr;
+    ex.innerHTML = i === 0 ? (cfg.intro || '点「下一步」开始。') : cfg.steps[i - 1].text;
+    el.querySelector('.cnt').textContent = `${i} / ${cfg.steps.length}`;
+    el.querySelector('.nx').disabled = i >= cfg.steps.length;
+    el.querySelector('.pv').disabled = i <= 0;
+  }
+  el.querySelector('.nx').onclick = () => { if (i < cfg.steps.length) { i++; render(); } };
+  el.querySelector('.pv').onclick = () => { if (i > 0) { i--; render(); } };
+  el.querySelector('.rs').onclick = () => { i = 0; render(); };
+  render();
+}
+
+/* ================= SHA-1 / Base64（握手计算器用） ================= */
+function sha1Bytes(bytes) {
+  const ml = bytes.length * 8;
+  const withPad = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+  withPad.set(bytes); withPad[bytes.length] = 0x80;
+  const dv = new DataView(withPad.buffer);
+  dv.setUint32(withPad.length - 4, ml >>> 0); dv.setUint32(withPad.length - 8, Math.floor(ml / 2 ** 32));
+  let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+  const w = new Uint32Array(80);
+  const rotl = (x, n) => (x << n) | (x >>> (32 - n));
+  for (let off = 0; off < withPad.length; off += 64) {
+    for (let t = 0; t < 16; t++) w[t] = dv.getUint32(off + t * 4);
+    for (let t = 16; t < 80; t++) w[t] = rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let t = 0; t < 80; t++) {
+      let f, k;
+      if (t < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+      else if (t < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+      else if (t < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+      else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+      const tmp = (rotl(a, 5) + f + e + k + w[t]) >>> 0;
+      e = d; d = c; c = rotl(b, 30) >>> 0; b = a; a = tmp;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  const out = new Uint8Array(20); const odv = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4].forEach((h, i) => odv.setUint32(i * 4, h));
+  return out;
+}
+const toHex = (n, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
+const bytesToBase64 = bytes => btoa(String.fromCharCode(...bytes));
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const bin8 = v => { const s = (v & 0xFF).toString(2).padStart(8, '0'); return s.slice(0, 4) + ' ' + s.slice(4); };
+
+/* ---------- 第 1 章：位运算计算器 ---------- */
+(function () {
+  const out = $('bits-out');
+  if (!out) return;
+  function clamp(v, lo, hi) { v = Math.floor(Number(v) || 0); return Math.min(hi, Math.max(lo, v)); }
+  function render() {
+    const a = clamp($('bits-a').value, 0, 255), b = clamp($('bits-b').value, 0, 255), n = clamp($('bits-n').value, 0, 7);
+    const rows = [
+      ['a', a, ''],
+      ['b', b, ''],
+      ['a &amp; b', a & b, '两位都是 1 才是 1'],
+      ['a | b', a | b, '有一位是 1 就是 1'],
+      ['a ^ b', a ^ b, '两位不同才是 1'],
+      ['~a', (~a) & 0xFF, '每一位取反（这里只看低 8 位）'],
+      [`a &lt;&lt; ${n}`, (a << n) & 0xFF, (a << n) > 255 ? `完整结果是 ${a << n}，超出了 8 位；存进 uint8_t 时高位被截掉` : '左移 n 位 = 乘以 2 的 n 次方'],
+      [`a &gt;&gt; ${n}`, a >> n, '右移 n 位 = 除以 2 的 n 次方（向下取整）'],
+    ];
+    out.innerHTML = '<table><tr><th>表达式</th><th>二进制</th><th>十六进制</th><th>十进制</th><th>说明</th></tr>' +
+      rows.map(([k, v, note]) => `<tr><td class="mono">${k}</td><td class="mono">${bin8(v)}</td><td class="mono">0x${toHex(v)}</td><td class="mono">${v}</td><td style="font-size:13.5px">${note}</td></tr>`).join('') +
+      '</table>';
+  }
+  ['bits-a', 'bits-b', 'bits-n'].forEach(id => $(id).addEventListener('input', render));
+  render();
+})();
+
+/* ---------- 第 2 章：封装与拆封 ---------- */
+(function () {
+  const el = $('demo-encap');
+  if (!el) return;
+  const D = { t: '数据', s: '{"type":"move","x":12}', c: 'var(--seg-4)' };
+  const T = { t: 'TCP 头', s: '源端口 52811 → 目的端口 3000，序号…', c: 'var(--seg-2)' };
+  const I = { t: 'IP 头', s: '192.168.1.5 → 192.168.1.23', c: 'var(--seg-1)' };
+  const L = { t: '链路层头', s: '网卡地址 MAC', c: 'var(--seg-3)' };
+  const LT = { t: '尾', s: '校验', c: 'var(--seg-3)' };
+  const steps = [
+    { segs: [D], layer: 0, text: '<strong>发送方·应用层</strong>：游戏客户端要发一条移动消息。它只关心消息内容，不关心怎么送过去。' },
+    { segs: [T, D], layer: 1, text: '<strong>发送方·传输层（TCP）</strong>：在前面加上 TCP 头，写明<strong>端口号</strong>（交给对方的哪个程序）和<strong>序号</strong>（用来保证顺序和重传）。' },
+    { segs: [I, T, D], layer: 2, text: '<strong>发送方·网络层（IP）</strong>：再加上 IP 头，写明<strong>源 IP 和目的 IP</strong>。路由器只看这一层，决定往哪转发。' },
+    { segs: [L, I, T, D, LT], layer: 3, text: '<strong>发送方·链路层</strong>：最后加上链路层的头和尾（网卡地址、校验码），变成能在网线或 WiFi 上传的一帧。' },
+    { segs: [{ t: '0101100111010…', s: '电信号 / 无线电波', c: 'var(--surface-2)' }], layer: -1, text: '在网线、光纤、WiFi 上以电信号或电磁波的形式传输，中间可能经过很多个路由器。' },
+    { segs: [L, I, T, D, LT], layer: 3, text: '<strong>接收方·链路层</strong>：服务器的网卡收到这一帧，检查校验码没问题，拆掉链路层的头和尾，交给上一层。' },
+    { segs: [I, T, D], layer: 2, text: '<strong>接收方·网络层</strong>：确认目的 IP 是自己，拆掉 IP 头，交给 TCP。' },
+    { segs: [T, D], layer: 1, text: '<strong>接收方·传输层</strong>：TCP 按序号排好顺序、回复确认，再看<strong>目的端口 3000</strong>，把数据放进监听 3000 端口的那个程序的 socket 接收缓冲区。' },
+    { segs: [D], layer: 0, text: '<strong>接收方·应用层</strong>：荒野求生服务端调用 recv，拿到了这条消息。<strong>它完全不知道前面那几层发生了什么</strong>，这就是分层的好处。' },
+  ];
+  let i = 0;
+  const pk = el.querySelector('.packet'), ex = el.querySelector('.explain');
+  function render() {
+    const s = steps[i];
+    pk.innerHTML = s.segs.map(g => `<div class="seg" style="background:${g.c}"><strong>${escHtml(g.t)}</strong><small class="mono">${escHtml(g.s)}</small></div>`).join('');
+    el.querySelectorAll('.layers div').forEach(d => d.classList.toggle('on', Number(d.dataset.l) === s.layer));
+    ex.innerHTML = s.text;
+    el.querySelector('.cnt').textContent = `${i + 1} / ${steps.length}`;
+    el.querySelector('.nx').disabled = i >= steps.length - 1;
+    el.querySelector('.pv').disabled = i <= 0;
+  }
+  el.querySelector('.nx').onclick = () => { if (i < steps.length - 1) { i++; render(); } };
+  el.querySelector('.pv').onclick = () => { if (i > 0) { i--; render(); } };
+  el.querySelector('.rs').onclick = () => { i = 0; render(); };
+  render();
+})();
+
+/* ---------- 第 3 章：TCP 握手挥手 ---------- */
+(function () {
+  const el = $('demo-tcp');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '客户端', right: '服务端', initLeft: 'CLOSED', initRight: 'LISTEN',
+    intro: '服务端已经在监听（LISTEN），客户端还没连接（CLOSED）。两边方框下面的绿字是 TCP 连接的<strong>状态</strong>。点「下一步」开始。',
+    steps: [
+      { dir: 'R', msg: 'SYN  seq=100', ls: 'SYN_SENT', text: '<strong>第 1 次握手</strong>：客户端调用 <code>connect()</code>，发出 SYN（同步）包，随机选一个初始序号 100。意思是「我想和你建立连接，我的字节从 100 号开始编」。' },
+      { dir: 'L', msg: 'SYN+ACK  seq=300  ack=101', rs: 'SYN_RCVD', text: '<strong>第 2 次握手</strong>：服务端回复 SYN+ACK。ack=101 表示「你的 100 号我收到了，下一个想要 101」；同时自己也选一个初始序号 300。' },
+      { dir: 'R', msg: 'ACK  ack=301', ls: 'ESTABLISHED', rs: 'ESTABLISHED', text: '<strong>第 3 次握手</strong>：客户端回复 ACK，确认收到服务端的 300 号。双方都进入 ESTABLISHED（已建立）。此时客户端的 <code>connect()</code> 返回成功，服务端的 <code>accept()</code> 能取出这个新连接。' },
+      { dir: 'R', kind: 'data', msg: '数据 "hello"  seq=101（5 字节）', text: '客户端 <code>send("hello")</code>。这 5 个字节的序号是 101～105。' },
+      { dir: 'L', msg: 'ACK  ack=106', text: '服务端确认：「106 之前的都收到了」。如果客户端一直等不到这个确认，就会重发 "hello"（超时重传）。' },
+      { dir: 'L', kind: 'data', msg: '数据 "world"  seq=301（5 字节）', text: '服务端也可以发数据。TCP 是<strong>全双工</strong>的，两个方向互不影响。' },
+      { dir: 'R', msg: 'ACK  ack=306', text: '客户端确认收到。' },
+      { dir: 'R', kind: 'close', msg: 'FIN  seq=106', ls: 'FIN_WAIT_1', text: '<strong>第 1 次挥手</strong>：客户端调用 <code>close()</code>，发出 FIN：「我没有数据要发了」。' },
+      { dir: 'L', msg: 'ACK  ack=107', ls: 'FIN_WAIT_2', rs: 'CLOSE_WAIT', text: '<strong>第 2 次挥手</strong>：服务端确认。此时服务端的 <code>recv()</code> 会返回 0。但服务端可能还有数据没发完，所以先不发 FIN，进入 CLOSE_WAIT。' },
+      { dir: 'L', kind: 'close', msg: 'FIN  seq=306', rs: 'LAST_ACK', text: '<strong>第 3 次挥手</strong>：服务端处理完了，也调用 <code>close()</code>，发出自己的 FIN。' },
+      { dir: 'R', msg: 'ACK  ack=307', ls: 'TIME_WAIT', rs: 'CLOSED', text: '<strong>第 4 次挥手</strong>：客户端确认。服务端收到后彻底关闭。客户端（主动关闭方）进入 <strong>TIME_WAIT</strong>，还要再等一会。' },
+      { ls: 'CLOSED', text: '等待 2 倍的「报文最长存活时间」（通常共 1～4 分钟）后，客户端也彻底关闭。这样即使最后一个 ACK 丢了，服务端重发 FIN 时客户端也还能回应。' },
+    ],
+  });
+})();
+
+/* ---------- 第 4 章：Socket API 调用顺序 ---------- */
+(function () {
+  const el = $('demo-sockapi');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '客户端程序', right: '服务端程序', initLeft: '', initRight: '',
+    intro: '绿字表示程序当前调用到了哪个函数。为了简洁，动画里省略了 TCP 的 ACK 包。',
+    steps: [
+      { rs: 'socket() → 3', text: '服务端调用 <code>socket()</code>，操作系统创建一个 socket，返回号码牌 3（文件描述符）。' },
+      { rs: 'bind(3, 端口 3000)', text: '服务端调用 <code>bind()</code>，把 3 号 socket 绑定到 3000 端口。如果 3000 已经被别的程序占了，这一步会失败。' },
+      { rs: 'listen(3)', text: '调用 <code>listen()</code>，3 号 socket 变成<strong>监听 socket</strong>，操作系统开始替它接受连接请求。' },
+      { rs: 'accept(3) 等待中…', text: '调用 <code>accept()</code>。现在还没有客户端，在阻塞模式下程序会停在这里等。' },
+      { ls: 'socket() → 7', text: '客户端（比如浏览器）也创建一个 socket。客户端的 socket 不需要 bind，操作系统会自动分配一个临时端口（比如 52811）。' },
+      { dir: 'R', msg: 'SYN', ls: 'connect() 等待中…', text: '客户端调用 <code>connect(服务端IP, 3000)</code>，操作系统开始三次握手。' },
+      { dir: 'L', msg: 'SYN+ACK', text: '服务端的操作系统<strong>自动</strong>回复，服务端程序这时还什么都不知道。' },
+      { dir: 'R', msg: 'ACK', ls: 'connect() 返回成功', rs: 'accept() 返回 4', text: '握手完成。<strong>accept 返回了一个新的 socket：4 号</strong>，专门和这个客户端通信。3 号继续当迎宾员。' },
+      { dir: 'R', kind: 'data', msg: 'send(7, "hi")', rs: 'recv(4) 得到 "hi"', text: '客户端 send，服务端从 <strong>4 号</strong> socket recv 到数据（不是从 3 号）。' },
+      { dir: 'L', kind: 'data', msg: 'send(4, "hi")', ls: 'recv(7) 得到 "hi"', text: '回声服务器把数据原样发回。' },
+      { dir: 'R', kind: 'close', msg: 'close(7) → FIN', ls: 'close(7)', rs: 'recv(4) 返回 0', text: '客户端关闭连接。服务端的 recv 返回 <strong>0</strong>，这就是「对方关闭了」的信号。' },
+      { dir: 'L', kind: 'close', msg: 'close(4) → FIN', rs: 'close(4)，回去 accept(3)', text: '服务端也关闭 4 号 socket，然后回去在 3 号上 accept 下一个客户端。' },
+    ],
+  });
+})();
+
+/* ---------- 第 8 章：WebSocket 完整过程 ---------- */
+(function () {
+  const el = $('demo-wshs');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '浏览器', right: '荒野求生服务端', initLeft: '', initRight: '',
+    intro: '绿字是项目里 <code>Connection::state</code> 的值，或者浏览器端 WebSocket 的状态。',
+    steps: [
+      { dir: 'R', msg: 'TCP 三次握手', ls: 'CONNECTING', rs: 'acceptAll() → Handshake', text: '<code>new WebSocket(url)</code> 先建立 TCP 连接。服务端的 <code>acceptAll()</code> 接受它，创建一个 Connection，状态是 <code>Handshake</code>。' },
+      { dir: 'R', msg: 'GET /ws  Upgrade: websocket  Sec-WebSocket-Key: …', text: '浏览器发出 HTTP 升级请求。服务端在 <code>handleHandshake</code> 里等到 <code>\\r\\n\\r\\n</code> 出现，再逐行解析头部。' },
+      { dir: 'L', msg: '101 Switching Protocols  Sec-WebSocket-Accept: …', ls: 'OPEN', rs: 'Open → onOpen()', text: '服务端算出 Accept 回复 101，状态切换为 <code>Open</code>，并调用 <code>handler_-&gt;onOpen(id)</code> 通知游戏层。浏览器验证 Accept 正确后触发 <code>ws.onopen</code>。' },
+      { dir: 'R', kind: 'data', msg: '文本帧（带掩码）{"type":"join",…}', text: '浏览器在 onopen 里发出 join 消息。服务端在 <code>handleFrames</code> 里解析帧、解掩码，调用 <code>onMessage(id, text)</code>。' },
+      { dir: 'L', kind: 'data', msg: '文本帧 {"type":"welcome",…}', text: '游戏层调用 <code>ws_.send(id, …)</code>，网络层用 <code>sendFrame</code> 包成帧发出（服务端的帧不带掩码）。' },
+      { dir: 'L', kind: 'data', msg: '文本帧 {"type":"positions",…}', text: '<strong>服务端主动推送</strong>：每个 tick 都把其他玩家的位置发过来，浏览器不需要先问。这是 HTTP 做不到的。' },
+      { dir: 'L', msg: 'Ping（控制帧）', rs: 'awaitingPong = true', text: '30 秒一次的心跳：服务端发 Ping，并标记「在等回复」。' },
+      { dir: 'R', msg: 'Pong（控制帧）', rs: 'awaitingPong = false', text: '浏览器自动回 Pong（不需要写任何 JS 代码），服务端收到后清除标记。' },
+      { dir: 'R', kind: 'close', msg: 'Close 帧（关闭码 1001：页面离开）', ls: 'CLOSING', text: '玩家关闭了网页，浏览器发出 Close 帧。' },
+      { dir: 'L', kind: 'close', msg: 'Close 帧（关闭码 1000）', rs: 'Closing → onClose()', text: '服务端 <code>startClose</code> 回一个 Close 帧，状态变成 <code>Closing</code>，游戏层收到 <code>onClose</code>，把玩家移出房间、通知其他人。' },
+      { dir: 'R', kind: 'close', msg: 'TCP 四次挥手', ls: 'CLOSED', rs: 'Dropped → 从 conns_ 删除', text: '最后 TCP 连接关闭，服务端 <code>drop</code> 关闭 socket，<code>removeDropped</code> 把这个连接从表里删掉。' },
+    ],
+  });
+})();
+
+/* ---------- 第 5 章：事件循环模拟器 ---------- */
+(function () {
+  const el = $('demo-loop');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <button type="button" class="primary" id="loop-run">暂停</button>
+      <button type="button" id="loop-new">新玩家连接</button>
+      <label><input type="checkbox" id="loop-auto"> 玩家自动随机发消息</label>
+    </div>
+    <div class="ev-grid">
+      <div>
+        <div class="zone-title">客户端连接（橙色 = 有数据待读，绿色 = 正在处理）</div>
+        <div class="clients" id="loop-clients"></div>
+      </div>
+      <div>
+        <div class="zone-title">服务端主循环（main.cpp）</div>
+        <div class="loop-box">
+          <div class="step" data-s="poll">① ws.poll(timeout) —— 等网络事件</div>
+          <div class="step" data-s="handle">② accept 新连接 / handleReadable 读数据</div>
+          <div class="step" data-s="tick">③ 到点了：game.tick() 推进游戏</div>
+        </div>
+        <div class="mono" id="loop-status" style="font-size:12.5px;margin-top:6px;color:var(--muted)"></div>
+      </div>
+    </div>
+    <div class="log" id="loop-log"></div>`);
+  const SLOW = 30;          // 1 毫秒模拟时间 = 30 毫秒真实时间
+  const TICK = 50;
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const clients = [{ id: 'A', q: 0 }, { id: 'B', q: 0 }, { id: 'C', q: 0 }];
+  let pendingAccept = 0, running = true, sim = 0, nextTick = TICK, ticks = 0, handling = null;
+  const logEl = $('loop-log');
+  function log(s) {
+    const d = document.createElement('div');
+    d.className = 'new';
+    d.innerHTML = `<span class="muted">[${String(Math.floor(sim)).padStart(5, ' ')}ms]</span> ${s}`;
+    logEl.appendChild(d);
+    while (logEl.children.length > 150) logEl.firstChild.remove();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setStep(s) { el.querySelectorAll('.loop-box .step').forEach(x => x.classList.toggle('on', x.dataset.s === s)); }
+  function renderClients() {
+    $('loop-clients').innerHTML = clients.map(c => `
+      <div class="client ${handling === c.id ? 'handling' : c.q > 0 ? 'ready' : ''}">
+        <div class="row1"><strong>玩家 ${c.id}</strong><button type="button" data-id="${c.id}">发消息</button></div>
+        <div class="muted" style="font-size:12.5px">接收缓冲区：${c.q ? c.q + ' 条消息' : '空'}</div>
+      </div>`).join('') + (pendingAccept ? `<div class="client ready"><strong>监听 socket</strong><div class="muted" style="font-size:12.5px">${pendingAccept} 个新连接等待 accept</div></div>` : '');
+    $('loop-clients').querySelectorAll('button').forEach(b => b.onclick = () => { clients.find(c => c.id === b.dataset.id).q++; renderClients(); });
+  }
+  function status(extra) {
+    $('loop-status').textContent = `模拟时间 ${Math.floor(sim)}ms · 距下次 tick ${Math.max(0, Math.ceil(nextTick - sim))}ms · 已 tick ${ticks} 次${extra ? ' · ' + extra : ''}`;
+  }
+  const anyReady = () => pendingAccept > 0 || clients.some(c => c.q > 0);
+  $('loop-run').onclick = () => { running = !running; $('loop-run').textContent = running ? '暂停' : '继续'; };
+  $('loop-new').onclick = () => {
+    if (clients.length + pendingAccept >= names.length) { log('（演示最多 6 个玩家）'); return; }
+    pendingAccept++; renderClients();
+  };
+  setInterval(() => {
+    if (!running || !$('loop-auto').checked || !clients.length) return;
+    if (Math.random() < 0.35) { clients[Math.floor(Math.random() * clients.length)].q++; renderClients(); }
+  }, 700);
+  let visible = false;
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(el);
+  async function waitRunning() { while (!running || !visible) await sleep(150); }
+  async function loop() {
+    renderClients();
+    log('服务器启动，进入主循环');
+    while (true) {
+      await waitRunning();
+      setStep('poll');
+      const timeout = Math.max(0, Math.ceil(nextTick - sim));
+      log(`poll(${clients.length + 1} 个 socket, 超时 ${timeout}ms)：开始等待…`);
+      while (sim < nextTick && !anyReady()) {
+        await sleep(40); await waitRunning();
+        sim += 40 / SLOW; status('线程在休息，不占 CPU');
+      }
+      if (anyReady()) {
+        const ready = clients.filter(c => c.q > 0).map(c => c.id);
+        if (pendingAccept) ready.unshift('监听 socket');
+        log(`<strong>poll 立刻返回</strong>：${ready.join('、')} 可读`);
+        setStep('handle'); status();
+        await sleep(500); await waitRunning();
+        while (pendingAccept > 0) {
+          pendingAccept--;
+          const id = names.find(n => !clients.some(c => c.id === n));
+          clients.push({ id, q: 0 });
+          log(`acceptAll()：接受新连接，创建 Connection，玩家 ${id} 加入（新的 socket）`);
+          renderClients(); await sleep(450); await waitRunning();
+        }
+        for (const c of clients.filter(c => c.q > 0)) {
+          handling = c.id; renderClients();
+          const k = c.q, bytes = k * (20 + Math.floor(Math.random() * 15));
+          await sleep(550); await waitRunning();
+          c.q = 0;
+          log(`handleReadable(${c.id})：recv 一直读到 EWOULDBLOCK，共 ${bytes} 字节 → 解析出 ${k} 帧 → onMessage × ${k}`);
+          handling = null; renderClients();
+        }
+      } else {
+        log('poll 超时返回：这段时间没有任何网络事件');
+      }
+      if (sim >= nextTick) {
+        setStep('tick');
+        ticks++;
+        log(`<strong>game.tick(dt = 0.05)</strong>：推进子弹和怪物，broadcastPositions() 把位置发给所有玩家`);
+        status();
+        await sleep(600); await waitRunning();
+        nextTick += TICK;
+      }
+    }
+  }
+  loop();
+})();
+
+/* ---------- 第 6 章：粘包演示 ---------- */
+(function () {
+  const el = $('demo-sticky');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <label><input type="radio" name="sticky-mode" value="raw" checked> 不处理边界（每次 recv 当成一条消息）</label>
+      <label><input type="radio" name="sticky-mode" value="len"> 长度前缀（先写 1 字节长度）</label>
+    </div>
+    <div class="controls" id="sticky-send"></div>
+    <div class="controls">
+      <button type="button" class="primary" id="sticky-recv">recv()</button>
+      <button type="button" id="sticky-recvall">一直 recv 到读完</button>
+      <button type="button" id="sticky-reset">清空重来</button>
+    </div>
+    <div class="zone-title">服务端操作系统里的接收缓冲区（TCP 收到的字节按顺序排在这里，看不出原来是分几次发的）</div>
+    <div class="stream" id="sticky-kbuf"></div>
+    <div class="zone-title">每次 recv() 实际读到的字节（数量随机）</div>
+    <div class="chunks" id="sticky-chunks"></div>
+    <div id="sticky-appbuf-wrap" style="display:none">
+      <div class="zone-title">程序自己的接收缓冲区 inbuf（数据不够一条完整消息时，先留在这里等）</div>
+      <div class="stream" id="sticky-appbuf"></div>
+    </div>
+    <div class="zone-title">程序认为收到的消息</div>
+    <div class="msgs-out" id="sticky-msgs"></div>
+    <div class="explain" id="sticky-explain"></div>`);
+  const words = ['hello', 'world', 'hi', 'move 3 4'];
+  const segs = ['var(--seg-1)', 'var(--seg-2)', 'var(--seg-3)', 'var(--seg-4)', 'var(--seg-5)', 'var(--seg-6)'];
+  let kbuf = [], appbuf = [], chunks = [], msgs = [], mid = 0, recvCount = 0;
+  const mode = () => el.querySelector('input[name=sticky-mode]:checked').value;
+  $('sticky-send').innerHTML = words.map((w, i) => `<button type="button" data-i="${i}">send("${w}")</button>`).join('');
+  const cell = b => `<span class="ch" style="background:${segs[b.m % segs.length]}${b.len ? ';outline:2px solid var(--text)' : ''}" title="${b.len ? '长度字节' : ''}">${b.len ? '[' + b.v + ']' : escHtml(b.v === ' ' ? '␣' : b.v)}</span>`;
+  function render() {
+    $('sticky-kbuf').innerHTML = kbuf.map(cell).join('') || '<span class="muted" style="font-size:13px">（空）</span>';
+    $('sticky-chunks').innerHTML = chunks.slice(-5).map(c => `<div class="chunk"><span class="tag">第 ${c.n} 次 recv</span><div class="stream" style="min-height:0;padding:3px">${c.bytes.map(cell).join('')}</div><span class="muted">${c.bytes.length} 字节</span></div>`).join('') || '<span class="muted" style="font-size:13px">还没有调用过 recv</span>';
+    $('sticky-appbuf-wrap').style.display = mode() === 'len' ? '' : 'none';
+    $('sticky-appbuf').innerHTML = appbuf.map(cell).join('') || '<span class="muted" style="font-size:13px">（空）</span>';
+    $('sticky-msgs').innerHTML = msgs.map(m => `<span style="${m.bad ? 'background:var(--red-soft);color:var(--red)' : ''}">${escHtml(m.t)}</span>`).join('') || '<span class="muted" style="font-size:13px">（还没有）</span>';
+  }
+  function explain(s) { $('sticky-explain').innerHTML = s; }
+  el.querySelectorAll('#sticky-send button').forEach(b => b.onclick = () => {
+    const w = words[b.dataset.i];
+    const m = mid++;
+    if (mode() === 'len') kbuf.push({ v: w.length, m, len: true });
+    for (const ch of w) kbuf.push({ v: ch, m });
+    explain(mode() === 'len'
+      ? `发送了 "${escHtml(w)}"：先写 1 个字节的长度 <strong>[${w.length}]</strong>（带黑框的格子），再写 ${w.length} 个字节的内容。`
+      : `发送了 "${escHtml(w)}"，${w.length} 个字节进入了对方的接收缓冲区，紧挨着前面的数据。多发几条再 recv 看看。`);
+    render();
+  });
+  function doRecv() {
+    if (!kbuf.length) { explain('接收缓冲区是空的。非阻塞模式下 recv 会返回 -1 + EWOULDBLOCK；阻塞模式下会一直等。'); return false; }
+    const n = Math.min(kbuf.length, 1 + Math.floor(Math.random() * 9));
+    const bytes = kbuf.splice(0, n);
+    recvCount++;
+    chunks.push({ n: recvCount, bytes });
+    if (mode() === 'raw') {
+      const text = bytes.map(b => b.v).join('');
+      const whole = words.includes(text) && new Set(bytes.map(b => b.m)).size === 1;
+      msgs.push({ t: text, bad: !whole });
+      explain(whole
+        ? `这次碰巧读到了一条完整的消息 "${escHtml(text)}"。但这只是运气，多试几次就会出错。`
+        : `程序把 "${escHtml(text)}" 当成了一条消息，但它${new Set(bytes.map(b => b.m)).size > 1 ? '是<strong>好几条消息粘在一起</strong>（看颜色）' : '只是<strong>某条消息的一部分</strong>'}。这就是粘包 / 拆包。`);
+    } else {
+      appbuf.push(...bytes);
+      const got = [];
+      while (appbuf.length >= 1) {
+        const len = appbuf[0].v;
+        if (appbuf.length < 1 + len) break;
+        const body = appbuf.slice(1, 1 + len).map(b => b.v).join('');
+        appbuf.splice(0, 1 + len);
+        got.push(body);
+        msgs.push({ t: body });
+      }
+      let s = `读到 ${n} 字节，追加到 inbuf。`;
+      if (got.length) s += ` 解析出 ${got.length} 条完整消息：${got.map(g => '"' + escHtml(g) + '"').join('、')}。`;
+      if (appbuf.length) {
+        const need = appbuf.length >= 1 ? 1 + appbuf[0].v - appbuf.length : 1;
+        s += ` inbuf 里剩下 ${appbuf.length} 字节，${appbuf.length >= 1 ? `长度字节说这条消息有 ${appbuf[0].v} 字节，还差 ${need} 字节` : ''}，<strong>先留着，等下次 recv</strong>。`;
+      } else s += ' inbuf 正好清空了。';
+      explain(s);
+    }
+    render();
+    return true;
+  }
+  $('sticky-recv').onclick = doRecv;
+  $('sticky-recvall').onclick = () => { let k = 0; while (kbuf.length && k++ < 50) doRecv(); };
+  function reset() { kbuf = []; appbuf = []; chunks = []; msgs = []; mid = 0; recvCount = 0; explain('先点上面的 send 按钮发几条消息。'); render(); }
+  $('sticky-reset').onclick = reset;
+  el.querySelectorAll('input[name=sticky-mode]').forEach(r => r.onchange = reset);
+  reset();
+})();
+
+/* ---------- 第 6 章：字节序观察器 ---------- */
+(function () {
+  const out = $('endian-out');
+  if (!out) return;
+  function render() {
+    const w = Number(document.querySelector('input[name=endian-w]:checked').value);
+    const max = w === 2 ? 0xFFFF : 0xFFFFFFFF;
+    let n = Math.floor(Number($('endian-n').value) || 0);
+    let note = '';
+    if (n < 0) n = 0;
+    if (n > max) { note = `<p style="color:var(--red);font-size:13.5px">${n} 超出了 ${w * 8} 位整数的范围（最大 ${max}），这里只取低 ${w * 8} 位。</p>`; n = n % (max + 1); }
+    const bytes = [];
+    for (let i = w - 1; i >= 0; i--) bytes.push(Math.floor(n / 2 ** (8 * i)) & 0xFF);   // 大端：高位在前
+    const little = [...bytes].reverse();
+    // highIdx：最高位字节在 arr 里的下标，用不同颜色标出来
+    const cells = (arr, label, highIdx) => `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="min-width:200px;font-size:14px">${label}</span><div class="bytes">${arr.map((b, i) => `<div class="byte ${i === highIdx ? 'f1' : 'f2'}">${toHex(b)}<small>第 ${i} 字节${i === highIdx ? '·最高位' : ''}</small></div>`).join('')}</div></div>`;
+    const wrongVal = little.reduce((acc, b) => acc * 256 + b, 0);
+    const code = w === 2
+      ? `buf[0] = (n &gt;&gt; 8) &amp; 0xFF;   // = 0x${toHex(bytes[0])}  高字节\nbuf[1] = n &amp; 0xFF;          // = 0x${toHex(bytes[1])}  低字节\nn = (buf[0] &lt;&lt; 8) | buf[1];  // 读回来 = ${n}`
+      : `buf[0] = (n &gt;&gt; 24) &amp; 0xFF;  // = 0x${toHex(bytes[0])}\nbuf[1] = (n &gt;&gt; 16) &amp; 0xFF;  // = 0x${toHex(bytes[1])}\nbuf[2] = (n &gt;&gt; 8) &amp; 0xFF;   // = 0x${toHex(bytes[2])}\nbuf[3] = n &amp; 0xFF;          // = 0x${toHex(bytes[3])}`;
+    out.innerHTML = note +
+      `<p class="mono" style="font-size:14px;margin:6px 0">十进制 ${n} = 十六进制 0x${toHex(n, w * 2)}</p>` +
+      cells(bytes, '<strong>大端（网络字节序）</strong>', 0) +
+      cells(little, '小端（你电脑内存里的样子）', w - 1) +
+      `<p style="font-size:14px">如果发送方按小端写、接收方按大端读，${n} 会被读成 <strong class="mono">${wrongVal}</strong>。${n === wrongVal ? '（这个数正好前后对称，看不出区别，换一个数试试）' : ''}</p>` +
+      `<pre style="margin:6px 0"><code>// 用位运算按大端序手动写入/读取（不依赖电脑是大端还是小端）\n${code}</code></pre>`;
+  }
+  $('endian-n').addEventListener('input', render);
+  document.querySelectorAll('input[name=endian-w]').forEach(r => r.addEventListener('change', render));
+  render();
+})();
+
+/* ---------- 第 8 章：握手计算器 ---------- */
+(function () {
+  const out = $('accept-out');
+  if (!out) return;
+  const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  function render() {
+    const key = $('accept-key').value.trim();
+    const joined = key + GUID;
+    const digest = sha1Bytes(new TextEncoder().encode(joined));
+    const accept = bytesToBase64(digest);
+    out.innerHTML =
+      `<div>① 拼接：<span style="background:var(--seg-2);padding:1px 3px;border-radius:3px">${escHtml(key)}</span><span style="background:var(--seg-1);padding:1px 3px;border-radius:3px">${GUID}</span></div>` +
+      `<div>② SHA-1（20 字节）：${[...digest].map(b => toHex(b)).join(' ')}</div>` +
+      `<div>③ Base64：<strong style="font-size:15px">${accept}</strong></div>` +
+      `<div class="muted">→ 服务端回复：Sec-WebSocket-Accept: ${accept}</div>`;
+  }
+  $('accept-key').addEventListener('input', render);
+  $('accept-rand').onclick = () => {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    $('accept-key').value = bytesToBase64(b);
+    render();
+  };
+  render();
+})();
+
+/* ---------- 第 8 章：帧编码器 ---------- */
+(function () {
+  const out = $('frame-out');
+  if (!out) return;
+  const MASK = [0x37, 0xFA, 0x21, 0x3D];
+  function bitsHtml(byte, groups) {
+    let s = '', pos = 7;
+    for (const [w, label, color] of groups) {
+      let bits = '';
+      for (let k = 0; k < w; k++, pos--) bits += `<span class="bit" style="background:${color}">${(byte >> pos) & 1}</span>`;
+      s += `<span class="bit-group"><span class="bits">${bits}</span><small>${label}</small></span>`;
+    }
+    return s;
+  }
+  function render() {
+    let text = $('frame-text').value;
+    if ($('frame-long').checked) text = text.repeat(10);
+    const c2s = document.querySelector('input[name=frame-dir]:checked').value === 'c2s';
+    const payload = [...new TextEncoder().encode(text)];
+    const n = payload.length;
+    const cells = [];
+    const b0 = 0x80 | 0x1;
+    const lenField = n < 126 ? n : n <= 0xFFFF ? 126 : 127;
+    const b1 = (c2s ? 0x80 : 0) | lenField;
+    cells.push({ v: b0, cls: 'f1', lbl: 'FIN+op' });
+    cells.push({ v: b1, cls: 'f2', lbl: 'MASK+len' });
+    if (lenField === 126) { cells.push({ v: (n >> 8) & 0xFF, cls: 'f3', lbl: '长度高' }); cells.push({ v: n & 0xFF, cls: 'f3', lbl: '长度低' }); }
+    if (lenField === 127) for (let i = 7; i >= 0; i--) cells.push({ v: Math.floor(n / 2 ** (8 * i)) & 0xFF, cls: 'f3', lbl: '长度' });
+    if (c2s) MASK.forEach((m, i) => cells.push({ v: m, cls: 'f5', lbl: 'key[' + i + ']' }));
+    const header = cells.length;
+    const SHOW = 32;
+    payload.forEach((b, i) => {
+      if (i >= SHOW) return;
+      const ch = b >= 32 && b < 127 ? String.fromCharCode(b) : '·';
+      cells.push({ v: c2s ? b ^ MASK[i % 4] : b, cls: 'f4', lbl: c2s ? `${escHtml(ch)}^k${i % 4}` : escHtml(ch) });
+    });
+    const total = header + n;
+    let html = `<div class="bytes">${cells.map(c => `<div class="byte ${c.cls}">${toHex(c.v)}<small>${c.lbl}</small></div>`).join('')}${n > SHOW ? `<div class="byte" style="align-self:center">… 还有 ${n - SHOW} 字节</div>` : ''}</div>`;
+    html += `<p style="font-size:14px;margin:4px 0">整帧共 <strong>${total}</strong> 字节 = 帧头 ${header} 字节（${2} 字节基本头${lenField === 126 ? ' + 2 字节扩展长度' : lenField === 127 ? ' + 8 字节扩展长度' : ''}${c2s ? ' + 4 字节掩码 key' : ''}）+ 内容 ${n} 字节${/[^\x00-\x7F]/.test(text) ? '（中文在 UTF-8 里每个字占 3 字节）' : ''}。</p>`;
+    html += `<div style="margin-top:8px"><strong style="font-size:14px">前两个字节拆开看：</strong></div>`;
+    html += `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+      <div>第 0 字节 0x${toHex(b0)}<br>${bitsHtml(b0, [[1, 'FIN', 'var(--seg-1)'], [3, 'RSV', 'var(--surface-2)'], [4, 'opcode', 'var(--seg-1)']])}</div>
+      <div>第 1 字节 0x${toHex(b1)}<br>${bitsHtml(b1, [[1, 'MASK', 'var(--seg-2)'], [7, 'payload len', 'var(--seg-2)']])}</div></div>`;
+    const lines = [
+      `fin    = p[0] &amp; 0x80  → ${b0 & 0x80 ? '非 0，true（最后一帧）' : '0，false'}`,
+      `opcode = p[0] &amp; 0x0F  → ${b0 & 0x0F}（文本帧）`,
+      `masked = p[1] &amp; 0x80  → ${b1 & 0x80 ? 'true' : 'false'}${c2s ? '' : '（服务端发出的帧不带掩码）'}`,
+      `len    = p[1] &amp; 0x7F  → ${lenField}${lenField === 126 ? `，所以真正长度在 p[2]、p[3]：(0x${toHex((n >> 8) & 0xFF)} &lt;&lt; 8) | 0x${toHex(n & 0xFF)} = ${n}` : lenField === 127 ? `，所以真正长度在后面 8 字节 = ${n}` : '，就是内容长度'}`,
+    ];
+    if (c2s && n > 0) {
+      const b = payload[0];
+      lines.push(`解掩码 payload[0] = 0x${toHex(b ^ MASK[0])} ^ mask[0] 0x${toHex(MASK[0])} = 0x${toHex(b)}${b >= 32 && b < 127 ? `（'${escHtml(String.fromCharCode(b))}'）` : ''}`);
+    }
+    html += `<div style="margin-top:8px"><strong style="font-size:14px">服务端 handleFrames 里的解析结果：</strong></div><pre style="margin:4px 0"><code>${lines.join('\n')}</code></pre>`;
+    if (c2s) html += `<p class="muted" style="font-size:13px;margin:0">掩码 key 本来每帧随机生成，这里固定为 37 FA 21 3D 方便观察。内容格子下面的 <code>{^k0</code> 表示「原字符 { 和 key[0] 异或后的结果」，所以格子里的字节已经和原文不一样了，这就是掩码的效果。</p>`;
+    out.innerHTML = html;
+  }
+  $('frame-text').addEventListener('input', render);
+  $('frame-long').addEventListener('change', render);
+  document.querySelectorAll('input[name=frame-dir]').forEach(r => r.addEventListener('change', render));
+  render();
+})();
+
+/* ---------- 第 10 章：延迟与插值 ---------- */
+(function () {
+  const cv = $('lag-canvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, LANE = H / 3;
+  const ids = ['delay', 'jitter', 'rate', 'loss'];
+  const fmt = { delay: v => v + 'ms', jitter: v => '±' + v + 'ms', rate: v => v + ' 次/秒', loss: v => v + '%' };
+  const val = k => Number($('lag-' + k).value);
+  ids.forEach(k => { const f = () => { $('lag-' + k + '-v').textContent = fmt[k](val(k)); }; $('lag-' + k).addEventListener('input', f); f(); });
+  const pos = t => ({ x: W / 2 + (W / 2 - 150) * Math.sin(t * 0.0011), y: 0.5 + 0.32 * Math.sin(t * 0.0027) });
+  let inflight = [], received = [], lastSend = 0, visible = false, looping = false;
+  // 只在画布可见时运行动画；looping 防止快速滚进滚出时同时跑两个循环
+  new IntersectionObserver(es => {
+    visible = es[0].isIntersecting;
+    if (visible && !looping) { looping = true; requestAnimationFrame(frame); }
+  }).observe(cv);
+  function frame(now) {
+    if (!visible) { looping = false; return; }
+    const interval = 1000 / val('rate');
+    if (now - lastSend >= interval) {
+      lastSend = now;
+      if (Math.random() * 100 >= val('loss')) {
+        const p = pos(now);
+        const jitter = (Math.random() * 2 - 1) * val('jitter');
+        inflight.push({ t: now, x: p.x, y: p.y, arrive: now + Math.max(0, val('delay') + jitter) });
+      }
+    }
+    for (let i = inflight.length - 1; i >= 0; i--) {
+      if (inflight[i].arrive <= now) { received.push(inflight[i]); inflight.splice(i, 1); }
+    }
+    received.sort((a, b) => a.t - b.t);
+    while (received.length > 60) received.shift();
+
+    const css = getComputedStyle(document.documentElement);
+    const col = n => css.getPropertyValue(n).trim();
+    ctx.clearRect(0, 0, W, H);
+    const lanes = ['服务端（真实位置）', '客户端：收到就直接跳过去', '客户端：插值（故意晚一点显示）'];
+    ctx.font = '14px "Microsoft YaHei", sans-serif';
+    lanes.forEach((name, i) => {
+      if (i) { ctx.strokeStyle = col('--border'); ctx.beginPath(); ctx.moveTo(0, i * LANE); ctx.lineTo(W, i * LANE); ctx.stroke(); }
+      ctx.fillStyle = col('--muted'); ctx.fillText(name, 12, i * LANE + 20);
+    });
+    const dot = (p, lane, color, r = 13, alpha = 1) => {
+      ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.beginPath();
+      ctx.arc(p.x, lane * LANE + 24 + p.y * (LANE - 34), r, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    };
+    const truth = pos(now);
+    dot(truth, 0, col('--info'));
+    // 直接跳：用发送时间最新的那个快照
+    const latest = received[received.length - 1];
+    dot(truth, 1, col('--info'), 13, 0.15);
+    if (latest) dot(latest, 1, col('--warn'));
+    // 插值：渲染时间 = 现在 - (延迟 + 抖动 + 一个发送间隔)
+    const buffer = val('delay') + val('jitter') + interval;
+    const rt = now - buffer;
+    dot(truth, 2, col('--info'), 13, 0.15);
+    let shown = null;
+    for (let i = received.length - 1; i > 0; i--) {
+      const a = received[i - 1], b = received[i];
+      if (a.t <= rt && rt <= b.t) {
+        const k = (rt - a.t) / (b.t - a.t || 1);
+        shown = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+        break;
+      }
+    }
+    if (!shown && received.length) {
+      const older = received.filter(s => s.t <= rt);
+      shown = older.length ? older[older.length - 1] : received[0];
+    }
+    if (shown) dot(shown, 2, col('--accent'));
+    ctx.fillStyle = col('--muted');
+    ctx.font = '12.5px "Microsoft YaHei", sans-serif';
+    ctx.fillText(`浅色圆 = 真实位置。会一跳一跳，并且落后约 ${val('delay')}ms`, 12, 2 * LANE - 8);
+    ctx.fillText(`很平滑，代价是比真实位置晚约 ${Math.round(buffer)}ms`, 12, 3 * LANE - 8);
+    requestAnimationFrame(frame);
+  }
+})();
+
+/* ---------- 第 11 章：竞态条件 ---------- */
+(function () {
+  const el = $('demo-race');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <label><input type="checkbox" id="race-lock"> 加锁（std::mutex）</label>
+      <button type="button" id="race-reset">重来</button>
+    </div>
+    <div class="race">
+      <div class="thread" id="race-A"></div>
+      <div class="memory"><div class="muted" style="font-size:13px">内存里的 count</div><div class="val" id="race-count">0</div><div id="race-lockst" class="muted" style="font-size:12.5px"></div></div>
+      <div class="thread" id="race-B"></div>
+    </div>
+    <div class="explain" id="race-explain"></div>`);
+  let st;
+  const progs = locked => locked
+    ? [['lock', 'm.lock();  // 加锁'], ['read', 'reg = count;  // 读'], ['add', 'reg = reg + 1;  // 加'], ['write', 'count = reg;  // 写'], ['unlock', 'm.unlock();  // 解锁']]
+    : [['read', 'reg = count;  // 读'], ['add', 'reg = reg + 1;  // 加'], ['write', 'count = reg;  // 写']];
+  function reset() {
+    st = { count: 0, owner: null, A: { pc: 0, reg: '?' }, B: { pc: 0, reg: '?' }, prog: progs($('race-lock').checked) };
+    $('race-explain').innerHTML = '两个线程都要执行 <code>count++</code>，它被拆成了下面几步。点按钮决定让哪个线程走一步。<br>试试这个顺序：A 读 → B 读 → A 加 → B 加 → A 写 → B 写。';
+    render();
+  }
+  function render() {
+    for (const t of ['A', 'B']) {
+      const th = st[t];
+      $('race-' + t).innerHTML = `<strong>线程 ${t}</strong>` +
+        st.prog.map(([, code], i) => `<div class="ln ${i < th.pc ? 'done' : i === th.pc ? 'pc' : ''}">${escHtml(code)}</div>`).join('') +
+        `<div class="reg">寄存器 reg = ${th.reg}</div>` +
+        `<div style="margin-top:6px"><button type="button" data-t="${t}" ${th.pc >= st.prog.length ? 'disabled' : ''}>线程 ${t} 走一步</button></div>`;
+      $('race-' + t).querySelector('button').onclick = () => step(t);
+    }
+    $('race-count').textContent = st.count;
+    $('race-lockst').textContent = st.prog[0][0] === 'lock' ? (st.owner ? `锁被线程 ${st.owner} 持有` : '锁空闲') : '';
+  }
+  function step(t) {
+    const th = st[t], other = t === 'A' ? 'B' : 'A';
+    const [op] = st.prog[th.pc];
+    let msg = '';
+    if (op === 'lock') {
+      if (st.owner && st.owner !== t) {
+        $('race-explain').innerHTML = `线程 ${t} 想加锁，但锁正被线程 ${st.owner} 持有，<strong>只能等待</strong>，这一步没有执行。让线程 ${st.owner} 先走完吧。`;
+        return;
+      }
+      st.owner = t; msg = `线程 ${t} 拿到了锁。在它解锁之前，线程 ${other} 无法进入。`;
+    } else if (op === 'read') { th.reg = st.count; msg = `线程 ${t} 从内存读到 count = ${st.count}，放进自己的寄存器。`; }
+    else if (op === 'add') { th.reg = th.reg + 1; msg = `线程 ${t} 在<strong>自己的寄存器里</strong>加 1，得到 ${th.reg}。内存里的 count 还没变。`; }
+    else if (op === 'write') { st.count = th.reg; msg = `线程 ${t} 把 ${th.reg} 写回内存，count = ${st.count}。`; }
+    else if (op === 'unlock') { st.owner = null; msg = `线程 ${t} 解锁了。`; }
+    th.pc++;
+    if (st.A.pc >= st.prog.length && st.B.pc >= st.prog.length) {
+      msg += st.count === 2
+        ? '<br><strong>两个线程都执行完了，count = 2，结果正确。</strong>'
+        : '<br><strong style="color:var(--red)">两个线程都执行完了，count 却等于 1！</strong> 两个线程读到的都是 0，各自加 1 得到 1，再先后写回 1，有一次更新丢失了。这就是竞态条件。勾选「加锁」再试试。';
+    }
+    $('race-explain').innerHTML = msg;
+    render();
+  }
+  $('race-reset').onclick = reset;
+  $('race-lock').onchange = reset;
+  reset();
+})();
+</script>
+</body>
+</html>

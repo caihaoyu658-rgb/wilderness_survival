@@ -1,0 +1,2995 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从零读懂 Socket 与 WebSocket（Python 版）</title>
+<style>
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --surface-2: #f0eee8;
+  --text: #22231f;
+  --muted: #64675d;
+  --border: #dedbd1;
+  --accent: #2f7d4f;
+  --accent-soft: #e3f1e7;
+  --warn: #a8610f;
+  --warn-soft: #fbefdc;
+  --info: #2c69a8;
+  --info-soft: #e2edf8;
+  --cpp: #7a4bb0;
+  --cpp-soft: #efe7f8;
+  --red: #b23a3a;
+  --red-soft: #f8e3e1;
+  --code-bg: #f3f2ec;
+  --code-text: #2b2c27;
+  --c-kw: #8a3fb0;
+  --c-type: #1f6f8b;
+  --c-str: #2f7d3a;
+  --c-com: #8a8d82;
+  --c-num: #b5531a;
+  --c-pre: #b0405a;
+  --seg-1: #f4d9a6;
+  --seg-2: #c9e3f6;
+  --seg-3: #d9cdf2;
+  --seg-4: #cdebd3;
+  --seg-5: #f3c9cf;
+  --seg-6: #e6e1c4;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+}
+:root[data-theme="dark"] {
+  --bg: #161714;
+  --surface: #1e201c;
+  --surface-2: #262823;
+  --text: #e6e6df;
+  --muted: #a2a597;
+  --border: #353831;
+  --accent: #6cc28c;
+  --accent-soft: #1f3226;
+  --warn: #e0a85a;
+  --warn-soft: #362a19;
+  --info: #79adea;
+  --info-soft: #1b2a3b;
+  --cpp: #c49bf0;
+  --cpp-soft: #2a2236;
+  --red: #f08b8b;
+  --red-soft: #3a2020;
+  --code-bg: #191a17;
+  --code-text: #e1e1d9;
+  --c-kw: #d19bf0;
+  --c-type: #6dc3dc;
+  --c-str: #9ccf86;
+  --c-com: #7c8074;
+  --c-num: #f0a46e;
+  --c-pre: #f08ba3;
+  --seg-1: #5a4520;
+  --seg-2: #1f4560;
+  --seg-3: #3e3164;
+  --seg-4: #24502f;
+  --seg-5: #5c2a33;
+  --seg-6: #4a4628;
+  --shadow: none;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.8 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre, .mono, kbd { font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace; }
+a { color: var(--info); }
+
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); max-width: 1280px; margin: 0 auto; }
+nav.toc {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  padding: 26px 16px 40px 22px; border-right: 1px solid var(--border); font-size: 14px;
+}
+.toc .brand { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+.toc .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; }
+.toc .part { font-size: 12px; color: var(--muted); letter-spacing: .05em; margin: 16px 10px 4px; font-weight: 600; }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc a {
+  display: flex; gap: 8px; align-items: baseline;
+  padding: 5px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; line-height: 1.45;
+}
+.toc a:hover { background: var(--surface-2); color: var(--text); }
+.toc a.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.toc .num { flex: none; min-width: 2.2em; font-variant-numeric: tabular-nums; }
+.toc .title { flex: 1; }
+.toc .done-mark { flex: none; color: var(--accent); visibility: hidden; }
+.toc a.done .done-mark { visibility: visible; }
+.toc .progress { margin: 6px 10px 0; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.toc .progress > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+.toc .progress-text { margin: 4px 10px 0; font-size: 12px; color: var(--muted); }
+.toc-tools { display: flex; gap: 8px; margin: 10px 10px 0; }
+.toc-tools button {
+  font: inherit; font-size: 12.5px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+
+main { padding: 32px 48px 120px; min-width: 0; }
+.hero { padding: 26px 30px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 30px; }
+.hero h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.3; }
+.hero p { margin: 6px 0; color: var(--muted); }
+
+section.chapter { margin: 0 0 64px; }
+section.chapter > h2 { font-size: 26px; line-height: 1.35; margin: 0 0 4px; padding-top: 12px; border-top: 3px solid var(--text); }
+section.chapter > h2 .ch { color: var(--muted); font-weight: 500; margin-right: 10px; font-size: 18px; }
+section.chapter .lead { color: var(--muted); margin: 6px 0 22px; font-size: 16.5px; }
+h3 { font-size: 20px; margin: 38px 0 10px; line-height: 1.4; }
+h4 { font-size: 17px; margin: 24px 0 8px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 1.5em; }
+li { margin: 4px 0; }
+strong { font-weight: 700; }
+.muted { color: var(--muted); }
+
+:not(pre) > code {
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px;
+  padding: 0 5px; font-size: .9em; white-space: nowrap;
+}
+pre {
+  background: var(--code-bg); color: var(--code-text); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 18px; overflow-x: auto; font-size: 14px; line-height: 1.65; margin: 14px 0;
+}
+pre .fname { display: block; color: var(--muted); font-size: 12.5px; margin: -4px 0 8px; border-bottom: 1px dashed var(--border); padding-bottom: 6px; }
+.tk-kw { color: var(--c-kw); }
+.tk-type { color: var(--c-type); }
+.tk-str { color: var(--c-str); }
+.tk-com { color: var(--c-com); font-style: italic; }
+.tk-num { color: var(--c-num); }
+.tk-pre { color: var(--c-pre); }
+.hl-line { background: rgba(255, 200, 60, .18); display: inline-block; width: 100%; }
+
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: .85em; background: var(--surface); }
+
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 14.5px; background: var(--surface); }
+th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; }
+td code { white-space: nowrap; }
+
+/* 提示框 */
+.box { border-radius: 10px; padding: 12px 16px 12px 16px; margin: 16px 0; border: 1px solid var(--border); background: var(--surface); }
+.box > .box-title { font-weight: 700; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+.box > .box-title::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px; background: currentColor; }
+.box p:first-of-type { margin-top: 2px; }
+.box.cpp { background: var(--cpp-soft); border-color: transparent; }
+.box.cpp > .box-title { color: var(--cpp); }
+.box.analogy { background: var(--warn-soft); border-color: transparent; }
+.box.analogy > .box-title { color: var(--warn); }
+.box.project { background: var(--info-soft); border-color: transparent; }
+.box.project > .box-title { color: var(--info); }
+.box.key { background: var(--accent-soft); border-color: transparent; }
+.box.key > .box-title { color: var(--accent); }
+.box.danger { background: var(--red-soft); border-color: transparent; }
+.box.danger > .box-title { color: var(--red); }
+.box pre { background: var(--surface); }
+
+.prio { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 1px 9px; border-radius: 999px; vertical-align: middle; margin-left: 8px; letter-spacing: .02em; }
+.prio.p3 { background: var(--red-soft); color: var(--red); }
+.prio.p2 { background: var(--warn-soft); color: var(--warn); }
+.prio.p1 { background: var(--surface-2); color: var(--muted); }
+
+.src-link { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+
+/* 自测 */
+details.quiz { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 14px; margin: 10px 0; background: var(--surface); }
+details.quiz summary { cursor: pointer; font-weight: 600; }
+details.quiz summary::before { content: "自测 · "; color: var(--accent); }
+details.quiz[open] summary { margin-bottom: 6px; }
+
+/* 视频 */
+.video { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); margin: 18px 0; overflow: hidden; box-shadow: var(--shadow); }
+.video .v-head { display: flex; gap: 12px; align-items: center; padding: 12px 16px; flex-wrap: wrap; }
+.video .v-icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: #fb7299; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.video .v-info { flex: 1; min-width: 200px; }
+.video .v-title { font-weight: 700; line-height: 1.4; }
+.video .v-desc { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.video .v-actions { display: flex; gap: 8px; }
+.video button, .video a.btn {
+  font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 7px; cursor: pointer; text-decoration: none;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); white-space: nowrap;
+}
+.video .v-frame { aspect-ratio: 16 / 9; width: 100%; border: 0; display: block; background: #000; }
+
+/* 交互演示通用 */
+.demo { border: 2px solid var(--accent); border-radius: 12px; background: var(--surface); margin: 20px 0; padding: 14px 18px 16px; }
+.demo > .demo-title { font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.demo > .demo-title::before { content: "▶ 动手试试 · "; }
+.demo .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.demo button {
+  font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.demo button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.demo button:disabled { opacity: .45; cursor: default; }
+.demo input[type=text], .demo input[type=number] {
+  font: inherit; font-size: 14px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); min-width: 0;
+}
+.demo label { font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
+.demo .explain { background: var(--surface-2); border-radius: 8px; padding: 10px 14px; margin-top: 10px; min-height: 3.2em; }
+.demo .log { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; background: var(--code-bg); border-radius: 8px; padding: 8px 12px; height: 170px; overflow-y: auto; margin-top: 10px; line-height: 1.55; }
+.demo .log div.new { animation: flash 1s; }
+@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+
+/* 时序图 */
+.seq { display: grid; grid-template-columns: 130px 1fr 130px; gap: 0 10px; margin-top: 8px; font-size: 14px; }
+.seq .actor { text-align: center; font-weight: 700; padding: 6px; border-radius: 8px; background: var(--surface-2); }
+.seq .state { text-align: center; font-size: 12.5px; font-family: "Cascadia Code", Consolas, monospace; color: var(--accent); min-height: 1.6em; padding-top: 3px; }
+.seq .row { grid-column: 1 / -1; display: grid; grid-template-columns: 130px 1fr 130px; gap: 0 10px; align-items: center; min-height: 40px; }
+.seq .lane { border-left: 2px dashed var(--border); height: 100%; margin-left: 50%; }
+.seq .msg { position: relative; height: 34px; }
+.seq .msg .line { position: absolute; left: 0; right: 0; top: 22px; height: 2px; background: var(--info); }
+.seq .msg .line::after { content: ""; position: absolute; top: -5px; border: 6px solid transparent; }
+.seq .msg.right .line::after { right: -2px; border-left-color: var(--info); }
+.seq .msg.left .line::after { left: -2px; border-right-color: var(--info); }
+.seq .msg .lbl { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seq .msg.data .line { background: var(--accent); }
+.seq .msg.data.right .line::after { border-left-color: var(--accent); }
+.seq .msg.data.left .line::after { border-right-color: var(--accent); }
+.seq .msg.close .line { background: var(--warn); }
+.seq .msg.close.right .line::after { border-left-color: var(--warn); }
+.seq .msg.close.left .line::after { border-right-color: var(--warn); }
+.seq .row.cur .lbl { font-weight: 700; }
+.seq .row { animation: rowin .35s ease-out; }
+@keyframes rowin { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* 字节格子 */
+.bytes { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.byte { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; min-width: 34px; padding: 3px 5px; text-align: center; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); line-height: 1.3; }
+.byte small { display: block; font-size: 10.5px; color: var(--muted); }
+.byte.f1 { background: var(--seg-1); } .byte.f2 { background: var(--seg-2); } .byte.f3 { background: var(--seg-3); }
+.byte.f4 { background: var(--seg-4); } .byte.f5 { background: var(--seg-5); } .byte.f6 { background: var(--seg-6); }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; background: var(--c, var(--surface-2)); }
+.bits { display: inline-flex; gap: 2px; margin: 4px 0; }
+.bit { font-family: "Cascadia Code", Consolas, monospace; width: 24px; text-align: center; border-radius: 4px; padding: 2px 0; font-size: 13px; }
+.bit-group { display: inline-flex; flex-direction: column; align-items: center; margin-right: 6px; }
+.bit-group .bits + small, .bit-group small { font-size: 11.5px; color: var(--muted); text-align: center; line-height: 1.3; }
+
+/* 分层封装 */
+.packet { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; margin: 12px 0; min-height: 56px; }
+.packet .seg { padding: 6px 10px; border: 1px solid rgba(0,0,0,.12); font-size: 13.5px; line-height: 1.35; display: flex; flex-direction: column; justify-content: center; animation: rowin .35s; }
+.packet .seg small { font-size: 11.5px; opacity: .8; }
+.layers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.layers div { border-radius: 8px; padding: 6px 8px; text-align: center; font-size: 13px; background: var(--surface-2); border: 2px solid transparent; }
+.layers div.on { border-color: var(--accent); font-weight: 700; }
+
+/* 粘包 / 缓冲区 */
+.stream { display: flex; flex-wrap: wrap; gap: 2px; min-height: 34px; padding: 6px; background: var(--code-bg); border-radius: 8px; border: 1px solid var(--border); }
+.stream .ch { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; padding: 2px 4px; border-radius: 3px; min-width: 18px; text-align: center; }
+.chunks { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.chunk { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.chunk .tag { color: var(--muted); min-width: 92px; font-family: "Cascadia Code", Consolas, monospace; }
+.zone-title { font-size: 13px; color: var(--muted); margin-top: 10px; }
+.msgs-out { display: flex; flex-wrap: wrap; gap: 6px; }
+.msgs-out span { padding: 2px 10px; border-radius: 999px; font-size: 13px; background: var(--accent-soft); }
+
+/* 事件循环 */
+.ev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.clients { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.client { border: 2px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 13.5px; transition: border-color .2s, background .2s; }
+.client.ready { border-color: var(--warn); background: var(--warn-soft); }
+.client.handling { border-color: var(--accent); background: var(--accent-soft); }
+.client .row1 { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.client button { font-size: 12.5px !important; padding: 2px 8px !important; }
+.loop-box { border-radius: 8px; padding: 10px; background: var(--surface-2); font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; line-height: 1.7; }
+.loop-box .step { padding: 0 6px; border-radius: 4px; }
+.loop-box .step.on { background: var(--accent); color: #fff; }
+
+/* 竞态 */
+.race { display: grid; grid-template-columns: 1fr 160px 1fr; gap: 12px; align-items: start; }
+.thread { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
+.thread .ln { font-family: "Cascadia Code", Consolas, monospace; padding: 1px 6px; border-radius: 4px; }
+.thread .ln.pc { background: var(--warn-soft); outline: 1px solid var(--warn); }
+.thread .ln.done { color: var(--muted); text-decoration: line-through; }
+.thread .reg { margin-top: 6px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; color: var(--info); }
+.memory { text-align: center; border: 2px solid var(--info); border-radius: 10px; padding: 10px; }
+.memory .val { font-size: 34px; font-weight: 700; font-family: "Cascadia Code", Consolas, monospace; }
+
+/* 画布 */
+canvas { max-width: 100%; display: block; background: var(--code-bg); border-radius: 8px; }
+
+/* 知识卡片 */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin: 14px 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.card h4 { margin: 0 0 6px; font-size: 16.5px; }
+.card p, .card li { font-size: 14.5px; }
+.card .when { font-size: 13px; color: var(--muted); border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 6px; }
+
+/* 知识地图 */
+.map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+.map .col { border-radius: 12px; padding: 12px 14px; }
+.map .col h4 { margin: 0 0 6px; }
+.map .col.p3 { background: var(--red-soft); }
+.map .col.p2 { background: var(--warn-soft); }
+.map .col.p1 { background: var(--surface-2); }
+.map ul { margin: 0; padding-left: 1.2em; font-size: 14.5px; }
+
+/* 用 HTML 画的示意图（字符画在中英文混排时对不齐） */
+.dg { margin: 14px 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.5; }
+.dg .node { border: 2px solid var(--border); border-radius: 8px; padding: 7px 12px; text-align: center; background: var(--surface-2); }
+.dg .node.main { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.dg .node.bad { border-color: var(--red); background: var(--red-soft); }
+.dg .node small { color: var(--muted); font-weight: 400; }
+.dg .arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); font-size: 12.5px; padding: 0 4px; text-align: center; }
+.dg .arrow b { font-size: 22px; line-height: 1; color: var(--info); font-weight: 400; }
+.dg .down { text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.dg-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.dg-col { display: flex; flex-direction: column; gap: 8px; }
+.dg-buf { display: grid; grid-template-columns: 110px 1fr 140px 1fr 90px; gap: 8px 6px; align-items: center; }
+.dg-buf .hd { text-align: center; color: var(--muted); font-size: 12.5px; }
+.dg-buf .tall { grid-row: span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; }
+.dg-stack { display: flex; flex-direction: column; gap: 2px; }
+.dg-stack .layer { display: grid; grid-template-columns: 190px 1fr; gap: 10px; padding: 8px 14px; border-radius: 8px; align-items: center; }
+.dg-stack .down { text-align: left; padding-left: 60px; }
+.dg-sm { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px 6px; align-items: center; }
+.frame-bar { display: flex; gap: 4px; min-width: 660px; }
+.fb { border-radius: 6px; overflow: hidden; }
+.fb > small { display: block; text-align: center; font-size: 12px; padding: 3px 2px; color: var(--text); opacity: .75; }
+.fb-in { display: flex; }
+.fb-in span { flex: 1; text-align: center; border-top: 1px solid rgba(0,0,0,.15); border-left: 1px dashed rgba(0,0,0,.25); padding: 7px 2px; font-size: 13px; line-height: 1.35; }
+.fb-in span:first-child { border-left: 0; }
+
+.done-btn { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; padding: 7px 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font: inherit; font-size: 14px; color: var(--text); }
+.done-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+.next-hint { margin-top: 14px; color: var(--muted); font-size: 14px; }
+.vocab td:first-child { white-space: nowrap; font-family: "Cascadia Code", Consolas, monospace; }
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.toc { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  main { padding: 20px 16px 80px; }
+  .map, .ev-grid, .race { grid-template-columns: 1fr; }
+  .seq, .seq .row { grid-template-columns: 80px 1fr 80px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" id="toc">
+  <div class="brand">从零读懂 Socket 与 WebSocket · Python 版</div>
+  <div class="sub">用 Python 学网络、写服务端</div>
+  <div class="progress"><div id="progress-bar"></div></div>
+  <div class="progress-text" id="progress-text"></div>
+  <div class="toc-tools"><button id="theme-btn" type="button">切换深色</button></div>
+  <div id="toc-list"></div>
+</nav>
+<main>
+
+<div class="hero">
+  <h1>从零读懂 Socket 与 WebSocket（Python 版）</h1>
+  <p>这是《从零读懂 Socket 与 WebSocket》的 Python 对照版。网络知识本身和语言无关，所以章节、比喻、交互演示都和原版一样；变的是代码：所有 C++ 代码换成了 Python，C++ 独有的语法（指针、<code>reinterpret_cast</code>、RAII……）换成了 Python 读网络代码要懂的东西（<code>bytes</code>、异常、<code>selectors</code>、<code>asyncio</code>、GIL……）。</p>
+  <p>Python 版有一个很大的好处：<strong>大部分示例在 Windows 上直接就能跑</strong>，不用装 Linux，也不用编译。看到代码就复制下来运行一下。</p>
+  <p class="muted" style="font-size:14px">配套阅读：<a href="network-guide.html">C++ 原版</a> · <a href="server-guide-python.html">服务端源码导读（Python 版）</a></p>
+</div>
+
+<section class="chapter" id="start" data-title="开始之前：怎么用这份文档" data-part="导读">
+  <h2>开始之前：怎么用这份文档</h2>
+  <p class="lead">标记和原版一样，只有紫色框换成了「Python 小课堂」。</p>
+
+  <table>
+    <tr><th style="width:190px">你会看到</th><th>意思</th></tr>
+    <tr><td><span class="prio p3">★★★ 必须精通</span></td><td>面试一定会问、工作天天用。</td></tr>
+    <tr><td><span class="prio p2">★★ 要会用</span></td><td>知道是什么、什么时候用、能照着文档用起来。</td></tr>
+    <tr><td><span class="prio p1">★ 了解即可</span></td><td>听到不陌生，知道它解决什么问题。</td></tr>
+  </table>
+
+  <div class="box analogy"><div class="box-title">生活比喻</div><p>橙色框：先打个比方建立直觉，之后一定给出准确的说法。</p></div>
+  <div class="box cpp"><div class="box-title">Python 小课堂</div><p>紫色框：代码里出现了刷题时不常用的 Python 语法时，在旁边当场解释。</p></div>
+  <div class="box project"><div class="box-title">对照你的项目</div><p>蓝色框：你的荒野求生服务端是 C++ 写的，蓝色框告诉你刚学的东西在 C++ 源码的哪一行，像 <a class="src-link" data-src="server/src/net/websocket_server.cpp:86"></a> 这样的链接点一下会在 VS Code 里打开。Python 版服务端的完整写法见<a href="server-guide-python.html">《服务端源码导读（Python 版）》</a>。</p></div>
+  <div class="box key"><div class="box-title">一定要记住</div><p>绿色框：这一节最核心的结论。</p></div>
+  <div class="box danger"><div class="box-title">常见坑</div><p>红色框：新手最容易犯的错误。Python 版里有不少是 Python 特有的。</p></div>
+
+  <div class="demo" style="border-style:dashed"><div class="demo-title">交互演示</div><p style="margin:0">绿色边框的区域可以点、可以输入，和原版是同一套动画。<strong>一定要亲手点一遍。</strong></p></div>
+
+  <h3>推荐的阅读顺序</h3>
+  <ol>
+    <li>第 0 章知识地图，知道全局。</li>
+    <li>第 1 章「读网络代码必备的 Python」可以先扫一遍，后面遇到不懂的再回来查。</li>
+    <li>第 2～9 章是网络主线，<strong>按顺序读</strong>，代码都动手跑一跑。</li>
+    <li>第 10～11 章是游戏服务端特有的知识和并发（Python 的 GIL 在第 11 章）。</li>
+    <li>第 12 章速览，第 13 章自测。</li>
+  </ol>
+  <p class="muted">每章末尾有「这一章我读完了」按钮，进度保存在浏览器里，和 C++ 原版的进度分开记。</p>
+  <div class="box danger"><div class="box-title">跑示例前注意端口</div>
+    <p>如果你的荒野求生服务端正在运行，它占着 3000 端口。下面的示例统一用 <strong>3001</strong> 端口，避免和它抢。</p>
+  </div>
+</section>
+
+<section class="chapter" id="ch0" data-num="0" data-title="服务端岗位知识地图" data-part="导读">
+  <h2><span class="ch">第 0 章</span>服务端岗位知识地图（Python 视角）</h2>
+  <p class="lead">用 Python 做服务端要会什么？和 C++ 服务端相比，哪些一样、哪些不一样？</p>
+
+  <h3>0.1 服务端到底在干什么</h3>
+  <div class="dg dg-row">
+    <div class="dg-col"><div class="node">玩家 A 的电脑（客户端）</div><div class="node">玩家 B 的手机（客户端）</div><div class="node">玩家 C 的电脑（客户端）</div></div>
+    <div class="arrow"><span>网络</span><b>⟷</b></div>
+    <div class="node main">服务器上运行的程序（服务端）</div>
+  </div>
+  <p>客户端负责「显示」和「收集操作」，服务端负责「裁判」和「记账」。服务端是唯一可信的地方（服务器权威，第 10 章）。服务端程序员每天解决三类问题：<strong>通信</strong>（这份文档的重点）、<strong>逻辑</strong>（游戏规则，最像算法题）、<strong>存储与扩展</strong>。这部分和语言无关。</p>
+
+  <h3>0.2 Python 在游戏服务端里的位置</h3>
+  <p>先说实话：<strong>对性能要求高的游戏服务端核心，主流是 C++、C#、Go、Java</strong>，Python 的运行速度比 C++ 慢几十倍（服务端导读 Python 版第 9 章有实测）。但 Python 在游戏行业里一点也不少见：</p>
+  <ul>
+    <li><strong>业务逻辑层</strong>：有些公司的服务端是「C++ 底层 + Python 写玩法」，和原版第 12 章提到的「C++ + Lua」是同一种思路，网易的不少游戏就是这样。EVE Online 的服务端则基于 Stackless Python。</li>
+    <li><strong>周边服务</strong>：登录、充值回调、GM 后台、运营数据接口，大多是 HTTP 服务，Python 的 Web 框架（FastAPI、Django、Flask）写起来很快。</li>
+    <li><strong>工具链</strong>：压力测试机器人（模拟上千个客户端连服务器）、协议调试工具、配置表导出、自动化测试、运维脚本。</li>
+    <li><strong>原型和小游戏</strong>：房间制、回合制、休闲游戏，几十上百人同时在线，Python + asyncio 完全够用。</li>
+  </ul>
+  <p>更重要的一点：<strong>网络知识是通用的</strong>。用 Python 把 socket、事件循环、粘包、WebSocket 学透，换成 C++ 只是换语法。Python 让你少操心内存和编译，专注在网络本身。</p>
+
+  <h3>0.3 知识地图</h3>
+  <div class="map">
+    <div class="col p3">
+      <h4>★★★ 必须精通</h4>
+      <ul>
+        <li><strong>Python 语言</strong>：bytes / str、类、异常、类型注解、模块和包（第 1 章）</li>
+        <li><strong>TCP / UDP</strong>（第 3 章）</li>
+        <li><strong>socket 模块</strong>（第 4 章）</li>
+        <li><strong>IO 多路复用</strong>：非阻塞、selectors、事件循环、<strong>asyncio</strong>（第 5 章）</li>
+        <li><strong>字节流与协议设计</strong>：粘包、字节序、struct（第 6 章）</li>
+        <li><strong>HTTP / WebSocket</strong>（第 7、8 章）</li>
+        <li><strong>连接管理</strong>（第 9 章）</li>
+        <li><strong>游戏循环与同步</strong>（第 10 章）</li>
+        <li><strong>并发</strong>：线程、锁、<strong>GIL</strong>、多进程（第 11 章）</li>
+      </ul>
+    </div>
+    <div class="col p2">
+      <h4>★★ 要会用</h4>
+      <ul>
+        <li><strong>虚拟环境和依赖</strong>：venv、pip、pyproject.toml</li>
+        <li><strong>调试和性能分析</strong>：pdb、cProfile、py-spy</li>
+        <li><strong>数据库</strong>：sqlite3（标准库）、MySQL、Redis 的 Python 客户端</li>
+        <li><strong>序列化</strong>：json、struct、Protobuf</li>
+        <li><strong>测试</strong>：pytest</li>
+        <li><strong>日志</strong>：logging 模块</li>
+        <li>Linux、Git、抓包</li>
+      </ul>
+      <p style="font-size:13.5px;margin-top:8px" class="muted">第 12 章前半部分</p>
+    </div>
+    <div class="col p1">
+      <h4>★ 了解即可</h4>
+      <ul>
+        <li>第三方库：websockets、uvloop、FastAPI</li>
+        <li>C 扩展、Cython、PyPy（提速手段）</li>
+        <li>分布式架构、消息队列</li>
+        <li>TLS 与 wss</li>
+        <li>Docker、部署</li>
+      </ul>
+      <p style="font-size:13.5px;margin-top:8px" class="muted">第 12 章后半部分</p>
+    </div>
+  </div>
+
+  <h3>0.4 你的项目里的知识点，在 Python 里对应什么</h3>
+  <table>
+    <tr><th>知识点</th><th>C++ 项目里在哪</th><th>Python 里用什么</th></tr>
+    <tr><td>Socket 创建、监听</td><td><a class="src-link" data-src="server/src/net/platform.cpp:90"></a></td><td><code>socket.create_server()</code>（第 4 章）</td></tr>
+    <tr><td>非阻塞 + poll 事件循环</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:86"></a></td><td><code>selectors</code> 或 <code>asyncio</code>（第 5 章）</td></tr>
+    <tr><td>游戏主循环（tick）</td><td><a class="src-link" data-src="server/src/main.cpp:140"></a></td><td><code>time.monotonic()</code> + select 的超时（第 5、10 章）</td></tr>
+    <tr><td>WebSocket 握手</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:166"></a></td><td><code>hashlib</code> + <code>base64</code>，三行（第 8 章）</td></tr>
+    <tr><td>WebSocket 帧解析</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:241"></a></td><td><code>bytearray</code> + 位运算 + <code>int.from_bytes</code>（第 8 章）</td></tr>
+    <tr><td>心跳、连接状态机、超时</td><td><a class="src-link" data-src="server/src/net/websocket_server.cpp:424"></a></td><td>写法一样（第 9 章）</td></tr>
+    <tr><td>JSON 解析</td><td><a class="src-link" data-src="server/src/util/json.cpp:1"></a>（手写）</td><td>标准库 <code>json</code></td></tr>
+  </table>
+</section>
+
+<section class="chapter" id="ch1" data-num="1" data-title="读网络代码必备的 Python" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 1 章</span>读网络代码必备的 Python <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">刷题时的 Python 是 <code>int</code>、<code>list</code>、<code>str</code> 和 <code>input()</code>。网络代码要和「字节」打交道，多出一批类型和写法。C++ 原版这一章讲指针、引用、类型转换，Python 不需要那些，但需要分清 <code>bytes</code> 和 <code>str</code>。</p>
+
+  <h3>1.1 一切数据都是字节</h3>
+  <p>和语言无关：1 个字节是 8 个位，能表示 0～255；网络上传的只有字节。十六进制 <code>0x</code> 的一位正好是 4 个二进制位，所以 1 个字节正好写成 2 个十六进制位。Python 里可以直接写和转换：</p>
+  <pre><code class="py">0x8F                 # 143，和 C++ 一样的写法
+0b1000_1111          # 143，二进制写法，下划线只是分隔
+hex(143)             # '0x8f'
+bin(143)             # '0b10001111'
+f"{143:08b}"         # '10001111'，补齐 8 位的二进制
+f"{143:02X}"         # '8F'</code></pre>
+  <table>
+    <tr><th>十进制</th><th>二进制（8 位）</th><th>十六进制</th><th>说明</th></tr>
+    <tr><td>15</td><td><code>0000 1111</code></td><td><code>0x0F</code></td><td>低 4 位全是 1</td></tr>
+    <tr><td>127</td><td><code>0111 1111</code></td><td><code>0x7F</code></td><td>低 7 位全是 1</td></tr>
+    <tr><td>128</td><td><code>1000 0000</code></td><td><code>0x80</code></td><td>只有最高位是 1</td></tr>
+    <tr><td>255</td><td><code>1111 1111</code></td><td><code>0xFF</code></td><td>最大的字节</td></tr>
+  </table>
+
+  <h3>1.2 bytes、bytearray 和 str：Python 网络代码的头号概念</h3>
+  <p>C++ 原版这一节讲 <code>uint8_t</code>、<code>uint16_t</code> 这些定宽整数。Python 只有一种整数 <code>int</code>，而且<strong>没有大小上限</strong>。处理字节时用的是专门的字节类型：</p>
+  <table>
+    <tr><th>类型</th><th>是什么</th><th>例子</th><th>网络代码里用来</th></tr>
+    <tr><td><code>bytes</code></td><td>不可变的字节序列</td><td><code>b"GET"</code>、<code>b"\x81\x05"</code></td><td>recv 收到的数据、要 send 的数据</td></tr>
+    <tr><td><code>bytearray</code></td><td>可变的字节序列</td><td><code>bytearray(b"abc")</code></td><td><strong>缓冲区</strong>：不断追加、从开头删除</td></tr>
+    <tr><td><code>str</code></td><td>文字（Unicode 字符）</td><td><code>"玩家"</code></td><td>JSON 文本、HTTP 头的内容</td></tr>
+    <tr><td><code>int</code></td><td>整数，无限大</td><td><code>3000</code></td><td>端口、长度、操作码</td></tr>
+  </table>
+  <pre><code class="py">data = b"\x81\x05hello"
+data[0]              # 129：bytes 取一个下标，得到的是 0~255 的 int
+data[2:]             # b'hello'：切片得到的还是 bytes
+len("玩家")           # 2：字符数
+len("玩家".encode())  # 6：UTF-8 字节数
+"玩家".encode("utf-8")              # str → bytes
+b"\xe7\x8e\xa9".decode("utf-8")     # bytes → str：'玩'
+"a" + b"b"           # TypeError：str 和 bytes 不能直接拼</code></pre>
+  <div class="box cpp"><div class="box-title">Python 小课堂：为什么要分 bytes 和 str</div>
+    <p>网络上传的是字节，人看的是文字，中间隔着一个<strong>编码</strong>（通常是 UTF-8）。Python 3 把两者做成不同的类型、禁止混用，逼你在「收到字节」和「当成文字用」之间明确写出 <code>decode</code>，在「文字要发出去」之前明确写出 <code>encode</code>。规矩是：<strong>在程序的边界（收发的地方）编解码，程序内部全用 str</strong>。</p>
+  </div>
+  <div class="box danger"><div class="box-title">C++ 的「char 可能是负数」在 Python 里不存在</div>
+    <p>C++ 原版强调字节 0x80 存进 <code>char</code> 会变成 -128，所以处理前要转 <code>uint8_t</code>。Python 的 <code>bytes</code> 取下标永远是 0～255，没有这个坑。Python 的坑在另一个方向：<code>int</code> 没有位宽，见下一节。</p>
+  </div>
+
+  <h3>1.3 位运算：语法一样，但 int 没有位宽</h3>
+  <p>网络协议经常把好几个信息挤在一个字节里，要用位运算取出来。运算符和 C++ 完全一样：</p>
+  <table>
+    <tr><th>运算</th><th>写法</th><th>在网络代码里的用途</th></tr>
+    <tr><td>与</td><td><code>a &amp; b</code></td><td><strong>取出某几位</strong></td></tr>
+    <tr><td>或</td><td><code>a | b</code></td><td>把某几位设成 1、把几部分拼起来</td></tr>
+    <tr><td>异或</td><td><code>a ^ b</code></td><td>WebSocket 掩码</td></tr>
+    <tr><td>取反</td><td><code>~a</code></td><td><strong>小心</strong>：Python 里 <code>~a</code> 等于 <code>-a-1</code>，是负数</td></tr>
+    <tr><td>左移 / 右移</td><td><code>a &lt;&lt; n</code> / <code>a &gt;&gt; n</code></td><td>拼大整数 / 拆字节</td></tr>
+  </table>
+  <pre><code class="py">b = 0x81                 # 1000 0001
+fin = bool(b &amp; 0x80)     # True：只留最高位
+op = b &amp; 0x0F            # 1：只留低 4 位
+
+port = 3000              # 0x0BB8
+high = (port &gt;&gt; 8) &amp; 0xFF    # 0x0B
+low = port &amp; 0xFF            # 0xB8
+back = (high &lt;&lt; 8) | low     # 3000
+
+~0x0F                    # -16，不是 0xF0！
+~0x0F &amp; 0xFF             # 240 = 0xF0，要自己截成 8 位
+0xFF &lt;&lt; 4                # 4080，不会"溢出"成 0xF0</code></pre>
+  <div class="box danger"><div class="box-title">常见坑：Python 的整数不会溢出</div>
+    <p>C++ 的 <code>uint8_t</code> 左移超出 8 位，高位自动丢掉；<code>uint32_t</code> 相乘溢出，自动对 2³² 取模。<strong>Python 的 int 永远不会溢出，也不会自动截断</strong>。所以在 Python 里模拟定宽整数（哈希、随机数、协议字段），每一步都要自己 <code>&amp; 0xFF</code> / <code>&amp; 0xFFFF</code> / <code>&amp; 0xFFFFFFFF</code>。下面计算器里「左移」那一行就是这种情况。</p>
+  </div>
+
+  <div class="demo" id="demo-bits">
+    <div class="demo-title">位运算计算器</div>
+    <div class="controls">
+      <label>a = <input type="number" id="bits-a" min="0" max="255" value="129" style="width:80px"></label>
+      <label>b = <input type="number" id="bits-b" min="0" max="255" value="15" style="width:80px"></label>
+      <label>移位 n = <input type="number" id="bits-n" min="0" max="7" value="4" style="width:60px"></label>
+      <span class="muted" style="font-size:13px">（a、b 取 0～255，也就是一个字节）</span>
+    </div>
+    <div id="bits-out"></div>
+  </div>
+
+  <h3>1.4 没有指针：变量是贴在对象上的名字</h3>
+  <p>C++ 原版这一节讲内存地址、指针、引用。Python 没有指针，但有一个同样重要的概念：<strong>变量是名字，不是盒子</strong>。</p>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>C++ 的变量像一个盒子，<code>a = b</code> 是把 b 盒子里的东西复制一份放进 a 盒子。Python 的变量像一张便利贴，<code>a = b</code> 是把 a 这张便利贴也贴到 b 贴着的那个东西上。东西只有一个，便利贴有两张。</p>
+  </div>
+  <pre><code class="py">buf = bytearray()
+alias = buf            # 没有复制，alias 和 buf 是同一个对象
+alias += b"hi"
+print(buf)             # bytearray(b'hi')：通过 alias 改的，buf 也看到了
+
+def append_data(conn_buf: bytearray, data: bytes) -&gt; None:
+    conn_buf += data   # 改的是调用者传进来的那个缓冲区本身</code></pre>
+  <p>所以 C++ 里 <code>Connection&amp; c</code>（传引用、不复制、能修改）这种写法，在 Python 里是默认行为：<strong>传进函数的永远是对象本身</strong>。能不能改它，取决于对象是可变的（<code>list</code>、<code>dict</code>、<code>bytearray</code>、自定义类）还是不可变的（<code>int</code>、<code>str</code>、<code>bytes</code>、<code>tuple</code>）。</p>
+  <h4>缓冲区：bytearray</h4>
+  <p>C++ 用 <code>char buf[16 * 1024]</code> 加 <code>std::string</code> 当缓冲区，还要传「指针 + 长度」。Python 简单得多：</p>
+  <pre><code class="py">chunk = sock.recv(16 * 1024)   # 最多读 16KB，返回一个新的 bytes，长度就是实际读到的字节数
+inbuf = bytearray()
+inbuf += chunk                  # 追加到这个连接的接收缓冲区
+del inbuf[:5]                   # 删掉开头已经处理完的 5 个字节
+pos = inbuf.find(b"\r\n\r\n")   # 找不到返回 -1（C++ 是 npos）</code></pre>
+  <div class="box cpp"><div class="box-title">Python 小课堂：recv 为什么不用传缓冲区</div>
+    <p>C++ 的 <code>recv(sock, buf, sizeof buf, 0)</code> 要你提供一块内存和它的大小。Python 的 <code>sock.recv(n)</code> 自己分配一个新的 bytes 返回给你，参数只是「最多读多少」。代价是每次都分配新对象；追求性能时可以用 <code>sock.recv_into(buffer)</code> 读进一块事先准备好的 <code>bytearray</code>，这就和 C++ 的写法一样了。</p>
+  </div>
+  <h4>memoryview：只看不拷贝</h4>
+  <p>对应 C++ 的 <code>string_view</code>：<code>memoryview(buf)[2:10]</code> 不复制数据，只是一扇「窗户」。<code>bytes</code> 和 <code>bytearray</code> 的普通切片<strong>会复制</strong>。处理几十 KB 的大消息时才需要在意；而且 memoryview 存在期间，<code>bytearray</code> 不能改变长度（会抛 <code>BufferError</code>），比 C++ 的悬空 view 安全。</p>
+
+  <h3>1.5 整数和字节互转：int.from_bytes 和 struct</h3>
+  <p>C++ 用 <code>reinterpret_cast</code> 和移位把字节拼成整数。Python 有专门的工具：</p>
+  <pre><code class="py">(3000).to_bytes(2, "big")              # b'\x0b\xb8'：int → 2 个字节，大端序
+int.from_bytes(b"\x0b\xb8", "big")      # 3000：字节 → int
+
+import struct
+struct.pack("!H", 3000)                 # b'\x0b\xb8'：! = 网络字节序（大端），H = 2 字节无符号
+struct.unpack("!H", b"\x0b\xb8")        # (3000,)：返回的是元组
+struct.pack("!BBH", 0x81, 0x7E, 300)    # 一次打包好几个字段：B = 1 字节，H = 2 字节
+struct.unpack_from("!H", buf, 2)        # 从 buf 的第 2 个字节开始读，不用先切片</code></pre>
+  <table>
+    <tr><th>struct 格式字符</th><th>大小</th><th>对应 C++</th></tr>
+    <tr><td><code>B</code> / <code>b</code></td><td>1</td><td><code>uint8_t</code> / <code>int8_t</code></td></tr>
+    <tr><td><code>H</code> / <code>h</code></td><td>2</td><td><code>uint16_t</code> / <code>int16_t</code></td></tr>
+    <tr><td><code>I</code> / <code>i</code></td><td>4</td><td><code>uint32_t</code> / <code>int32_t</code></td></tr>
+    <tr><td><code>Q</code> / <code>q</code></td><td>8</td><td><code>uint64_t</code> / <code>int64_t</code></td></tr>
+    <tr><td><code>!</code>（放在最前面）</td><td></td><td>网络字节序（大端），第 6 章细讲</td></tr>
+  </table>
+
+  <h3>1.6 读服务端代码要认识的其他 Python 语法</h3>
+  <h4>dataclass：把相关的数据打包</h4>
+  <pre><code class="py">from dataclasses import dataclass, field
+
+@dataclass
+class Connection:
+    id: int
+    sock: socket.socket
+    inbuf: bytearray = field(default_factory=bytearray)   # 收到但还没处理的字节
+    outbuf: bytearray = field(default_factory=bytearray)  # 准备发出但还没发完的字节
+
+c = Connection(id=5, sock=s)
+c.id                   # 5</code></pre>
+  <p><code>@dataclass</code> 根据字段自动生成构造函数。<code>field(default_factory=bytearray)</code> 的意思是「每创建一个 Connection，就新建一个空的 bytearray」。如果写成 <code>inbuf: bytearray = bytearray()</code>，dataclass 会报错拒绝，因为那样所有连接会共用同一个缓冲区。</p>
+
+  <h4>类和 self</h4>
+  <pre><code class="py">class WebSocketServer:
+    def __init__(self, path: str) -&gt; None:   # 构造函数
+        self._path = path                    # 开头下划线：约定表示「内部的，外面别碰」
+        self._conns: dict[int, Connection] = {}
+
+    def poll(self, timeout: float) -&gt; None:  # 方法：第一个参数永远是 self
+        for conn_id, c in self._conns.items():   # 遍历字典，每次拿到 (键, 值)
+            ...</code></pre>
+
+  <h4>Enum：给数字起名字</h4>
+  <pre><code class="py">from enum import Enum, auto
+
+class State(Enum):
+    HANDSHAKE = auto()
+    OPEN = auto()
+    CLOSING = auto()
+    DROPPED = auto()
+
+if c.state is State.OPEN: ...    # 枚举成员只有一个对象，用 is 比较
+
+OP_TEXT, OP_CLOSE, OP_PING = 0x1, 0x8, 0x9   # 只是当数字用的常量，直接写模块级常量就行</code></pre>
+
+  <h4>异常：Python 网络代码里到处都是</h4>
+  <p>C++ 的 socket 函数出错时返回 -1，要自己检查错误码。Python 的 socket 方法出错时<strong>抛出异常</strong>：</p>
+  <pre><code class="py">try:
+    data = sock.recv(4096)
+except BlockingIOError:        # 非阻塞模式下「暂时没数据」（第 5 章）
+    pass
+except ConnectionResetError:   # 对方强制断开（RST，第 3 章）
+    close(sock)
+except OSError as e:           # 其他所有系统错误的父类
+    print("出错了：", e, e.errno)</code></pre>
+  <div class="box cpp"><div class="box-title">Python 小课堂：异常的继承关系</div>
+    <p><code>OSError</code> 是所有系统调用错误的父类，<code>BlockingIOError</code>、<code>ConnectionError</code>（以及它的子类 <code>ConnectionResetError</code>、<code>ConnectionAbortedError</code>、<code>BrokenPipeError</code>）、<code>TimeoutError</code> 都是它的子类。<code>except</code> 按顺序匹配，所以具体的写在前面，<code>OSError</code> 兜底写在最后。</p>
+  </div>
+
+  <h4>with：自动关闭（Python 的 RAII）</h4>
+  <pre><code class="py">with socket.create_connection(("localhost", 3001)) as s:
+    s.sendall(b"hello")
+# 离开 with 块时自动 s.close()，哪怕中间抛了异常</code></pre>
+  <p>C++ 原版第 1.7 节讲的 RAII（对象销毁时自动释放资源），在 Python 里对应 <code>with</code> 语句。socket、文件、锁都支持。</p>
+
+  <h4>lambda 和函数当参数</h4>
+  <pre><code class="py">conns.sort(key=lambda c: c.id)          # lambda 只能写一个表达式
+handler = server.on_message             # 不加括号：把方法本身存起来，之后再调用
+handler(5, "hi")                        # 等于 server.on_message(5, "hi")</code></pre>
+
+  <h4>类型注解</h4>
+  <p><code>def recv_some(sock: socket.socket, n: int) -&gt; bytes:</code> 里的 <code>: socket.socket</code> 和 <code>-&gt; bytes</code> 是类型注解。<strong>运行时不检查</strong>，是写给人、编辑器和 mypy 看的。读代码时把它当作「这个参数应该是什么类型」的说明就行。</p>
+
+  <h3>1.7 变量名词典</h3>
+  <p>和原版一样，网络代码的缩写全行业通用。下面是原版词典里的常用项，加上 Python 代码特有的几个：</p>
+  <table class="vocab">
+    <tr><th>缩写</th><th>全称</th><th>意思</th></tr>
+    <tr><td>sock / s / conn</td><td>socket / connection</td><td>一个 socket 或连接对象</td></tr>
+    <tr><td>lsock / listener</td><td>listen socket</td><td>监听用的 socket</td></tr>
+    <tr><td>fd / fileno</td><td>file descriptor</td><td>文件描述符。Python 里 <code>sock.fileno()</code> 返回它</td></tr>
+    <tr><td>addr</td><td>address</td><td>地址，Python 里是元组 <code>(ip, port)</code>（IPv6 是四元组）</td></tr>
+    <tr><td>buf / inbuf / outbuf</td><td>buffer</td><td>缓冲区，通常是 <code>bytearray</code></td></tr>
+    <tr><td>n / length / avail / pos</td><td></td><td>字节数 / 长度 / 剩余可用字节数 / 当前位置</td></tr>
+    <tr><td>payload / header / opcode / fin</td><td></td><td>内容 / 头部 / 操作码 / 是否最后一片</td></tr>
+    <tr><td>sel</td><td>selector</td><td><code>selectors</code> 模块的选择器对象（第 5 章）</td></tr>
+    <tr><td>key / mask</td><td>SelectorKey / event mask</td><td>select 返回的 (登记信息, 发生的事件)。注意这个 mask 和 WebSocket 的掩码不是一回事</td></tr>
+    <tr><td>loop</td><td>event loop</td><td>asyncio 的事件循环</td></tr>
+    <tr><td>coro / task</td><td>coroutine / task</td><td>协程 / 被调度执行的协程（第 5 章）</td></tr>
+    <tr><td>reader / writer</td><td>StreamReader / StreamWriter</td><td>asyncio 里一个连接的读端和写端</td></tr>
+    <tr><td>mv</td><td>memoryview</td><td>内存视图</td></tr>
+    <tr><td>dt / tick</td><td>delta time</td><td>两帧之间的时间（秒）/ 游戏逻辑更新一次</td></tr>
+    <tr><td>UPPER_CASE</td><td>constant</td><td>全大写是<strong>常量</strong>，如 <code>MAX_MESSAGE</code>（对应 C++ 的 <code>kMaxMessage</code>）</td></tr>
+    <tr><td>_xxx</td><td>private</td><td>开头下划线：<strong>内部使用</strong>（对应 C++ 项目里结尾下划线的成员变量 <code>conns_</code>）</td></tr>
+  </table>
+
+  <details class="quiz"><summary><code>x = 0xC5</code>，<code>x &amp; 0x0F</code>、<code>x &gt;&gt; 4</code>、<code>~x</code> 分别等于多少？</summary>
+    <p>0xC5 = 1100 0101。<code>x &amp; 0x0F</code> = 5；<code>x &gt;&gt; 4</code> = 12（0xC）；<code>~x</code> = <strong>-198</strong>（Python 的取反是 -x-1），想要 8 位的取反结果要写 <code>~x &amp; 0xFF</code> = 58（0x3A）。</p>
+  </details>
+  <details class="quiz"><summary><code>sock.recv(1024)</code> 返回 <code>b""</code>，和抛出 <code>BlockingIOError</code>，有什么区别？</summary>
+    <p><code>b""</code> 表示对方正常关闭了连接，应该清理这个连接；<code>BlockingIOError</code> 只在非阻塞模式下出现，表示「现在没数据，等会再来」，不是错误。</p>
+  </details>
+  <details class="quiz"><summary>为什么连接对象里的缓冲区要用 <code>bytearray</code> 而不是 <code>bytes</code>？</summary>
+    <p><code>bytes</code> 不可变，每次 <code>buf += chunk</code> 都会创建一个新对象、把旧数据整个复制一遍；<code>bytearray</code> 可以原地追加、原地删除开头，适合当不断变化的缓冲区。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch2" data-num="2" data-title="数据是怎么送到的：IP、端口、分层" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 2 章</span>数据是怎么送到的：IP、端口、分层 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">一条消息从你的电脑到服务器，路上发生了什么。原版这一章只有概念、没有代码；Python 版在每个概念后面加了几行能直接运行的代码，让你在自己电脑上亲眼看到这些东西。</p>
+
+  <h3>2.1 寄快递：网络通信的整体比喻</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>你要给住在大厦里的朋友寄快递：</p>
+    <ul>
+      <li>得知道<strong>大厦的地址</strong> → <strong>IP 地址</strong>，网络上的哪台电脑。</li>
+      <li>还得知道<strong>房间号</strong> → <strong>端口号</strong>，这台电脑上的哪个程序。</li>
+      <li>东西装盒、贴面单、装集装箱，每一层只管自己的事 → <strong>分层</strong>。</li>
+    </ul>
+  </div>
+
+  <h3>2.2 IP 地址：找到那台电脑</h3>
+  <ul>
+    <li><strong>IPv4</strong>：<code>192.168.1.23</code>，4 个 0～255 的数，一共 4 个字节。</li>
+    <li><strong>IPv6</strong>：<code>2408:8207:1234::5</code>，16 个字节。</li>
+    <li><code>127.0.0.1</code> / <code>::1</code>：永远指本机，叫 <code>localhost</code>。</li>
+    <li><code>192.168.x.x</code>、<code>10.x.x.x</code>：局域网地址，只在家里或公司内部有效。</li>
+    <li><code>0.0.0.0</code> / <code>::</code>：服务端监听时表示「本机所有网卡」。Python 里写空字符串 <code>""</code> 也是这个意思。</li>
+  </ul>
+  <p>用 Python 标准库的 <code>ipaddress</code> 模块看看 IP 地址到底是什么：</p>
+  <pre><code class="py">import ipaddress
+
+ip = ipaddress.ip_address("192.168.1.23")
+ip.is_private           # True：局域网地址
+ip.is_loopback          # False
+int(ip)                 # 3232235799：IPv4 地址其实就是一个 32 位整数
+ip.packed.hex(" ")      # 'c0 a8 01 17'：在网络上传输时就是这 4 个字节
+ipaddress.ip_address("::1").is_loopback        # True
+ipaddress.ip_address("8.8.8.8").is_private     # False：公网地址</code></pre>
+  <p>点分十进制只是给人看的写法：<code>192</code> 就是 <code>0xC0</code>，<code>168</code> 就是 <code>0xA8</code>，四个字节拼起来就是一个 32 位整数。这就是为什么 C++ 原版说「用 <code>uint32_t</code> 就能存下」。</p>
+
+  <h4>域名和 DNS</h4>
+  <p>IP 不好记，所以有了域名。访问域名之前，系统先问 DNS 服务器「这个名字对应哪个 IP」。Python 里一行就能查：</p>
+  <pre><code class="py">import socket
+
+socket.gethostbyname("www.bilibili.com")      # 返回一个 IPv4 地址（需要联网）
+socket.getaddrinfo("localhost", 3000, type=socket.SOCK_STREAM)
+# 实测返回两项：('AF_INET6', '::1') 和 ('AF_INET', '127.0.0.1')</code></pre>
+  <p>注意 <code>localhost</code> <strong>同时对应 IPv6 的 <code>::1</code> 和 IPv4 的 <code>127.0.0.1</code></strong>。客户端连 localhost 时可能先试 IPv6，所以服务端要同时监听两种地址，否则会出现「有时连得上、有时连不上」。这正是 C++ 项目 <code>listenTcp</code> 要用 IPv6 双栈的原因（<a class="src-link" data-src="server/src/net/platform.cpp:90"></a>）；Python 里用 <code>socket.create_server(..., dualstack_ipv6=True)</code> 一个参数解决（第 4 章）。</p>
+  <h4>我的局域网 IP 是多少</h4>
+  <pre><code class="py">import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    s.connect(("8.8.8.8", 80))   # UDP 的 connect 不发任何数据包，只是让系统选好"从哪块网卡出去"
+    print(s.getsockname()[0])    # 那块网卡的 IP，比如 192.168.1.23</code></pre>
+  <p>这是一个常用的小技巧：让操作系统按路由表选出「访问外网时用的那块网卡」，再问它地址。在命令行里用 <code>ipconfig</code> 也能看到。</p>
+
+  <h3>2.3 端口：找到那个程序</h3>
+  <p>端口号是 0～65535 的整数（2 个字节）。</p>
+  <table>
+    <tr><th>端口</th><th>谁在用</th></tr>
+    <tr><td>80 / 443</td><td>HTTP / HTTPS 网站</td></tr>
+    <tr><td>3306 / 6379</td><td>MySQL / Redis</td></tr>
+    <tr><td>3000</td><td>你的荒野求生服务端</td></tr>
+    <tr><td>5173</td><td>你的客户端开发服务器（Vite）</td></tr>
+    <tr><td>8000</td><td>Python 自带的 <code>python -m http.server</code> 默认端口（第 7 章）</td></tr>
+  </table>
+  <p>一个端口同一时间只能被一个程序监听。用 Python 检查 3000 端口有没有人在监听：</p>
+  <pre><code class="py">import socket
+
+with socket.socket() as s:
+    in_use = s.connect_ex(("127.0.0.1", 3000)) == 0   # connect_ex：失败时返回错误码而不是抛异常
+print("3000 端口有人在监听" if in_use else "3000 端口空着")</code></pre>
+
+  <div class="box key"><div class="box-title">一定要记住：四元组</div>
+    <p><strong>IP 找电脑，端口找程序。</strong>一个 TCP 连接由 <code>(客户端 IP, 客户端端口, 服务端 IP, 服务端端口)</code> 四个值唯一确定。服务端只开 3000 一个端口，却能同时和成千上万个客户端连接，因为每个连接的客户端端口不同。</p>
+  </div>
+  <p>亲眼看看四元组。下面的代码让同一台电脑上的两个客户端连同一个服务端端口：</p>
+  <pre><code class="py">import socket
+
+srv = socket.create_server(("127.0.0.1", 0))     # 端口写 0：让系统随便分配一个空闲端口
+port = srv.getsockname()[1]
+a = socket.create_connection(("127.0.0.1", port))
+b = socket.create_connection(("127.0.0.1", port))
+for _ in range(2):
+    conn, addr = srv.accept()
+    print("本端", conn.getsockname(), "对端", conn.getpeername())</code></pre>
+  <p>实测输出：</p>
+  <pre><code class="txt">本端 ('127.0.0.1', 49194) 对端 ('127.0.0.1', 49195)
+本端 ('127.0.0.1', 49194) 对端 ('127.0.0.1', 49196)</code></pre>
+  <p>服务端这边两个连接的「本端」完全一样（同一个 IP、同一个端口），区别只在「对端」的端口：49195 和 49196。客户端没有指定自己的端口，是操作系统自动分配的，这种临时分配的端口叫<strong>临时端口（ephemeral port）</strong>。<code>getsockname()</code> 和 <code>getpeername()</code> 分别返回四元组的前后两半。</p>
+
+  <h3>2.4 分层：每一层只管自己的事</h3>
+  <table>
+    <tr><th style="width:110px">层</th><th>负责什么</th><th>代表协议</th><th>Python 里谁负责</th></tr>
+    <tr><td><strong>应用层</strong></td><td>消息内容是什么意思</td><td>HTTP、WebSocket、你的 JSON 消息</td><td><strong>你写的代码</strong>（加上 <code>json</code>、<code>http.server</code> 这类库）</td></tr>
+    <tr><td><strong>传输层</strong></td><td>交给哪个程序；保证不丢不乱</td><td>TCP、UDP</td><td>操作系统；你通过 <code>socket.SOCK_STREAM</code>（TCP）/ <code>SOCK_DGRAM</code>（UDP）选择</td></tr>
+    <tr><td><strong>网络层</strong></td><td>交给哪台电脑，怎么转发</td><td>IP</td><td>操作系统；你通过 <code>AF_INET</code>（IPv4）/ <code>AF_INET6</code>（IPv6）选择</td></tr>
+    <tr><td><strong>链路层</strong></td><td>一根网线或一段 WiFi 上怎么传</td><td>以太网、WiFi</td><td>操作系统和网卡</td></tr>
+  </table>
+  <p>最后一列就是 <code>socket.socket(socket.AF_INET6, socket.SOCK_STREAM)</code> 这两个参数的含义：<strong>第一个选网络层，第二个选传输层</strong>。再往下的事你完全不用管。OSI 七层模型是更细的教科书版本，面试偶尔问名字。</p>
+
+  <h4>封装：一层套一层</h4>
+  <p>发送时每往下走一层，外面加一个<strong>头部</strong>；接收方每往上走一层，拆掉一个头。</p>
+  <div class="demo" id="demo-encap">
+    <div class="demo-title">一条消息的封装与拆封</div>
+    <div class="controls">
+      <button type="button" class="primary nx">下一步</button>
+      <button type="button" class="pv">上一步</button>
+      <button type="button" class="rs">重来</button>
+      <span class="muted cnt" style="font-size:13px"></span>
+    </div>
+    <div class="layers"><div data-l="0">应用层</div><div data-l="1">传输层 TCP</div><div data-l="2">网络层 IP</div><div data-l="3">链路层</div></div>
+    <div class="packet"></div>
+    <div class="explain"></div>
+  </div>
+  <h4>头部就是几个按规定排好的字节</h4>
+  <p>「头部」听起来抽象，其实就是按标准规定的顺序排好的几个字段。用 <code>struct</code> 按 TCP 标准的格式拼一个 20 字节的 TCP 头看看（只是演示，真正的 TCP 头由操作系统生成，你不用也不能用普通 socket 自己写）：</p>
+  <pre><code class="py">import struct
+
+src_port, dst_port = 52170, 3000
+seq, ack = 1000, 0
+offset_flags = (5 &lt;&lt; 12) | 0x02     # 高 4 位：头部长 5 个 32 位字（20 字节）；低位 0x02：SYN 标志
+window, checksum, urgent = 65535, 0, 0
+header = struct.pack("!HHIIHHHH", src_port, dst_port, seq, ack, offset_flags, window, checksum, urgent)
+print(len(header), header.hex(" "))
+# 20 cb ca 0b b8 00 00 03 e8 00 00 00 00 50 02 ff ff 00 00 00 00</code></pre>
+  <p>读一下输出：<code>cb ca</code> 是源端口 52170，<code>0b b8</code> 是目的端口 3000，<code>00 00 03 e8</code> 是序号 1000……每个字段都是大端序（第 6 章）。IP 头、以太网头也是这样一串字节。第 8 章的 WebSocket 帧头，同样是这种「按位、按字节规定好的格式」，只不过那一层要你自己解析。</p>
+  <div class="box cpp"><div class="box-title">Python 小课堂：想看真实的数据包？</div>
+    <p>普通 socket 只能看到最里面那层「数据」。想看完整的各层头部，用抓包工具 Wireshark（第 12 章）。Python 里有个第三方库 <strong>scapy</strong> 可以构造和解析各层数据包，网络安全方向常用；要发送自己构造的原始包需要管理员权限（<code>SOCK_RAW</code>），了解即可。</p>
+  </div>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>每一层的头部只给<strong>对面同一层</strong>看。写服务端时你只关心最里面那层数据的格式，也就是<strong>应用层协议</strong>。</p>
+  </div>
+
+  <div class="video" data-bv="BV1c4411d7jb" data-title="计算机网络微课堂（湖科大教书匠）" data-desc="B 站最受欢迎的计算机网络入门课，动画做得非常清楚。第 1 章讲分层和体系结构，和语言无关。"></div>
+
+  <details class="quiz"><summary>服务端只开了 3000 一个端口，为什么能同时和 100 个玩家通信？</summary>
+    <p>连接由四元组确定，100 个玩家的客户端 IP 或端口各不相同，就是 100 个不同的连接。上面 <code>getpeername()</code> 的实验里，两个连接的服务端一侧完全相同，只有客户端端口不同。</p>
+  </details>
+  <details class="quiz"><summary><code>socket.create_server(("127.0.0.1", 3001))</code> 和 <code>socket.create_server(("", 3001))</code> 有什么区别？</summary>
+    <p>前者只监听本机回环地址，只有自己这台电脑能连；后者监听所有网卡（等于 0.0.0.0），局域网里的其他设备也能连（前提是防火墙放行）。想让室友连你的服务端，要用后者，并告诉他你的局域网 IP。</p>
+  </details>
+  <details class="quiz"><summary>室友用 <code>ws://localhost:3000/ws</code> 连不上你的服务端，为什么？</summary>
+    <p>localhost 永远指「自己这台电脑」，室友是在连他自己的电脑。应该用你的局域网 IP（用上面「我的局域网 IP」那段代码或 <code>ipconfig</code> 查），并且服务端要监听所有网卡、Windows 防火墙要放行。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch3" data-num="3" data-title="TCP 与 UDP" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 3 章</span>TCP 与 UDP <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">TCP 是「打电话」，UDP 是「发短信」。这一章的原理和语言无关，和原版一样；Python 版补上两段能跑的代码：UDP 收发，以及设置 TCP 选项。</p>
+
+  <h3>3.1 网络本身是不可靠的</h3>
+  <p>IP 网络只「尽力送」：包可能<strong>丢失</strong>、<strong>乱序</strong>、<strong>重复</strong>。TCP 和 UDP 在这之上给出两种选择。</p>
+
+  <h3>3.2 TCP 和 UDP 的对比</h3>
+  <table>
+    <tr><th></th><th>TCP（<code>SOCK_STREAM</code>）</th><th>UDP（<code>SOCK_DGRAM</code>）</th></tr>
+    <tr><td>比喻</td><td>打电话</td><td>发短信</td></tr>
+    <tr><td>先建立连接</td><td>是，三次握手</td><td>否，直接发</td></tr>
+    <tr><td>可靠性</td><td>不丢、不重、不乱序</td><td>不保证</td></tr>
+    <tr><td>数据形式</td><td><strong>字节流</strong>，没有消息边界</td><td><strong>数据报</strong>，一次发送就是一个完整的包</td></tr>
+    <tr><td>Python 收发</td><td><code>send</code> / <code>recv</code></td><td><code>sendto</code> / <code>recvfrom</code>（每次都带地址）</td></tr>
+    <tr><td>典型用途</td><td>网页、聊天、大多数游戏逻辑</td><td>视频通话、实时对战的位置同步</td></tr>
+  </table>
+  <p>UDP 在 Python 里非常简单，可以开两个命令行窗口试试：</p>
+  <pre><span class="fname">udp_demo.py（两个窗口分别运行 python udp_demo.py server 和 python udp_demo.py client）</span><code class="py">import socket
+import sys
+
+if sys.argv[1] == "server":
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)   # SOCK_DGRAM = UDP
+    s.bind(("127.0.0.1", 3001))
+    while True:
+        data, addr = s.recvfrom(2048)       # 一次收到一个完整的数据报，还有对方的地址
+        print("收到", data, "来自", addr)
+        s.sendto(data.upper(), addr)        # 没有"连接"，回复时要写明发给谁
+else:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for word in (b"hello", b"world", b"abc"):
+        s.sendto(word, ("127.0.0.1", 3001))
+        print(s.recvfrom(2048))</code></pre>
+  <p>注意服务端没有 <code>listen</code> 和 <code>accept</code>：UDP 没有连接，一个 socket 收所有人的数据报，靠 <code>recvfrom</code> 返回的地址区分是谁发的。浏览器里的网页不能直接用 UDP，所以网页游戏都用 WebSocket（基于 TCP）。</p>
+
+  <h3>3.3 TCP 怎么做到可靠：序号、确认、重传</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>通过一个经常丢信的邮局寄一本书：给每封信<strong>编号</strong>；朋友收到后<strong>回信确认</strong>「第 20 页之前的都收到了」；超时没收到确认就<strong>重寄</strong>。</p>
+  </div>
+  <p>TCP 正是这么做的：<strong>序号（seq）</strong>、<strong>确认号（ack）</strong>、<strong>重传</strong>，再加上<strong>流量控制</strong>（别把对方撑爆）和<strong>拥塞控制</strong>（网络堵了就慢点）。这些全由操作系统完成，<strong>你在 Python 里完全看不到它们</strong>，你看到的只是一根可靠的字节水管。</p>
+
+  <h3>3.4 三次握手：建立连接</h3>
+  <div class="demo" id="demo-tcp">
+    <div class="demo-title">TCP 连接的一生：握手 → 收发数据 → 挥手</div>
+  </div>
+  <h4>为什么是三次，不是两次？</h4>
+  <ul>
+    <li>第 1 次（SYN）：服务端知道「客户端能发」。</li>
+    <li>第 2 次（SYN+ACK）：客户端知道「服务端能收、也能发」。</li>
+    <li>第 3 次（ACK）：服务端知道「客户端能收」。</li>
+  </ul>
+  <p>另一个原因：防止网络里滞留的旧 SYN 包让服务端建立一个没人用的连接。在 Python 里，客户端的 <code>socket.create_connection(...)</code> 返回时三次握手已经完成；服务端的 <code>accept()</code> 拿到的也是握手完成的连接。</p>
+
+  <h3>3.5 四次挥手 和 TIME_WAIT</h3>
+  <p>TCP 是双向的，两个方向要分别关闭：A 发 FIN → B 回 ACK →（B 可能还在发数据）→ B 发 FIN → A 回 ACK。上面的动画里有完整过程。</p>
+  <p>主动关闭的一方最后会进入 <strong>TIME_WAIT</strong>，等 1～4 分钟。实际影响：服务端刚关掉立刻重启，有时报「端口被占用」。解决办法是给监听 socket 设置 <code>SO_REUSEADDR</code>：</p>
+  <pre><code class="py">s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)    # 一定要在 bind 之前设置
+s.bind(("", 3001))</code></pre>
+  <p><code>socket.create_server()</code> 在 Linux / macOS 上会自动设置它，在 Windows 上不会，原因和 C++ 项目一样：Windows 上这个选项的含义不同，会允许别的程序抢占同一个端口（<a class="src-link" data-src="server/src/net/platform.cpp:105"></a> 的注释里有说明）。</p>
+  <div class="box cpp"><div class="box-title">Python 小课堂：setsockopt 比 C++ 简单</div>
+    <p>C++ 原版要传「指向值的指针 + 值的大小」，还要 <code>reinterpret_cast&lt;const char*&gt;</code>。Python 直接传一个整数，模块内部帮你处理好了：<code>setsockopt(层级, 选项名, 值)</code>。</p>
+  </div>
+
+  <h3>3.6 FIN 和 RST：正常挂断与直接摔电话</h3>
+  <table>
+    <tr><th></th><th>FIN</th><th>RST</th></tr>
+    <tr><td>意思</td><td>「我发完了」，正常结束</td><td>「连接出错，立刻作废」</td></tr>
+    <tr><td>Python 里 recv 看到</td><td>返回 <code>b""</code></td><td>抛 <code>ConnectionResetError</code>（Windows 上的提示是「远程主机强迫关闭了一个现有的连接」）</td></tr>
+    <tr><td>什么时候出现</td><td><code>close()</code> / <code>shutdown()</code></td><td>连到没人监听的端口（客户端 connect 时抛 <code>ConnectionRefusedError</code>）、进程崩溃、关闭时还有没读的数据</td></tr>
+  </table>
+  <p>想优雅地关闭（先说完再挂），用 <code>sock.shutdown(socket.SHUT_WR)</code> 只关「发送方向」，发出 FIN，然后继续读到对方也关闭为止。C++ 项目这么做的原因见 <a class="src-link" data-src="server/src/net/websocket_server.cpp:370"></a> 的注释。</p>
+
+  <h3>3.7 Nagle 算法和 TCP_NODELAY</h3>
+  <p>TCP 默认会把小包攒一攒再发（Nagle 算法），对下载文件好，对游戏是灾难：每秒 20 次、每次几十字节的位置同步会被攒着不发。游戏服务端几乎都会关掉它：</p>
+  <pre><code class="py">conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)    # 每个 accept 得到的连接都要设</code></pre>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p><a class="src-link" data-src="server/src/net/websocket_server.cpp:133"></a>：C++ 项目每接受一个新连接就关闭 Nagle。asyncio 的 TCP 连接<strong>默认已经设置了 TCP_NODELAY</strong>（Python 3.7 起），手写 selectors 时要自己设。</p>
+  </div>
+
+  <h3>3.8 游戏为什么有时用 UDP</h3>
+  <p>TCP 只要丢一个包，后面所有数据都要等它重传（<strong>队头阻塞</strong>）。位置同步旧的丢了无所谓，所以实时对战游戏常用 UDP，再在应用层自己做「重要消息才重传」（比如 KCP）。回合制、MMO、网页游戏通常直接用 TCP / WebSocket。</p>
+
+  <div class="video" data-bv="BV1kV411j7hA" data-title="一条视频讲清楚TCP协议与UDP协议-什么是三次握手与四次挥手" data-desc="经典科普，讲 TCP 和 UDP 的区别、三次握手、四次挥手，和语言无关。"></div>
+
+  <details class="quiz"><summary>TCP 保证可靠靠的是哪三个机制？</summary>
+    <p>序号、确认、超时重传。再加上流量控制和拥塞控制防止发太快。</p>
+  </details>
+  <details class="quiz"><summary>客户端网线被拔了（来不及发 FIN），服务端的 recv 会返回 b"" 吗？</summary>
+    <p>不会。TCP 只有在收发数据时才能发现问题，双方都不说话时，服务端会一直以为连接还在，recv 一直等不到东西。所以需要应用层心跳（第 9 章）。</p>
+  </details>
+  <details class="quiz"><summary>UDP 的 recvfrom(2048) 收到的一定是一条完整的消息吗？</summary>
+    <p>是的，UDP 每次收到的就是对方一次 sendto 发出的完整数据报（只要缓冲区够大；数据报比 2048 大时，Windows 上会抛异常、Linux 上会截断）。要么完整收到，要么整个丢失，不会粘在一起。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch4" data-num="4" data-title="Socket：程序和网络之间的接口" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 4 章</span>Socket：程序和网络之间的接口 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">你的程序怎么告诉操作系统「我要连那台电脑」「帮我把这些字节发出去」？答案是 Socket。Python 的 <code>socket</code> 模块就是操作系统 Socket API 的薄薄一层包装，函数名都一样。</p>
+
+  <h3>4.1 Socket 到底是什么</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>Socket 原意是「插座」。操作系统在你的程序上开了一个「网络插孔」，你往里写字节，系统负责送出去；对方发来的字节，系统先收好，等你来读。</p>
+  </div>
+  <p>Python 里的 <code>socket.socket</code> 对象包着一个操作系统给的<strong>号码</strong>（Linux 叫文件描述符 fd，Windows 叫 SOCKET 句柄），用 <code>sock.fileno()</code> 能看到它。真正的连接状态、TCP 序号、收发缓冲区都在操作系统内核里。</p>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>你手里的 socket 只是一张<strong>号码牌</strong>，真东西在内核里。所以用完一定要 <code>close()</code>，否则号码牌和内核里的资源一直占着。Python 对象被垃圾回收时也会关闭 socket，但什么时候回收不确定，而且会打印 <code>ResourceWarning</code>，不要依赖它。</p>
+  </div>
+
+  <h3>4.2 每个 socket 都有两个缓冲区</h3>
+  <div class="dg"><div class="dg-buf">
+    <div class="hd">你的程序</div><div></div><div class="hd">操作系统内核</div><div></div><div class="hd">网络</div>
+    <div class="node main tall">你的程序</div>
+    <div class="arrow"><span>send() 复制进去</span><b>⟶</b></div>
+    <div class="node">发送缓冲区</div>
+    <div class="arrow"><span>TCP 慢慢发出去</span><b>⟶</b></div>
+    <div class="node tall">对方</div>
+    <div class="arrow"><span>recv() 复制出来</span><b>⟵</b></div>
+    <div class="node">接收缓冲区</div>
+    <div class="arrow"><span>TCP 收到就放进来</span><b>⟵</b></div>
+  </div></div>
+  <ul>
+    <li><code>sock.send(data)</code> 只是<strong>把数据复制进发送缓冲区</strong>，返回复制了多少字节。</li>
+    <li><code>sock.recv(n)</code> 是<strong>从接收缓冲区把已经到达的数据复制出来</strong>，最多 n 字节。</li>
+    <li>发送缓冲区满了 send 就没法立刻完成；接收缓冲区空了 recv 就没东西可读。下一章的阻塞问题就从这里来。</li>
+  </ul>
+
+  <h3>4.3 一次完整的通信过程</h3>
+  <div class="demo" id="demo-sockapi">
+    <div class="demo-title">Socket API 调用顺序</div>
+  </div>
+  <table>
+    <tr><th>Python</th><th>谁调用</th><th>做什么</th><th>比喻</th></tr>
+    <tr><td><code>socket.socket(AF_INET, SOCK_STREAM)</code></td><td>双方</td><td>创建 socket</td><td>装一部电话</td></tr>
+    <tr><td><code>s.bind(("", 3001))</code></td><td>服务端</td><td>绑定端口。地址是一个元组 <code>(ip, port)</code></td><td>分配号码</td></tr>
+    <tr><td><code>s.listen(128)</code></td><td>服务端</td><td>开始接受连接</td><td>打开铃声</td></tr>
+    <tr><td><code>s.connect(("1.2.3.4", 3001))</code></td><td>客户端</td><td>连接，触发三次握手</td><td>拨号</td></tr>
+    <tr><td><code>conn, addr = s.accept()</code></td><td>服务端</td><td>取出一个握手完成的连接，<strong>返回新的 socket</strong> 和对方地址</td><td>接起电话</td></tr>
+    <tr><td><code>send</code> / <code>recv</code></td><td>双方</td><td>收发字节</td><td>说话 / 听</td></tr>
+    <tr><td><code>close()</code></td><td>双方</td><td>关闭，触发四次挥手</td><td>挂电话</td></tr>
+  </table>
+  <p>Python 还提供了两个「组合函数」，工程里更常用：<code>socket.create_server(("", 3001))</code> = socket + bind + listen；<code>socket.create_connection(("localhost", 3001))</code> = 解析域名 + socket + connect（IPv4、IPv6 都会试）。</p>
+  <div class="box key"><div class="box-title">一定要记住：监听 socket 和连接 socket 是两种东西</div>
+    <p>监听 socket 只负责「迎宾」，从来不收发数据；每次 <code>accept()</code> 返回一个<strong>新的</strong> socket 专门服务一个客户端。100 个玩家在线 = 1 个监听 socket + 100 个连接 socket。</p>
+  </div>
+
+  <h3>4.4 最小的 TCP 服务器：回声服务器</h3>
+  <p>客户端发什么就原样发回。和 C++ 原版不同，<strong>这段代码在 Windows 上直接就能运行</strong>（实测过）：</p>
+  <pre><span class="fname">echo_server.py（运行：python echo_server.py）</span><code class="py">import socket
+
+# ① 创建 socket。AF_INET = IPv4，SOCK_STREAM = TCP（字节流）
+lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+# ② + ③ 绑定本机所有网卡（""）的 3001 端口；端口被占用时这里会抛 OSError
+lsock.bind(("", 3001))
+# ④ 开始监听。参数是「排队等 accept 的连接」最多几个
+lsock.listen(128)
+print("listening on 3001")
+
+while True:
+    # ⑤ 等一个客户端连进来。没有客户端时，程序停在这一行（阻塞）
+    conn, addr = lsock.accept()
+    print("连上了", addr)
+    with conn:                        # with：离开这个代码块时自动 conn.close()
+        while True:
+            data = conn.recv(1024)    # ⑥ 没有数据时，停在这一行（阻塞）
+            if not data:              # 收到 b""：对方关闭了连接
+                break
+            conn.sendall(data)        # 原样发回去（sendall 会一直发到全部发完）
+    print("断开了", addr)             # ⑦ 回去等下一个</code></pre>
+  <p>再开一个命令行窗口，用 Python 当客户端：</p>
+  <pre><code class="py">import socket
+s = socket.create_connection(("localhost", 3001))
+s.sendall("你好".encode())
+print(s.recv(1024).decode())     # 你好
+s.close()</code></pre>
+  <p>也可以直接在 Python 交互模式（命令行输入 <code>python</code>）里一行一行敲，看着服务端窗口打印「连上了」「断开了」。</p>
+  <div class="box cpp"><div class="box-title">Python 小课堂：这段代码和 C++ 版比少了什么</div>
+    <ul>
+      <li>不用填 <code>sockaddr_in</code> 结构体、不用 <code>htons</code>：地址就是元组 <code>("", 3001)</code>，字节序转换模块帮你做了。</li>
+      <li>不用 <code>reinterpret_cast&lt;sockaddr*&gt;</code>：Python 根据 socket 的类型自动处理地址格式。</li>
+      <li>不用检查返回值是不是 -1：出错直接抛异常，没人接住程序就停下并打印原因。</li>
+      <li>不用准备 <code>char buf[1024]</code>：<code>recv</code> 直接返回 bytes。</li>
+      <li><code>with conn:</code> 保证连接一定被关闭。</li>
+    </ul>
+  </div>
+
+  <h4>recv / send 的各种结果（极其重要）</h4>
+  <table>
+    <tr><th>Python</th><th>含义</th><th>你该做什么</th></tr>
+    <tr><td><code>recv</code> 返回非空 bytes</td><td>读到了数据</td><td>处理（注意：<strong>长度可能比你期望的少</strong>）</td></tr>
+    <tr><td><code>recv</code> 返回 <code>b""</code></td><td>对方正常关闭（FIN）</td><td>关闭 socket，清理连接</td></tr>
+    <tr><td>抛 <code>BlockingIOError</code></td><td>非阻塞模式下暂时没数据 / 发送缓冲区满</td><td>等下次（第 5 章）</td></tr>
+    <tr><td>抛 <code>ConnectionResetError</code> 等</td><td>连接出错</td><td>关闭连接</td></tr>
+    <tr><td><code>send</code> 返回 n</td><td>只复制进去了 n 个字节，<strong>可能小于你给的长度</strong></td><td>剩下的存起来，等能写时继续发</td></tr>
+  </table>
+  <div class="box danger"><div class="box-title">常见坑：send 和 sendall</div>
+    <p><code>send</code> 不保证一次发完，返回实际发了多少。<code>sendall</code> 会循环调用 send 直到全部发完，<strong>阻塞模式下</strong>很方便（上面的回声服务器、客户端测试代码都用它）。但在<strong>非阻塞模式下</strong>，sendall 遇到缓冲区满会抛 <code>BlockingIOError</code>，而且官方文档说明此时<strong>无法知道已经发出去了多少</strong>，剩下的数据从哪接着发就成了谜。所以服务端（非阻塞）必须用 <code>send</code> + 自己维护发送缓冲区，就像 C++ 项目的 <code>Connection::out</code>。</p>
+  </div>
+
+  <h3>4.5 这个回声服务器的致命问题</h3>
+  <p>服务器在 ⑥ 的循环里服务第一个客户端时，一直卡在 <code>recv</code> 上。这时第二个客户端连进来，<strong>没人去 accept 它</strong>。试一下：开两个客户端，第二个发的消息要等第一个断开后才有回音。下一章解决这个问题。</p>
+
+  <h3>4.6 对照你的项目：platform 层在 Python 里不需要</h3>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>C++ 项目用 <a class="src-link" data-src="server/src/net/platform.hpp:1"></a> 包装 Windows 和 Linux 的差异（<code>closesocket</code> vs <code>close</code>、<code>WSAPoll</code> vs <code>poll</code>、<code>WSAStartup</code> 初始化……）。Python 的 <code>socket</code> 模块已经替你做了这层包装，同一段代码在 Windows、Linux、macOS 上都能跑。</p>
+    <p><a class="src-link" data-src="server/src/net/platform.cpp:90"></a> 的 <code>listenTcp</code> 有四十多行，Python 一行等价：</p>
+  </div>
+  <pre><code class="py">lsock = socket.create_server(("", 3001), family=socket.AF_INET6, dualstack_ipv6=True)
+lsock.setblocking(False)      # 设成非阻塞：为什么要这样做，下一章揭晓</code></pre>
+  <p><code>dualstack_ipv6=True</code>：一个 IPv6 socket 同时接受 IPv4 连接（第 2 章 localhost 那个问题）。可以先用 <code>socket.has_dualstack_ipv6()</code> 检查系统支不支持。</p>
+
+  <details class="quiz"><summary>服务端有 50 个玩家在线，一共有多少个 socket？</summary>
+    <p>51 个：1 个监听 socket + 50 个连接 socket。</p>
+  </details>
+  <details class="quiz"><summary><code>conn.send(data)</code> 返回了 <code>len(data)</code>，是不是说明对方已经收到了？</summary>
+    <p>不是。只表示数据已经复制进本机的发送缓冲区。要确认对方收到，得在应用层让对方回复。</p>
+  </details>
+  <details class="quiz"><summary>为什么回声服务器里用 <code>with conn:</code>？</summary>
+    <p>保证连接 socket 一定会被关闭，哪怕处理过程中抛了异常（比如 <code>ConnectionResetError</code>）。不关闭的话，内核里的连接资源一直占着，客户端那边也收不到 FIN。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch5" data-num="5" data-title="一个线程管所有连接：IO 多路复用" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 5 章</span>一个线程管所有连接：IO 多路复用 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">服务端最核心的技术。原理（select / poll / epoll、事件循环）和原版一样；Python 有两种写法：用 selectors 手写事件循环，或者用 asyncio。两种都要会。</p>
+
+  <h3>5.1 阻塞是什么</h3>
+  <p>socket 默认是阻塞的：<code>accept()</code> 等新客户端、<code>recv()</code> 等数据、<code>send()</code> 等发送缓冲区有空位，这期间线程睡着，什么都干不了。</p>
+
+  <h3>5.2 三种解决思路</h3>
+  <div class="box analogy"><div class="box-title">生活比喻：一家餐厅怎么服务很多桌客人</div>
+    <ol>
+      <li><strong>一桌配一个服务员</strong>（多线程）：简单，但人多了成本高，抢同一个厨房会撞在一起。</li>
+      <li><strong>一个服务员不停地挨桌问</strong>（非阻塞 + 轮询）：累死也没干成什么事，CPU 100%。</li>
+      <li><strong>每桌一个呼叫铃，服务员看面板</strong>（IO 多路复用）：没人按铃就休息，一个人照顾整个餐厅。</li>
+    </ol>
+  </div>
+  <p>方案 1 在 Python 里很容易写（每个连接一个 <code>threading.Thread</code>），几十个连接完全能跑。但有两个问题：线程共享游戏数据要加锁；而且 Python 有 <strong>GIL</strong>，多线程并不能同时用多个 CPU 核（第 11 章）。所以 Python 服务端的主流也是方案 3。</p>
+
+  <h3>5.3 非阻塞 socket</h3>
+  <pre><code class="py">sock.setblocking(False)      # C++ 原版：Linux 上要用 fcntl 改标志位，Windows 上用 ioctlsocket
+
+try:
+    data = sock.recv(4096)
+except BlockingIOError:      # 没数据：立刻抛出这个异常，而不是停在这里等
+    ...</code></pre>
+  <p>C++ 里非阻塞 recv 没数据时返回 -1、错误码是 <code>EAGAIN</code> / <code>EWOULDBLOCK</code>；Python 把这个情况变成了 <code>BlockingIOError</code> 异常，<code>e.errno</code> 里仍然是那个错误码。</p>
+
+  <h3>5.4 IO 多路复用：select、poll、epoll 和 selectors</h3>
+  <p>原理和面试题见 <a href="network-guide.html#ch5">原版第 5.4 节</a>：select 和 poll 每次都要把整个列表交给内核、返回后自己遍历；epoll 提前在内核里登记，只返回有事件的那些。Python 的 <code>select</code> 模块提供了这几个系统调用，但<strong>不同系统上能用的不一样</strong>：</p>
+  <table>
+    <tr><th>Python 里</th><th>Linux</th><th>macOS</th><th>Windows</th></tr>
+    <tr><td><code>select.select</code></td><td>有</td><td>有</td><td>有，但实测这台电脑上<strong>超过 512 个 socket 就抛 ValueError</strong></td></tr>
+    <tr><td><code>select.poll</code></td><td>有</td><td>有</td><td><strong>没有</strong></td></tr>
+    <tr><td><code>select.epoll</code></td><td>有</td><td>没有</td><td>没有</td></tr>
+    <tr><td><code>select.kqueue</code></td><td>没有</td><td>有</td><td>没有</td></tr>
+    <tr><td><code>selectors.DefaultSelector</code></td><td>= epoll</td><td>= kqueue</td><td>= select</td></tr>
+  </table>
+  <p>所以实际写代码用 <code>selectors</code> 模块：统一的接口，自动挑当前系统最好的实现。它的用法像 epoll：先登记，再等待，只返回有事件的。</p>
+  <pre><code class="py">import selectors
+
+sel = selectors.DefaultSelector()
+sel.register(lsock, selectors.EVENT_READ)                # 登记：关心"可读"（监听 socket 可读 = 有新连接）
+sel.register(conn, selectors.EVENT_READ, data="玩家A")    # data：随便挂个东西，事件来了原样还给你
+
+for key, mask in sel.select(timeout=0.05):               # 最多等 0.05 秒（单位是秒！C++ 的 poll 是毫秒）
+    key.fileobj                  # 哪个 socket
+    key.data                     # 登记时挂的东西
+    if mask &amp; selectors.EVENT_READ: ...                  # 可读（对应 POLLIN）
+    if mask &amp; selectors.EVENT_WRITE: ...                 # 可写（对应 POLLOUT）</code></pre>
+  <p>epoll 的水平触发（LT）和边缘触发（ET）：<code>selectors</code> 用的是默认的水平触发，这次没读完下次还会提醒，比较安全。面试题见原版。</p>
+
+  <h3>5.5 事件循环：服务器的心脏</h3>
+  <pre><code class="txt">while True:
+    等待事件(超时时间)              # select，没事时在这里休息
+    if 监听 socket 可读: accept 新连接
+    for 每个有事件的连接:
+        if 可读: recv 进这个连接的接收缓冲区，解析出完整消息并处理
+        if 可写: 把没发完的数据继续 send
+    处理定时任务（游戏 tick、心跳、超时检查）</code></pre>
+  <p>这叫 <strong>Reactor 模式</strong>。Nginx、Redis、Node.js、绝大多数游戏服务器都是这个结构，Python 的 asyncio 内部也是。</p>
+  <div class="demo" id="demo-loop">
+    <div class="demo-title">事件循环模拟器</div>
+    <p style="margin:0 0 6px;font-size:14.5px">点玩家下面的「发消息」按钮，模拟客户端发来数据。观察事件循环怎么发现它、处理它，以及没有消息时如何按时推进游戏 tick。</p>
+  </div>
+
+  <h3>5.6 写法一：用 selectors 手写事件循环</h3>
+  <p>把上一章的回声服务器改造成能同时服务很多客户端的版本（实测过：两个客户端同时连、一次回声 3MB 数据，都正常）：</p>
+  <pre><span class="fname">echo_selectors.py</span><code class="py">import selectors
+import socket
+
+sel = selectors.DefaultSelector()          # Linux 上是 epoll，Windows 上是 select
+
+lsock = socket.create_server(("", 3001))   # socket + bind + listen 一步完成
+lsock.setblocking(False)                   # 非阻塞：没事可做时立刻返回，而不是停住等
+sel.register(lsock, selectors.EVENT_READ)  # 登记：监听 socket「可读」= 有新连接
+
+outbufs: dict[socket.socket, bytearray] = {}   # 每个连接自己的发送缓冲区
+
+def on_accept() -&gt; None:
+    conn, addr = lsock.accept()
+    conn.setblocking(False)
+    outbufs[conn] = bytearray()
+    sel.register(conn, selectors.EVENT_READ)
+    print("连上了", addr)
+
+def close(conn: socket.socket) -&gt; None:
+    sel.unregister(conn)
+    del outbufs[conn]
+    conn.close()
+
+def on_readable(conn: socket.socket) -&gt; None:
+    try:
+        data = conn.recv(4096)
+    except BlockingIOError:                # 其实没数据（很少见），下次再说
+        return
+    except ConnectionError:                # 对方 RST 等错误
+        close(conn)
+        return
+    if not data:                           # b""：对方关闭
+        close(conn)
+        return
+    outbufs[conn] += data                  # 先放进发送缓冲区
+    on_writable(conn)                      # 再尽量发
+
+def on_writable(conn: socket.socket) -&gt; None:
+    buf = outbufs[conn]
+    try:
+        n = conn.send(buf)                 # 非阻塞 send：能发多少发多少
+    except BlockingIOError:
+        n = 0
+    del buf[:n]                            # 删掉已经发出去的部分
+    # 还有没发完的，才关心「可写」；发完了就只关心「可读」
+    events = selectors.EVENT_READ | (selectors.EVENT_WRITE if buf else 0)
+    sel.modify(conn, events)
+
+while True:
+    for key, mask in sel.select(timeout=0.05):    # 最多等 50 毫秒
+        if key.fileobj is lsock:
+            on_accept()
+            continue
+        conn = key.fileobj
+        if mask &amp; selectors.EVENT_READ:
+            on_readable(conn)
+        if conn in outbufs and mask &amp; selectors.EVENT_WRITE:
+            on_writable(conn)
+    # 这里可以做定时任务：游戏 tick、心跳……</code></pre>
+  <div class="box key"><div class="box-title">为什么只在「有数据没发完」时才关心可写？</div>
+    <p>socket 几乎永远是可写的。如果一直关心 <code>EVENT_WRITE</code>，<code>select</code> 每次都会立刻返回，事件循环变成空转，CPU 100%。所以平时直接 send，只有没发完时才让 select 帮你盯着。<code>on_writable</code> 最后那个 <code>sel.modify</code> 就是在切换这一点，对应 C++ 项目 <a class="src-link" data-src="server/src/net/websocket_server.cpp:98"></a> 那行三目运算符。</p>
+  </div>
+  <div class="box cpp"><div class="box-title">Python 小课堂：conn in outbufs 这个检查是干什么的</div>
+    <p>同一轮里一个 socket 可能同时可读和可写。如果 <code>on_readable</code> 发现对方关闭、调用了 <code>close(conn)</code>，接着再去处理可写就会出错（socket 已关闭、字典里也没有它了）。所以处理可写之前确认它还在。C++ 项目里对应的是 <code>if (c.state != Connection::State::Dropped &amp;&amp; ...)</code>。</p>
+  </div>
+
+  <h4>主循环：把网络事件和游戏 tick 结合起来</h4>
+  <pre><code class="py">TICK = 0.05
+next_tick = time.monotonic() + TICK
+while True:
+    now = time.monotonic()
+    ws.poll(max(0.0, next_tick - now))   # ① 最多等到下一次 tick
+    now = time.monotonic()
+    if now &gt;= next_tick:                 # ② 到时间了就推进游戏
+        game.tick(TICK, now)
+        next_tick += TICK</code></pre>
+  <p>和 C++ 项目 <a class="src-link" data-src="server/src/main.cpp:140"></a> 一模一样：<strong>离下一次 tick 还有多久，select 就最多等多久</strong>。<code>time.monotonic()</code> 是只会往前走的时钟（对应 C++ 的 <code>steady_clock</code>），返回秒数。</p>
+
+  <h3>5.7 写法二：asyncio</h3>
+  <p>手写事件循环要把每个连接的状态存在对象里，逻辑被拆成一个个回调。Python 标准库的 <strong>asyncio</strong> 内置了事件循环，让你用「看起来像阻塞」的方式写非阻塞代码：</p>
+  <pre><span class="fname">echo_asyncio.py（实测：同时连两个客户端，各自回声正常）</span><code class="py">import asyncio
+
+async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -&gt; None:
+    addr = writer.get_extra_info("peername")
+    print("连上了", addr)
+    while data := await reader.read(1024):   # 没数据时在这里"让出"，事件循环去服务别人
+        writer.write(data)                    # 放进发送缓冲区（不会阻塞）
+        await writer.drain()                  # 缓冲区积压太多时，等它发出去一些
+    print("断开了", addr)
+    writer.close()
+    await writer.wait_closed()
+
+async def main() -&gt; None:
+    server = await asyncio.start_server(handle, host=None, port=3001)   # host=None：所有地址，IPv4 和 IPv6
+    async with server:
+        await server.serve_forever()
+
+asyncio.run(main())</code></pre>
+  <div class="box cpp"><div class="box-title">Python 小课堂：async / await 到底是什么</div>
+    <ul>
+      <li><code>async def</code> 定义的是<strong>协程函数</strong>。调用它不会立刻执行，而是得到一个协程对象，交给事件循环去调度。</li>
+      <li><code>await 某个操作</code>：如果这个操作要等（比如数据还没到），<strong>当前协程暂停，控制权交回事件循环</strong>，事件循环去运行别的协程；数据到了再从暂停的地方接着往下执行，局部变量都还在。</li>
+      <li>所有协程都在<strong>同一个线程</strong>里轮流执行，任意时刻只有一个在跑，所以不需要锁。切换只发生在 <code>await</code> 处。</li>
+      <li><code>asyncio.run(main())</code> 创建事件循环、运行 main 直到结束。</li>
+    </ul>
+    <p>本质上，asyncio 就是 5.6 节那个 selectors 事件循环，再加上「把回调写成顺序代码」的语法糖：<code>await reader.read()</code> 背后就是「登记 EVENT_READ，等事件来了再继续」。</p>
+  </div>
+  <table>
+    <tr><th></th><th>selectors 手写</th><th>asyncio</th></tr>
+    <tr><td>每个连接的状态</td><td>存在连接对象/字典里</td><td>存在协程的局部变量里</td></tr>
+    <tr><td>代码风格</td><td>回调 + 状态机</td><td>从上到下顺序写</td></tr>
+    <tr><td>部分发送、缓冲区</td><td>自己管</td><td><code>StreamWriter</code> 管；<code>reader.readexactly(n)</code> 直接读满 n 字节（第 6 章粘包变得很简单）</td></tr>
+    <tr><td>定时任务</td><td>写在主循环里</td><td>再开一个协程：<code>asyncio.create_task(game_loop())</code></td></tr>
+    <tr><td>Windows 上</td><td>select，512 个上限</td><td>默认用 IOCP（Proactor 事件循环），没有这个上限</td></tr>
+    <tr><td>和 C++ 项目的对应</td><td>结构几乎一一对应</td><td>结构不同，但原理一样</td></tr>
+  </table>
+  <div class="box danger"><div class="box-title">常见坑：在协程里调用阻塞函数</div>
+    <p>协程只在 <code>await</code> 处让出控制权。在协程里写 <code>time.sleep(1)</code>、阻塞的 <code>sock.recv()</code>、<code>requests.get()</code>、读大文件、做很久的计算，<strong>整个事件循环都会卡住，所有连接一起卡</strong>。要等待用 <code>await asyncio.sleep()</code>；必须调用的阻塞函数用 <code>await asyncio.to_thread(函数, 参数)</code> 放到别的线程执行。</p>
+  </div>
+
+  <div class="video" data-bv="BV1gN411e7gd" data-title="腾讯面试：请描述 select、poll、epoll 这三种IO多路复用技术的执行原理" data-desc="面试角度讲三者的原理和区别，有动画。和语言无关，读完 5.4 节后看。"></div>
+  <div class="video" data-bv="BV1gqMy6NEqv" data-title="从 select、poll、epoll 到 io_uring" data-desc="IO 多路复用的演进史。想深入了解为什么 epoll 快时看。"></div>
+
+  <details class="quiz"><summary><code>sel.select(timeout=0)</code> 和 <code>sel.select(timeout=None)</code> 分别会怎样？</summary>
+    <p>0：立刻返回，主循环变成忙等，CPU 100%。None：一直等到有事件，没人发消息时游戏 tick 就不推进了。服务端要传「距离下一次 tick 的秒数」。</p>
+  </details>
+  <details class="quiz"><summary>在 Windows 上用 selectors 写的服务器，为什么可能撑不住 600 个玩家？</summary>
+    <p>Windows 上 <code>DefaultSelector</code> 是 <code>select</code>，Python 在 Windows 上限制它最多处理 512 个 socket，超过就抛 ValueError。解决：部署到 Linux（epoll），或者改用 asyncio（Windows 上默认用 IOCP）。C++ 项目用的 WSAPoll 没有这个限制。</p>
+  </details>
+  <details class="quiz"><summary>asyncio 的回声服务器里，为什么两个客户端可以同时被服务，明明只有一个线程？</summary>
+    <p>每个连接的 <code>handle</code> 是一个独立的协程。一个协程执行到 <code>await reader.read()</code> 发现没数据就暂停，事件循环转去运行另一个协程。哪个连接有数据，事件循环就恢复哪个协程。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch6" data-num="6" data-title="字节流、粘包与协议设计" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 6 章</span>字节流、粘包与协议设计 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">TCP 只保证字节顺序，不保证你每次 send 的边界。这句话在任何语言里都成立，Python 也不例外。</p>
+
+  <h3>6.1 TCP 没有「消息」的概念</h3>
+  <pre><code class="py">s.send(b"hello")
+s.send(b"world")
+s.send(b"abc")</code></pre>
+  <p>服务端可能一次 recv 拿到 <code>b"helloworldabc"</code>（<strong>粘包</strong>），也可能先拿到 <code>b"hel"</code> 再拿到 <code>b"loworldab"</code>（<strong>拆包</strong>）。<strong>中间没有任何地方记录你当初分几次 send。</strong></p>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p>TCP 像一根水管。往里倒三杯水，对面接到的是一桶水，分不出哪杯是哪杯。</p>
+  </div>
+  <div class="box danger"><div class="box-title">本机测试时最容易被骗</div>
+    <p>在自己电脑上测试时，<code>send</code> 一次、<code>recv</code> 一次，经常正好对得上，于是以为「一次 recv 就是一条消息」。等上了真实网络（数据慢、包被拆分）才出 bug。下面的演示和 6.2 节的测试都会故意把数据切碎。</p>
+  </div>
+  <div class="demo" id="demo-sticky">
+    <div class="demo-title">亲眼看看粘包</div>
+    <p style="margin:0 0 6px;font-size:14.5px">点按钮发送消息，再点 <code>recv()</code>。每次 recv 读到的字节数是随机的，模拟真实网络。先在「不处理边界」模式下玩几次，再切到「长度前缀」模式对比。</p>
+  </div>
+
+  <h3>6.2 解决办法：自己规定消息边界</h3>
+  <table>
+    <tr><th>方法</th><th>做法</th><th>例子</th></tr>
+    <tr><td>固定长度</td><td>每条消息都是 N 字节</td><td>某些硬件协议</td></tr>
+    <tr><td>分隔符</td><td>以特殊字符结尾</td><td>HTTP 头部的 <code>\r\n\r\n</code>；Python 里 <code>buf.find(b"\n")</code></td></tr>
+    <tr><td><strong>长度前缀</strong></td><td>先放几个字节写明后面有多长</td><td><strong>WebSocket 帧</strong>、几乎所有游戏的二进制协议</td></tr>
+  </table>
+  <h4>长度前缀的收包代码</h4>
+  <p>三步套路：① 收到多少都先追加到这个连接的缓冲区；② 循环检查够不够一条完整消息；③ 够了取出处理并删掉，不够就停下等下次。</p>
+  <pre><code class="py"># 协议：每条消息 = 2 字节长度（大端序）+ 内容
+MAX_MESSAGE = 64 * 1024
+inbuf = bytearray()                          # 每个连接一个
+
+def on_data(data: bytes) -&gt; None:
+    inbuf.extend(data)                       # ① 收到多少都先追加
+    while True:                              # ② 能拆几条拆几条
+        if len(inbuf) &lt; 2:                   #    连长度都不够，等下次
+            break
+        length = int.from_bytes(inbuf[:2], "big")   # 读出长度（大端序）
+        if len(inbuf) &lt; 2 + length:          #    内容还没到齐，等下次
+            break
+        msg = bytes(inbuf[2:2 + length])     # ③ 取出一条完整消息
+        handle_message(msg)
+        del inbuf[:2 + length]               #    从缓冲区删掉
+
+def pack(msg: bytes) -&gt; bytes:               # 发送方：加上长度前缀
+    return len(msg).to_bytes(2, "big") + msg</code></pre>
+  <p>写这份文档时用一个小测试验证过：把 5 条消息打包后拼成一串，<strong>随机切成 1～7 字节的碎片</strong>依次喂给 <code>on_data</code>，5 条消息（包括中文和一条 300 字节的）全部原样还原。你也可以这样测自己的解析代码，这叫<strong>模糊切分测试</strong>，比真的去搭一个慢网络方便得多。</p>
+  <div class="box cpp"><div class="box-title">Python 小课堂：asyncio 里更简单</div>
+    <p>asyncio 的 <code>StreamReader</code> 有 <code>readexactly(n)</code>：一直等到凑够 n 字节才返回。长度前缀协议可以直接写成：</p>
+    <pre><code class="py">header = await reader.readexactly(2)
+length = int.from_bytes(header, "big")
+if length &gt; MAX_MESSAGE:
+    raise ValueError("消息太长")
+msg = await reader.readexactly(length)</code></pre>
+    <p>缓冲区由 StreamReader 替你管理。原理没变，只是别人替你写了那个 while 循环。</p>
+  </div>
+  <div class="box danger"><div class="box-title">常见坑：不检查长度上限</div>
+    <p>上面的 <code>on_data</code> 没有用到 <code>MAX_MESSAGE</code>，这是故意留下的漏洞：长度字段是 2 字节，最大 65535，问题不大；但如果协议用 4 字节长度，恶意客户端写一个「40 亿」，你的代码就会傻傻地一直攒数据直到内存耗尽。<strong>读出长度后立刻检查上限，超过就断开</strong>。C++ 项目里是 <code>kMaxMessage</code>（<a class="src-link" data-src="server/src/net/websocket_server.cpp:16"></a>）。</p>
+  </div>
+
+  <h3>6.3 字节序：大端和小端</h3>
+  <p>3000 = <code>0x0BB8</code>，由 <code>0B</code> 和 <code>B8</code> 两个字节组成。<strong>大端序</strong>高位在前（<code>0B B8</code>），是<strong>网络字节序</strong>；<strong>小端序</strong>低位在前（<code>B8 0B</code>），是你电脑 CPU 的内存布局。</p>
+  <pre><code class="py">import struct, sys
+
+sys.byteorder                        # 'little'：你的电脑是小端
+(3000).to_bytes(2, "big").hex(" ")   # '0b b8'
+(3000).to_bytes(2, "little").hex(" ")  # 'b8 0b'
+struct.pack("!H", 3000)              # b'\x0b\xb8'：! 表示网络字节序
+struct.pack("&lt;H", 3000)              # b'\xb8\x0b'：&lt; 表示小端
+socket.htons(3000)                   # C 风格的转换函数，Python 里也有，但几乎用不到</code></pre>
+  <p>C 和 C++ 要用 <code>htons</code> / <code>ntohs</code>，因为整数在内存里就是按 CPU 的字节序存的。<strong>Python 的 int 是抽象的数，没有「在内存里怎么排」的问题</strong>，只在变成字节的那一刻（<code>to_bytes</code> / <code>struct.pack</code>）才需要说明用哪种顺序。所以 Python 网络代码里永远明确写 <code>"big"</code> 或 <code>"!"</code>，这和 C++ 项目「用位运算手动按大端拼字节」是一个思路。</p>
+  <div class="demo" id="demo-endian">
+    <div class="demo-title">字节序观察器</div>
+    <div class="controls">
+      <label>输入一个整数 <input type="number" id="endian-n" value="3000" min="0" max="4294967295" style="width:150px"></label>
+      <label><input type="radio" name="endian-w" value="2" checked> 2 字节（struct 的 H）</label>
+      <label><input type="radio" name="endian-w" value="4"> 4 字节（struct 的 I）</label>
+    </div>
+    <div id="endian-out"></div>
+  </div>
+
+  <h3>6.4 消息内容用什么格式：序列化</h3>
+  <table>
+    <tr><th>格式</th><th>Python 里怎么用</th><th>特点</th></tr>
+    <tr><td><strong>JSON</strong></td><td>标准库 <code>json.dumps</code> / <code>json.loads</code></td><td>人能读、浏览器原生支持；体积大。你的项目用它</td></tr>
+    <tr><td><strong>struct 自定义二进制</strong></td><td><code>struct.pack("!BHH", type, x, y)</code></td><td>极致紧凑，难维护</td></tr>
+    <tr><td><strong>Protobuf</strong></td><td><code>pip install protobuf</code>，用 .proto 生成 Python 代码</td><td>小、快、有字段定义，游戏行业常用</td></tr>
+    <tr><td>MessagePack</td><td><code>pip install msgpack</code></td><td>「二进制的 JSON」，不用写定义文件</td></tr>
+    <tr><td><code>pickle</code></td><td>标准库</td><td><strong>绝对不能用在网络上</strong>，见下面</td></tr>
+  </table>
+  <div class="box danger"><div class="box-title">Python 特有的大坑：永远不要 pickle.loads 不可信的数据</div>
+    <p><code>pickle</code> 能把几乎任何 Python 对象变成字节再变回来，看起来很方便。但它的反序列化过程<strong>可以执行任意代码</strong>：攻击者构造一段字节，你一 <code>pickle.loads</code>，他就能在你的服务器上执行命令（删文件、装后门）。官方文档开头就用红字警告了这一点。客户端发来的数据，只能用 JSON、Protobuf 这类「只描述数据」的格式。</p>
+  </div>
+
+  <div class="video" data-bv="BV1c4411d7jb" data-title="计算机网络微课堂 · 第 5 章 运输层" data-desc="TCP 字节流、可靠传输的原理，和语言无关。"></div>
+
+  <details class="quiz"><summary>客户端连续发了两条 100 字节的消息，服务端第一次 recv 读到了 150 字节，怎么处理？</summary>
+    <p>追加进缓冲区，拆出第一条完整的 100 字节处理掉，剩下 50 字节留着，等下次 recv 凑齐第二条。</p>
+  </details>
+  <details class="quiz"><summary><code>int.from_bytes(b"\x0b\xb8", "little")</code> 是多少？</summary>
+    <p>47115（0xB80B）。发送方按大端写、接收方按小端读，3000 就变成了 47115。所以双方必须约定统一的字节序。</p>
+  </details>
+  <details class="quiz"><summary>一个同学说「我用 asyncio 的 reader.read(1024)，每次读到的就是一条消息」，对吗？</summary>
+    <p>不对。<code>read(1024)</code> 是「最多读 1024 字节、有多少给多少」，和 socket 的 recv 一样没有消息边界。要按协议用 <code>readexactly</code> 或 <code>readuntil(b"\n")</code>。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch7" data-num="7" data-title="HTTP 快速入门" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 7 章</span>HTTP 快速入门 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">WebSocket 从一个 HTTP 请求开始，所以先认识 HTTP。Python 是写 HTTP 服务最方便的语言之一，这一章可以全程动手。</p>
+
+  <h3>7.1 HTTP 是什么</h3>
+  <p>浏览器和网站之间说话的格式，建立在 TCP 之上，是<strong>文本协议</strong>，一问一答。</p>
+  <p>Python 自带一个 HTTP 服务器，在任意目录的命令行里运行：</p>
+  <pre><code class="txt">python -m http.server 3001</code></pre>
+  <p>浏览器打开 <code>http://localhost:3001</code>，就能看到这个目录的文件列表，命令行里会打印每一个请求。这就是一个最简单的网站服务端。</p>
+
+  <h3>7.2 请求长什么样：用 socket 手写一个</h3>
+  <pre><code class="txt">GET /index.html?lang=zh HTTP/1.1          ← 请求行：方法 路径 版本
+Host: www.example.com                      ← 头部：一行一个「名字: 值」
+Accept: text/html
+                                           ← 一个空行，表示头部结束</code></pre>
+  <p>HTTP 只是「按格式发一段文字」，不需要任何库。上面那个 <code>http.server</code> 开着的时候，用 socket 直接和它说话（实测过）：</p>
+  <pre><code class="py">import socket
+
+with socket.create_connection(("127.0.0.1", 3001)) as s:
+    s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    resp = b""
+    while chunk := s.recv(4096):      # Connection: close：服务端发完就关闭，recv 返回 b"" 时结束
+        resp += chunk
+
+head, _, body = resp.partition(b"\r\n\r\n")    # 用分隔符切开头部和正文
+print(head.decode())
+print(len(body), "字节的正文")</code></pre>
+  <ul>
+    <li>每一行以 <code>\r\n</code> 结尾，<strong>头部和正文之间是一个空行，所以头部结尾标志是 <code>\r\n\r\n</code></strong>，这就是第 6 章说的「分隔符」方法。</li>
+    <li><code>bytes.partition(sep)</code> 返回三元组（分隔符前、分隔符、分隔符后），找不到时不报错，后两项是空的。解析协议时比 <code>split</code> 好用。</li>
+    <li>你会看到返回的第一行是 <code>HTTP/1.0 200 OK</code>：Python 自带的 <code>http.server</code> 默认用的是 HTTP/1.0。</li>
+  </ul>
+
+  <h3>7.3 响应长什么样</h3>
+  <pre><code class="txt">HTTP/1.1 200 OK                           ← 状态行
+Content-Type: text/html; charset=utf-8
+Content-Length: 1234                       ← 正文有多少字节（「长度前缀」方法！）
+
+&amp;lt;html&amp;gt;...（正文）</code></pre>
+  <p>HTTP 同时用了两种划分边界的方法：头部用分隔符，正文用长度。</p>
+
+  <h3>7.4 常见状态码</h3>
+  <table>
+    <tr><th>状态码</th><th>意思</th></tr>
+    <tr><td><code>101</code></td><td>Switching Protocols，<strong>WebSocket 握手成功</strong></td></tr>
+    <tr><td><code>200</code></td><td>OK</td></tr>
+    <tr><td><code>301</code> / <code>302</code></td><td>重定向</td></tr>
+    <tr><td><code>400</code> / <code>401</code> / <code>403</code> / <code>404</code></td><td>请求格式不对 / 未登录 / 没权限 / 路径不存在</td></tr>
+    <tr><td><code>426</code></td><td>Upgrade Required，用普通 HTTP 访问 WebSocket 地址时，你的项目会返回它</td></tr>
+    <tr><td><code>500</code></td><td>服务端代码出错（Python Web 框架里，没接住的异常默认就变成 500）</td></tr>
+  </table>
+  <p>1 开头处理中，2 成功，3 去别处，4 客户端的错，5 服务端的错。Python 里 <code>http.HTTPStatus(404).phrase</code> 能查到 <code>'Not Found'</code>。</p>
+
+  <h3>7.5 HTTP 的局限：服务端不能主动说话</h3>
+  <p>只有客户端问了服务端才能答，所以以前的网页聊天只能「轮询」，延迟高、浪费资源。这就是 WebSocket 要解决的问题。</p>
+  <div class="box key"><div class="box-title">Python 里写 HTTP 服务用什么</div>
+    <p>学习时用标准库的 <code>http.server</code> 或手写 socket 理解原理；真正做项目用 Web 框架：<strong>FastAPI</strong>（基于 asyncio，现在最流行）、Flask、Django。游戏的登录、充值回调、GM 后台通常就是这样一个 HTTP 服务。查别人的接口用 <code>urllib.request</code>（标准库）或第三方的 <code>requests</code> / <code>httpx</code>。HTTPS = HTTP + TLS 加密，<code>wss://</code> 同理（第 12 章）。</p>
+  </div>
+
+  <details class="quiz"><summary>服务端怎么知道一个 HTTP 请求的头部收完了？Python 里怎么写？</summary>
+    <p>找到 <code>\r\n\r\n</code>。<code>end = buf.find(b"\r\n\r\n")</code>，返回 -1 就说明还没收完，要等下次 recv。</p>
+  </details>
+  <details class="quiz"><summary>上面手写 GET 请求的代码里，为什么要发 <code>Connection: close</code>？</summary>
+    <p>让服务端发完响应就关闭连接，客户端的 <code>recv</code> 返回 <code>b""</code>，循环自然结束。否则服务端可能保持连接等下一个请求，循环会一直卡在 recv 上，这时就得按 <code>Content-Length</code> 来判断正文什么时候收完。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch8" data-num="8" data-title="WebSocket 全解" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 8 章</span>WebSocket 全解 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">协议本身（握手 + 帧）和语言无关，交互演示和原版完全一样。Python 版重点看两件事：手写一个服务端需要多少代码，以及真实项目里大家用什么库。</p>
+
+  <h3>8.1 WebSocket 在哪一层</h3>
+  <div class="dg dg-stack">
+    <div class="layer" style="background:var(--seg-4)"><b>你的游戏消息（JSON）</b><code>{"type":"move","x":12,"y":30}</code></div>
+    <div class="down">↓ 装进</div>
+    <div class="layer" style="background:var(--seg-2)"><b>WebSocket 帧</b><span>[帧头：类型、长度、掩码] + 消息内容</span></div>
+    <div class="down">↓ 写进</div>
+    <div class="layer" style="background:var(--seg-1)"><b>TCP 字节流</b><span>可靠、有序，但没有消息边界</span></div>
+    <div class="down">↓</div>
+    <div class="layer" style="background:var(--seg-3)"><b>IP 网络</b><span>尽力送</span></div>
+  </div>
+  <p>WebSocket 用帧头里的长度字段解决了粘包问题；双方随时都能发（全双工）；每条消息只有 2～14 字节的额外开销。</p>
+
+  <h3>8.2 浏览器这边：只要几行（不变）</h3>
+  <pre><code class="js">const ws = new WebSocket('ws://localhost:3000/ws');
+ws.onopen    = () =&gt; ws.send(JSON.stringify({ type: 'join', name: '小明' }));
+ws.onmessage = (ev) =&gt; { const msg = JSON.parse(ev.data); };
+ws.onclose   = () =&gt; { /* 连接断了 */ };</code></pre>
+  <p>浏览器不知道也不关心服务端是什么语言写的。</p>
+
+  <h3>8.3 握手：从 HTTP「升级」成 WebSocket</h3>
+  <pre><code class="txt">GET /ws HTTP/1.1
+Host: localhost:3000
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13</code></pre>
+  <pre><code class="txt">HTTP/1.1 101 Switching Protocols
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code></pre>
+  <p>Accept 的算法：Key 拼上固定字符串 <code>258EAFA5-E914-47DA-95CA-C5AB0DC85B11</code>，做 SHA-1，再 Base64。C++ 项目为此手写了 SHA-1 和 Base64；Python 标准库里都有：</p>
+  <pre><code class="py">import base64
+import hashlib
+
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+def accept_key(key: str) -&gt; str:
+    digest = hashlib.sha1((key + GUID).encode("ascii")).digest()   # 20 字节
+    return base64.b64encode(digest).decode("ascii")                  # 28 个字符
+
+print(accept_key("dGhlIHNhbXBsZSBub25jZQ=="))   # s3pPLMBiTxaQ9kYGzzhZRbK+xOo=（实测）</code></pre>
+  <div class="box cpp"><div class="box-title">Python 小课堂：encode 和 decode 各出现在哪</div>
+    <p><code>hashlib.sha1</code> 只接受 bytes，所以先把 str <code>encode</code>；<code>.digest()</code> 返回 20 字节的 bytes；<code>b64encode</code> 返回 bytes，要拼进 HTTP 头（str）再 <code>decode</code>。字节和文字的转换点，正是第 1.2 节说的「边界」。</p>
+  </div>
+  <div class="demo" id="demo-accept">
+    <div class="demo-title">握手计算器</div>
+    <div class="controls">
+      <label>Sec-WebSocket-Key: <input type="text" id="accept-key" value="dGhlIHNhbXBsZSBub25jZQ==" style="width:260px"></label>
+      <button type="button" id="accept-rand">随机生成一个 Key</button>
+    </div>
+    <div id="accept-out" class="mono" style="font-size:13.5px;line-height:1.9"></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">默认值是 RFC 6455 的示例，结果应该是 <code>s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>，和上面 Python 函数的输出一样。</p>
+  </div>
+  <div class="demo" id="demo-wshs">
+    <div class="demo-title">一个 WebSocket 连接从头到尾的完整过程</div>
+  </div>
+
+  <h3>8.4 帧格式</h3>
+  <div class="dg" style="overflow-x:auto"><div class="frame-bar">
+    <div class="fb" style="flex:1.2;background:var(--seg-1)"><small>第 0 字节</small><div class="fb-in"><span style="flex:1">FIN<br>1 位</span><span style="flex:1.6">RSV<br>3 位</span><span style="flex:2">opcode<br>4 位</span></div></div>
+    <div class="fb" style="flex:1.2;background:var(--seg-2)"><small>第 1 字节</small><div class="fb-in"><span style="flex:1">MASK<br>1 位</span><span style="flex:2.6">payload len<br>7 位</span></div></div>
+    <div class="fb" style="flex:1;background:var(--seg-3)"><small>接下来 0 / 2 / 8 字节</small><div class="fb-in"><span>扩展长度<br>（可选）</span></div></div>
+    <div class="fb" style="flex:.9;background:var(--seg-5)"><small>接下来 0 / 4 字节</small><div class="fb-in"><span>掩码 key<br>（可选）</span></div></div>
+    <div class="fb" style="flex:1.4;background:var(--seg-4)"><small>剩下的全部</small><div class="fb-in"><span>消息内容<br>payload</span></div></div>
+  </div></div>
+  <table>
+    <tr><th>字段</th><th>Python 怎么取</th><th>意思</th></tr>
+    <tr><td><strong>FIN</strong></td><td><code>bool(buf[0] &amp; 0x80)</code></td><td>1 = 一条消息的最后一帧</td></tr>
+    <tr><td><strong>RSV1-3</strong></td><td><code>buf[0] &amp; 0x70</code></td><td>没有协商扩展时必须是 0</td></tr>
+    <tr><td><strong>opcode</strong></td><td><code>buf[0] &amp; 0x0F</code></td><td><code>0x1</code> 文本，<code>0x2</code> 二进制，<code>0x0</code> 续帧，<code>0x8</code> 关闭，<code>0x9</code> Ping，<code>0xA</code> Pong</td></tr>
+    <tr><td><strong>MASK</strong></td><td><code>bool(buf[1] &amp; 0x80)</code></td><td><strong>客户端→服务端必须是 1，服务端→客户端必须是 0</strong></td></tr>
+    <tr><td><strong>payload len</strong></td><td><code>buf[1] &amp; 0x7F</code></td><td>0～125：就是长度；126：后面 2 字节；127：后面 8 字节</td></tr>
+    <tr><td><strong>扩展长度</strong></td><td><code>int.from_bytes(buf[2:4], "big")</code></td><td>大端序</td></tr>
+    <tr><td><strong>payload</strong></td><td></td><td>有掩码时第 i 个字节要和 <code>key[i % 4]</code> 异或</td></tr>
+  </table>
+  <div class="demo" id="demo-frame">
+    <div class="demo-title">WebSocket 帧编码器</div>
+    <div class="controls">
+      <label>消息内容 <input type="text" id="frame-text" value='{"type":"move","x":12}' style="width:280px"></label>
+    </div>
+    <div class="controls">
+      <label><input type="radio" name="frame-dir" value="c2s" checked> 客户端 → 服务端（带掩码）</label>
+      <label><input type="radio" name="frame-dir" value="s2c"> 服务端 → 客户端（不带掩码）</label>
+      <label><input type="checkbox" id="frame-long"> 把内容重复 10 遍（看看长度超过 125 时的变化）</label>
+    </div>
+    <div class="legend">
+      <span style="--c:var(--seg-1)">第 0 字节 FIN+opcode</span>
+      <span style="--c:var(--seg-2)">第 1 字节 MASK+长度</span>
+      <span style="--c:var(--seg-3)">扩展长度</span>
+      <span style="--c:var(--seg-5)">掩码 key</span>
+      <span style="--c:var(--seg-4)">消息内容</span>
+    </div>
+    <div id="frame-out"></div>
+  </div>
+  <p>为什么客户端要加掩码、控制帧（Close / Ping / Pong）的规则，见 <a href="network-guide.html#ch8">原版第 8.4 节</a>，和语言无关。</p>
+
+  <h3>8.5 Python 版：解析帧</h3>
+  <p>这段代码对应 C++ 项目的 <a class="src-link" data-src="server/src/net/websocket_server.cpp:241"></a>。完整的 Python 版服务端（握手、拆帧、分片、Ping/Pong、关闭码）写这份文档时实际跑过，用 Node.js 自带的 WebSocket 客户端和手写的「故意粘包、拆包」客户端都测过。逐函数讲解见<a href="server-guide-python.html#ch7">服务端导读 Python 版第 7 章</a>。</p>
+  <pre><span class="fname">websocket_server.py（节选）</span><code class="py">def handle_frames(c: Connection) -&gt; None:
+    buf, pos = c.inbuf, 0                    # pos：当前解析到缓冲区的哪个位置
+    while c.state is State.OPEN:
+        avail = len(buf) - pos               # 还剩多少字节没解析
+        if avail &lt; 2:                        # 连最短的帧头都不够，等下次
+            break
+        b0, b1 = buf[pos], buf[pos + 1]      # bytearray 取下标就是 0~255 的 int
+        fin = bool(b0 &amp; 0x80)
+        rsv = b0 &amp; 0x70
+        opcode = b0 &amp; 0x0F
+        masked = bool(b1 &amp; 0x80)
+        length = b1 &amp; 0x7F
+        header = 2
+        if length == 126:                    # 真正的长度在后面 2 字节
+            if avail &lt; 4:
+                break
+            length = int.from_bytes(buf[pos + 2:pos + 4], "big")
+            header = 4
+        elif length == 127:                  # 真正的长度在后面 8 字节
+            if avail &lt; 10:
+                break
+            length = int.from_bytes(buf[pos + 2:pos + 10], "big")
+            header = 10
+        if rsv or not masked:                # 客户端必须加掩码，否则协议错误
+            start_close(c, 1002)
+            break
+        if length &gt; MAX_MESSAGE:             # 太大，拒绝
+            start_close(c, 1009)
+            break
+        if avail &lt; header + 4 + length:      # 整帧还没到齐，等下次（+4 是掩码 key）
+            break
+        mask = bytes(buf[pos + header:pos + header + 4])
+        start = pos + header + 4
+        payload = unmask(bytes(buf[start:start + length]), mask)
+        pos = start + length                 # 跳过这一整帧
+        # ... 按 opcode 处理：Close / Ping / Pong，或者拼接文本消息，
+        #     完整的文本消息 decode("utf-8") 后交给游戏层 ...
+    if c.state is State.OPEN:
+        del buf[:pos]                        # 一次性删掉所有处理完的字节
+
+def unmask(payload: bytes, mask: bytes) -&gt; bytes:
+    n = len(payload)
+    if n == 0:
+        return b""
+    full = (mask * (n // 4 + 1))[:n]         # 把 4 字节的 key 铺满 n 字节
+    x = int.from_bytes(payload, "big") ^ int.from_bytes(full, "big")
+    return x.to_bytes(n, "big")</code></pre>
+  <div class="box key"><div class="box-title">这就是第 6 章收包套路的真实版本</div>
+    <p>① 数据已经在读事件里追加到 <code>c.inbuf</code>；② 循环：先看够不够帧头，再看够不够整帧，<strong>每个 <code>if avail &lt; ...: break</code> 都在说「数据还不够，等下次」</strong>；③ 够了就取出来处理，最后统一删除。</p>
+  </div>
+  <div class="box cpp"><div class="box-title">Python 小课堂：为什么解掩码不用 for 循环</div>
+    <p>最直接的写法是 <code>bytes(b ^ mask[i % 4] for i, b in enumerate(payload))</code>，结果一样，但 Python 的循环每个字节都要经过解释器。实测 64KB 的消息，逐字节循环约 4.4 毫秒，大整数异或约 0.12 毫秒，差了三十多倍。规律：<strong>能交给 C 实现的内置操作一次处理一大块，就不要自己写逐字节的循环</strong>。</p>
+  </div>
+  <h4>发送：send_frame</h4>
+  <pre><code class="py">def send_frame(c: Connection, opcode: int, payload: bytes) -&gt; None:
+    n = len(payload)
+    c.outbuf.append(0x80 | opcode)          # FIN=1 + opcode。服务端发的帧不加掩码
+    if n &lt; 126:
+        c.outbuf.append(n)                  # MASK=0 + 长度
+    elif n &lt;= 0xFFFF:
+        c.outbuf.append(126)
+        c.outbuf += n.to_bytes(2, "big")    # 2 字节扩展长度
+    else:
+        c.outbuf.append(127)
+        c.outbuf += n.to_bytes(8, "big")    # 8 字节扩展长度
+    c.outbuf += payload
+    if len(c.outbuf) &gt; MAX_OUT_BUFFER:      # 对方太久不读，积压太多，断开
+        drop(c)
+        return
+    flush(c)                                # 尽量立刻发出去，发不完的留在 outbuf 里</code></pre>
+  <p>先追加到这个连接的发送缓冲区，再 flush（非阻塞 send，发多少删多少），发不完的等可写事件再继续。这就是第 4 章「send 不一定一次发完」的正确处理。</p>
+
+  <h3>8.6 真实项目怎么做：websockets 库</h3>
+  <p>手写协议是为了理解原理。实际用 Python 写 WebSocket 服务端，几乎都用第三方库 <strong>websockets</strong>（<code>pip install websockets</code>）。整个第 8、9 章的内容（握手、帧、掩码、分片、Ping/Pong、关闭码、超大消息限制）它全都替你做了：</p>
+  <pre><span class="fname">ws_echo.py（websockets 13 及以上版本的写法，以官方文档为准）</span><code class="py">import asyncio
+from websockets.asyncio.server import serve
+
+async def handler(websocket) -&gt; None:
+    async for message in websocket:          # 每次拿到的就是一条完整的消息（str 或 bytes）
+        await websocket.send(message)
+
+async def main() -&gt; None:
+    async with serve(handler, "", 3001, max_size=64 * 1024) as server:   # max_size：消息上限
+        await server.serve_forever()
+
+asyncio.run(main())</code></pre>
+  <p>这段代码<strong>没有在写文档的电脑上运行过</strong>（没有安装这个库）；这个库的接口在 13 版前后有过变化，网上很多教程用的是旧写法 <code>websockets.serve(...)</code>，照抄前先看清楚版本。对比一下：手写版本几百行，这里十几行。但如果你没读过前面几章，就不会知道 <code>max_size</code> 为什么要设、心跳超时是怎么回事、连接为什么会「假在线」。</p>
+
+  <div class="video" data-bv="BV1af846kEA7" data-title="WebSocket 和 HTTP 到底什么关系？握手、帧、掩码、心跳全讲清" data-desc="用动画把握手、帧结构、掩码和心跳串起来讲，和语言无关。"></div>
+
+  <details class="quiz"><summary>客户端发了一条 5 字节的文本消息 "hello"，这一帧多少字节？</summary>
+    <p>2（帧头）+ 4（掩码 key）+ 5 = 11 字节。服务端发同样的消息是 7 字节。</p>
+  </details>
+  <details class="quiz"><summary><code>buf[1] == 0xFE</code> 说明什么？</summary>
+    <p>0xFE = 1111 1110。<code>buf[1] &amp; 0x80</code> 非 0，带掩码；<code>buf[1] &amp; 0x7F</code> = 126，真正的长度在后面 2 个字节：<code>int.from_bytes(buf[2:4], "big")</code>。</p>
+  </details>
+  <details class="quiz"><summary>文本帧的内容不是合法的 UTF-8，Python 版会发生什么？</summary>
+    <p><code>payload.decode("utf-8")</code> 抛 <code>UnicodeDecodeError</code>。要接住它并用关闭码 1007（数据不一致）断开连接，否则这个异常会一路抛到主循环。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch9" data-num="9" data-title="连接的一生：状态机、超时与心跳" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 9 章</span>连接的一生：状态机、超时与心跳 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">真实网络里玩家会突然断网、恶意程序会发垃圾数据。服务端必须在任何情况下都不崩溃、不泄漏资源。Python 版还要多防一样东西：没接住的异常。</p>
+
+  <h3>9.1 用状态机管理连接</h3>
+  <div class="dg"><div class="dg-sm">
+    <div class="node">HANDSHAKE<br><small>握手中</small></div>
+    <div class="arrow"><span>握手成功</span><b>⟶</b></div>
+    <div class="node main">OPEN<br><small>已打开</small></div>
+    <div class="arrow"><span>发出或收到 Close 帧</span><b>⟶</b></div>
+    <div class="node">CLOSING<br><small>关闭中</small></div>
+    <div class="down">↓<br>握手失败 / 超时 10 秒</div><div></div>
+    <div class="down">↓<br>对方断开 / 出错 / 心跳超时</div><div></div>
+    <div class="down">↓<br>对方断开 / 超时 5 秒</div>
+    <div class="node bad" style="grid-column:1 / -1">DROPPED 已断开（socket 已关闭，等 remove_dropped 从字典里删掉）</div>
+  </div></div>
+  <pre><code class="py">class State(Enum):
+    HANDSHAKE = auto()
+    OPEN = auto()
+    CLOSING = auto()
+    DROPPED = auto()
+
+@dataclass(eq=False)
+class Connection:
+    id: int
+    sock: socket.socket
+    state: State = State.HANDSHAKE                         # 新连接一开始处于握手阶段
+    opened: bool = False                                   # 是否握手成功过（决定断开时要不要通知游戏层）
+    awaiting_pong: bool = False                            # 是否在等对方回 Pong
+    since: float = field(default_factory=time.monotonic)   # 进入当前状态的时间（超时检查用）
+    inbuf: bytearray = field(default_factory=bytearray)    # 接收缓冲区
+    outbuf: bytearray = field(default_factory=bytearray)   # 发送缓冲区
+    message: bytearray = field(default_factory=bytearray)  # 分片消息的拼接区</code></pre>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>每个连接都要有<strong>自己的</strong>接收和发送缓冲区。Python 里这句话还有一层意思：<code>field(default_factory=bytearray)</code> 不能省，写成默认值 <code>bytearray()</code> 的话 dataclass 会直接报错，因为那样所有连接会共用同一个缓冲区，玩家 A 的半条消息和玩家 B 的半条消息就混在一起了。</p>
+  </div>
+
+  <h3>9.2 超时：不能无限等</h3>
+  <pre><code class="py">HANDSHAKE_TIMEOUT = 10.0     # 秒
+CLOSING_TIMEOUT = 5.0
+
+def sweep_timeouts(self) -&gt; None:
+    now = time.monotonic()
+    for c in list(self._conns.values()):          # list(...)：拷贝一份再遍历，因为 drop 可能影响字典
+        if c.state is State.HANDSHAKE and now - c.since &gt; HANDSHAKE_TIMEOUT:
+            self._drop(c)                         # 10 秒还没握手完
+        elif c.state is State.CLOSING and now - c.since &gt; CLOSING_TIMEOUT:
+            self._drop(c)                         # 5 秒还没关完</code></pre>
+  <p>只连不说话、占着资源的攻击叫 Slowloris。任何「等待」都要有期限。Python 里时间统一用 <code>time.monotonic()</code> 的秒数（不受用户改系统时间影响），单位要自己记住，常量名里写清楚。</p>
+
+  <h3>9.3 心跳：发现「假在线」的连接</h3>
+  <pre><code class="py">def heartbeat(self) -&gt; None:                       # 主循环每 30 秒调用一次
+    for c in list(self._conns.values()):
+        if c.state is not State.OPEN:
+            continue
+        if c.awaiting_pong:
+            self._drop(c)                          # 上一轮的 Ping 到现在都没回 → 断开
+        else:
+            c.awaiting_pong = True
+            self._send_frame(c, OP_PING, b"")      # 发一个 Ping
+    self._remove_dropped()
+# 收到 Pong 时（handle_frames 里）：c.awaiting_pong = False</code></pre>
+  <p>断网的玩家最多 60 秒后被发现。浏览器收到 Ping 会自动回 Pong。TCP 自己的 keepalive 默认 2 小时才开始检测，太慢，所以游戏都在应用层做心跳。用 websockets 库时，它默认每 20 秒自动发一次 Ping，参数 <code>ping_interval</code>、<code>ping_timeout</code> 可调。</p>
+
+  <h3>9.4 防御性编程：永远不要相信客户端</h3>
+  <table>
+    <tr><th>检查</th><th>Python 版的常量 / 做法</th><th>防的是什么</th></tr>
+    <tr><td>握手请求头最大 8KB</td><td><code>MAX_HANDSHAKE</code></td><td>超长请求头耗内存</td></tr>
+    <tr><td>单条消息最大 64KB</td><td><code>MAX_MESSAGE</code></td><td>长度字段写一个巨大的数</td></tr>
+    <tr><td>接收缓冲区最大 256KB</td><td><code>MAX_IN_BUFFER</code></td><td>疯狂发数据</td></tr>
+    <tr><td>发送缓冲区最大 8MB</td><td><code>MAX_OUT_BUFFER</code></td><td>故意不读，让待发数据越积越多</td></tr>
+    <tr><td>握手 10 秒、关闭 5 秒超时</td><td><code>HANDSHAKE_TIMEOUT</code>、<code>CLOSING_TIMEOUT</code></td><td>连上不说话</td></tr>
+    <tr><td>帧格式（掩码、RSV、控制帧长度）</td><td>见第 8 章</td><td>格式错误的数据</td></tr>
+    <tr><td colspan="3"><strong>Python 版额外要防的：</strong></td></tr>
+    <tr><td>文本帧必须是合法 UTF-8</td><td><code>decode</code> 时接住 <code>UnicodeDecodeError</code>，用 1007 关闭</td><td>非法字节</td></tr>
+    <tr><td>JSON 嵌套几千层</td><td><code>json.loads</code> 抛 <code>RecursionError</code>（不是 ValueError），要一起接住</td><td>一条消息让异常冲到主循环</td></tr>
+    <tr><td>JSON 里的 <code>NaN</code>、<code>Infinity</code></td><td>默认会被接受！传 <code>parse_constant</code> 拒绝</td><td>NaN 坐标让所有比较都为假，碰撞检测失效</td></tr>
+    <tr><td><code>{"x": true}</code></td><td><code>bool</code> 是 <code>int</code> 的子类，检查数字时排除 bool</td><td>类型混淆</td></tr>
+    <tr><td>消息处理函数里的 bug</td><td>调用游戏层的地方 <code>try/except Exception</code> 并记日志</td><td>一个玩家的消息让全服掉线</td></tr>
+    <tr><td>反序列化</td><td>只用 JSON 等格式，<strong>绝不 pickle.loads</strong></td><td>远程执行任意代码</td></tr>
+  </table>
+  <p>后面几行在服务端导读 Python 版的第 4、8 章有详细解释和实测结果。</p>
+
+  <h3>9.5 断开连接时的清理</h3>
+  <p>释放网络资源（关 socket）和通知游戏层（把玩家移出房间）分开做：<code>drop()</code> 只关 socket、标记 DROPPED；真正从字典删除、通知游戏层，统一在 <code>remove_dropped()</code> 里做。</p>
+  <div class="box danger"><div class="box-title">常见坑：一边遍历字典一边删除</div>
+    <p>C++ 里这会让迭代器失效，结果不可预测。Python 里会<strong>立刻抛异常</strong>：</p>
+    <pre><code class="py">for cid, c in self._conns.items():
+    if c.state is State.DROPPED:
+        del self._conns[cid]      # RuntimeError: dictionary changed size during iteration（实测）</code></pre>
+    <p>比 C++ 好发现，但如果这段代码在心跳里、没被 try 接住，整个服务器就退出了。正确做法：先收集要删的 id，遍历结束后再删；或者遍历一份拷贝 <code>for cid, c in list(self._conns.items()):</code>。注意 <strong>list 不会报这个错</strong>，边遍历边 <code>remove</code> 会悄悄跳过元素，更难发现。</p>
+  </div>
+  <div class="box danger"><div class="box-title">Python 特有：先 unregister，再 close</div>
+    <p>用 selectors 时，关闭 socket 之前要先 <code>sel.unregister(sock)</code>。顺序反过来的话，socket 关闭后系统可能马上把同一个编号分配给新连接，selector 里却还登记着旧的那个，会出现很难查的怪事。</p>
+  </div>
+
+  <h3>9.6 客户端：断线重连</h3>
+  <p>客户端 <code>onclose</code> 里提示或自动重连，重连后重新登录（发 token），服务端把玩家放回原来的房间。这是常见的设计面试题，和语言无关。如果你用 Python 写压力测试机器人，也要处理同样的事：websockets 库的客户端可以写成 <code>async for websocket in connect(url):</code>，断线后自动重连。</p>
+
+  <details class="quiz"><summary>为什么每个连接都要有自己的 inbuf 和 outbuf？</summary>
+    <p>每个连接的接收进度、发送进度都不同，A 的半条消息要等 A 的后续数据，B 发不完的要等 B 可写，不能混在一起。</p>
+  </details>
+  <details class="quiz"><summary>玩家拔掉网线，最长多久能发现？</summary>
+    <p>心跳每 30 秒一次，最长约 60 秒：第一次心跳发 Ping 并标记，第二次发现没回 Pong 就断开。</p>
+  </details>
+  <details class="quiz"><summary>Python 版的 heartbeat 里为什么要写 <code>list(self._conns.values())</code>？</summary>
+    <p>循环里会调用 <code>_drop</code> 和 <code>_send_frame</code>，后者在发送缓冲区爆掉时也会 drop 连接。只要遍历过程中有任何代码可能增删字典，就要遍历拷贝，否则可能抛 <code>RuntimeError</code>。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch10" data-num="10" data-title="游戏服务端的核心：tick 与同步" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 10 章</span>游戏服务端的核心：tick 与同步 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">游戏世界怎么在服务器上「动起来」，怎么让每个玩家看到的画面基本一致。原理和语言无关；Python 版要多算一笔账：每一帧的计算时间够不够。</p>
+
+  <h3>10.1 游戏循环和 tick</h3>
+  <p>游戏服务器按固定间隔推进世界，每推进一次叫一个 tick。你的项目每秒 20 次（50 毫秒）。移动写成 <code>位置 += 速度 × dt</code>，速度就和 tick 频率无关。</p>
+  <pre><span class="fname">room.py（Python 版，对应 room.cpp:640）</span><code class="py">def tick(self, dt: float, now: float) -&gt; None:
+    self._step_bullets(dt, now)      # 推进所有子弹，检查是否打中人
+    self._process_respawns(now)      # 处理复活
+    self._broadcast_positions()      # 把这一轮移动过的玩家和怪物的位置发给所有人</code></pre>
+  <div class="box analogy"><div class="box-title">刷题对照</div>
+    <p>一道「实时模拟题」：每一步按规则更新所有对象。区别是输入在模拟过程中陆续通过网络到达。</p>
+  </div>
+  <div class="box danger"><div class="box-title">Python 特有：tick 本身会不会超时</div>
+    <p>C++ 版一帧的计算通常只要零点几毫秒。Python 慢几十倍，一个闯关房间每帧光怪物寻路的 BFS 就要 2～4 毫秒（服务端导读 Python 版第 9.5 节实测），房间一多，一帧的计算时间可能超过 50 毫秒的预算，游戏就会整体变慢。所以 Python 服务端要<strong>监控每帧耗时</strong>：</p>
+    <pre><code class="py">t0 = time.perf_counter()
+game.tick(TICK, now)
+cost = time.perf_counter() - t0
+if cost &gt; TICK * 0.5:                                   # 超过预算的一半就报警
+    log.warning("tick 用了 %.1f ms", cost * 1000)</code></pre>
+    <p>真的不够时：先用 <code>cProfile</code> 找到热点函数优化，再考虑多进程分摊房间（第 11 章）。</p>
+  </div>
+
+  <h3>10.2 服务器权威</h3>
+  <div class="box key"><div class="box-title">一定要记住：永远不要相信客户端</div>
+    <p>客户端只上报<strong>意图</strong>（「我朝这个方向开了一枪」），服务端负责<strong>计算结果</strong>。关键数据只能由服务端修改。</p>
+  </div>
+  <div class="box project"><div class="box-title">对照你的项目</div>
+    <p>攻击、子弹、伤害、怪物 AI 完全由服务端计算，还会检查冷却（<a class="src-link" data-src="server/src/game/room.cpp:154"></a>）；玩家移动由客户端计算后上报，服务端只做边界限制（<a class="src-link" data-src="server/src/game/room.cpp:142"></a>）。练习：用 Python 写一个 <code>move</code>，检查两次上报之间的距离是否超过「最大速度 × 时间 × 1.5」。</p>
+  </div>
+
+  <h3>10.3 状态同步和帧同步</h3>
+  <table>
+    <tr><th></th><th>状态同步</th><th>帧同步（锁步）</th></tr>
+    <tr><td>谁计算逻辑</td><td><strong>服务端</strong></td><td><strong>每个客户端各自算</strong>，服务端只转发操作</td></tr>
+    <tr><td>服务端发什么</td><td>结果</td><td>所有人的操作</td></tr>
+    <tr><td>前提</td><td>无</td><td>所有客户端计算<strong>完全一致</strong>（连浮点误差都要一样）</td></tr>
+    <tr><td>反作弊 / 断线重连</td><td>好 / 简单</td><td>差 / 麻烦</td></tr>
+    <tr><td>典型游戏</td><td>MMO、大多数射击游戏、你的项目</td><td>RTS、部分 MOBA、格斗</td></tr>
+  </table>
+  <p>帧同步要求的「完全一致」有多难，你的项目里就有一个小例子：地图由客户端和服务端各自生成，必须逐格一致。服务端导读 Python 版第 9.6 节实测了 Python、C++、JS 三种语言在整数溢出、浮点运算、字符串编码上的差别，可以当作这个话题的延伸阅读。</p>
+
+  <h3>10.4 延迟：网络游戏永远的敌人</h3>
+  <p>RTT（往返时间）同城 10～30 毫秒，跨省 30～80，跨国 150 以上。两个问题：别人的动作一跳一跳（解决：<strong>插值</strong>）；自己的操作慢半拍（解决：<strong>客户端预测</strong> + 和解）。开枪瞄准的是「过去的」敌人（解决：<strong>延迟补偿</strong>）。</p>
+  <div class="demo" id="demo-lag">
+    <div class="demo-title">延迟与插值演示</div>
+    <p style="margin:0 0 6px;font-size:14.5px">上面是服务端里真实的位置，下面两个是客户端看到的画面。拖动滑块，对比「收到就直接跳过去」和「插值」的效果。</p>
+    <div class="controls">
+      <label>网络延迟 <input type="range" id="lag-delay" min="0" max="400" value="100"> <span id="lag-delay-v" class="mono"></span></label>
+      <label>抖动 <input type="range" id="lag-jitter" min="0" max="150" value="40"> <span id="lag-jitter-v" class="mono"></span></label>
+      <label>发送频率 <input type="range" id="lag-rate" min="2" max="30" value="10"> <span id="lag-rate-v" class="mono"></span></label>
+      <label>丢包率 <input type="range" id="lag-loss" min="0" max="50" value="0"> <span id="lag-loss-v" class="mono"></span></label>
+    </div>
+    <canvas id="lag-canvas" width="900" height="330"></canvas>
+  </div>
+  <p>Python 写压力测试或网络模拟工具时，可以用 asyncio 很容易地模拟延迟：收到消息后 <code>await asyncio.sleep(延迟 + random.uniform(-抖动, 抖动))</code> 再转发，就是一个简单的「坏网络」代理。</p>
+
+  <h3>10.5 房间与 AOI</h3>
+  <ul>
+    <li><strong>房间</strong>：玩家分成互不相干的小组，独立 tick、独立广播。在 Python 里房间之间互不相干还有一个好处：可以按房间把负载分到多个进程（第 11 章）。</li>
+    <li><strong>AOI</strong>（兴趣区域）：大地图只同步附近的对象，常用九宫格。用 Python 实现时，格子到对象集合的映射就是一个 <code>dict[tuple[int, int], set[str]]</code>。</li>
+  </ul>
+
+  <div class="video" data-bv="BV1HN4y157Zq" data-title="GAMES104 第 18 讲：网络游戏的架构基础 (Part 2)" data-desc="讲网络游戏的同步：状态同步、帧同步、延迟、插值、预测，和语言无关。"></div>
+
+  <details class="quiz"><summary>为什么移动要写成 <code>x += speed * dt</code>？</summary>
+    <p>让移动速度和 tick 频率无关，某一帧延后了也不会走错距离。</p>
+  </details>
+  <details class="quiz"><summary>Python 服务端的 tick 一帧算了 80 毫秒，会发生什么？</summary>
+    <p>主循环跟不上 50 毫秒的节奏，游戏整体变慢，网络消息也要等这一帧算完才能处理，所有玩家都感觉卡。项目的主循环里有「落后太多就不追帧」的处理，避免越积越多，但根本办法是减少每帧的计算量或分摊到多个进程。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch11" data-num="11" data-title="并发：线程、GIL 与多进程" data-part="第一部分 · 必须掌握">
+  <h2><span class="ch">第 11 章</span>并发：线程、锁、GIL 与多进程 <span class="prio p3">★★★ 必须精通</span></h2>
+  <p class="lead">这是 Python 版和 C++ 版差别最大的一章。线程、锁、竞态的概念一样，但 Python 有一个 C++ 没有的东西：GIL。它决定了 Python 服务端的并发该怎么设计，也是 Python 面试的必考题。</p>
+
+  <h3>11.1 进程和线程</h3>
+  <div class="box analogy"><div class="box-title">生活比喻</div>
+    <p><strong>进程</strong>像一家餐厅，有自己的厨房和仓库（独立内存）；<strong>线程</strong>像餐厅里的厨师，共用厨房（共享内存），同时干活，但会抢同一个鸡蛋。</p>
+  </div>
+  <table>
+    <tr><th></th><th>进程（<code>multiprocessing</code>）</th><th>线程（<code>threading</code>）</th></tr>
+    <tr><td>内存</td><td>各自独立</td><td>共享</td></tr>
+    <tr><td>一个崩溃</td><td>不影响别的进程</td><td>整个进程一起崩溃</td></tr>
+    <tr><td>通信</td><td>队列、管道、socket</td><td>直接读写同一个变量（要加锁）</td></tr>
+    <tr><td><strong>Python 里能不能同时用多个 CPU 核</strong></td><td><strong>能</strong></td><td><strong>不能</strong>（标准的 CPython，因为 GIL）</td></tr>
+  </table>
+
+  <h3>11.2 GIL：Python 的全局解释器锁</h3>
+  <p>CPython（官方的 Python 解释器）有一把全局的锁，叫 <strong>GIL</strong>（Global Interpreter Lock）。<strong>任何时刻只有拿着 GIL 的那一个线程能执行 Python 代码</strong>。你开 8 个线程做计算，它们是轮流执行的，总共只用到一个 CPU 核，不会比单线程快（还会因为切换略慢一点）。</p>
+  <p>但 GIL 在<strong>等待 IO 时会被释放</strong>：一个线程在 <code>sock.recv()</code>、<code>time.sleep()</code>、读文件、等数据库返回时，会先放开 GIL，让其他线程运行。所以：</p>
+  <table>
+    <tr><th>任务类型</th><th>例子</th><th>多线程有没有用</th><th>该用什么</th></tr>
+    <tr><td><strong>IO 密集</strong>：大部分时间在等</td><td>等网络、等数据库、等文件</td><td>有用</td><td>asyncio（首选）或线程</td></tr>
+    <tr><td><strong>CPU 密集</strong>：大部分时间在算</td><td>游戏 tick、寻路、碰撞、JSON 编码</td><td><strong>没用</strong></td><td>多进程；或者把热点改用 C 扩展 / numpy</td></tr>
+  </table>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>Python 服务端的标准答案：<strong>一个进程内用单线程 + asyncio 处理网络和逻辑（和 C++ 项目一样不用加锁），要用满多个 CPU 核就开多个进程</strong>，每个进程负责一部分房间，进程之间用消息通信。</p>
+  </div>
+  <div class="box cpp"><div class="box-title">Python 小课堂：GIL 会消失吗（了解即可）</div>
+    <p>Python 3.13 开始提供一个实验性的「自由线程」版本（free-threaded build，PEP 703），可以不带 GIL 运行，多线程能真正并行。目前还是可选的、需要单独安装的版本，很多第三方库还在适配中。面试时能说出「3.13 有实验性的无 GIL 版本」是加分项，但写项目时仍按有 GIL 来设计。可以用 <code>sys._is_gil_enabled()</code>（3.13 新增）查看当前解释器有没有开 GIL。</p>
+  </div>
+
+  <h3>11.3 竞态条件：有 GIL 也会出错</h3>
+  <p>一个常见的误解：「有 GIL，同一时刻只有一个线程在跑，所以不用加锁」。<strong>错</strong>。GIL 保证的是解释器内部不出错，不保证你的代码逻辑正确。<code>count += 1</code> 在 Python 里也不是一步，用标准库 <code>dis</code> 模块看它编译出来的字节码（Python 3.13 实测）：</p>
+  <pre><code class="txt">LOAD_GLOBAL   count     ← 读
+LOAD_CONST    1
+BINARY_OP     +=        ← 加
+STORE_GLOBAL  count     ← 写</code></pre>
+  <p>线程切换可以发生在这些步骤之间。如果两个线程都在「读」之后、「写」之前被切走，就会丢失一次更新。</p>
+  <div class="demo" id="demo-race">
+    <div class="demo-title">竞态条件模拟器</div>
+    <p style="margin:0 0 6px;font-size:14.5px">你来扮演调度器，决定每一步让哪个线程执行。两个线程各让 count 加 1，理想结果是 2。试试能不能让结果变成 1？然后勾选「加锁」再试。</p>
+  </div>
+  <p>在真实的 Python 里试一下。下面的代码在读和写之间放了一个 <code>time.sleep(0)</code>，模拟真实代码里常见的「读出来、做点 IO（写日志、查数据库）、再写回去」：</p>
+  <pre><code class="py">import threading, time
+
+count = 0
+def add_one() -&gt; None:
+    global count
+    v = count          # 读
+    time.sleep(0)      # 让出 GIL（真实代码里可能是一次 IO、日志、数据库调用）
+    count = v + 1      # 写
+
+def worker(n: int) -&gt; None:
+    for _ in range(n):
+        add_one()
+
+threads = [threading.Thread(target=worker, args=(10_000,)) for _ in range(4)]
+for t in threads: t.start()
+for t in threads: t.join()
+print(count)           # 应该是 40000，实测是 10170</code></pre>
+  <p>四万次加一，最后只剩一万出头。这就是竞态条件，而且每次运行结果都不一样。</p>
+  <div class="box danger"><div class="box-title">更隐蔽的情况</div>
+    <p>如果把 <code>time.sleep(0)</code> 去掉，只写 <code>count += 1</code>，在这台电脑的 Python 3.13 上跑 4 个线程各 50 万次，结果是正确的 200 万。这是因为新版 CPython 只在特定的字节码位置切换线程，让这种简单写法「碰巧」不出错。<strong>但语言并不保证这一点</strong>，换个 Python 版本、换成无 GIL 版本、或者在读写之间加一行代码，bug 就出现了。不要依赖它。</p>
+  </div>
+
+  <h3>11.4 互斥锁：threading.Lock</h3>
+  <pre><code class="py">lock = threading.Lock()
+
+def worker_locked(n: int) -&gt; None:
+    for _ in range(n):
+        with lock:          # 进入 with 时加锁，离开时自动解锁（哪怕中间抛了异常）
+            add_one()
+# 同样 4 个线程各 1 万次，实测结果 40000，正确</code></pre>
+  <p><code>with lock:</code> 就是 C++ 的 <code>std::lock_guard</code>：加锁的范围和代码块绑定，不会忘记解锁。C++ 还有 <code>std::atomic</code>，Python 标准库没有原子整数，计数也用锁。</p>
+  <h4>死锁</h4>
+  <p>线程 1 拿着锁 A 等锁 B，线程 2 拿着锁 B 等锁 A，永远等下去。避免方法：所有线程按同样的顺序加锁；尽量不同时持有多把锁；加锁范围尽量小。和 C++ 完全一样。</p>
+
+  <h3>11.5 asyncio 里也有竞态</h3>
+  <p>asyncio 是单线程的，<strong>两个 <code>await</code> 之间的代码不会被打断</strong>，所以不需要线程锁。但「读、await、写」的模式仍然会出问题：</p>
+  <pre><code class="py">async def buy_item(player, item):
+    if player.gold &gt;= item.price:          # ① 检查：钱够
+        await db.log_purchase(player, item)  # ② await：在这里让出，别的协程可能也在买东西
+        player.gold -= item.price          # ③ 扣钱：这时 gold 可能已经被别的协程扣过了</code></pre>
+  <p>玩家快速点两次购买，两个协程都在 ① 看到钱够，都在 ② 让出，然后都在 ③ 扣钱，金币变成负数。解决：把「检查 + 修改」放在同一段没有 await 的代码里（先扣钱再写日志），或者用 <code>asyncio.Lock</code>。<strong>规律：每个 await 都是一个「别人可能改了状态」的点。</strong></p>
+
+  <h3>11.6 游戏服务端常见的并发模型（Python 版）</h3>
+  <table>
+    <tr><th>模型</th><th>Python 里怎么做</th><th>适合</th></tr>
+    <tr><td>单线程事件循环</td><td>selectors 手写，或 asyncio</td><td>中小规模，开发简单，<strong>首选</strong></td></tr>
+    <tr><td>事件循环 + 线程池做阻塞操作</td><td><code>await asyncio.to_thread(save_to_db, data)</code>，或 <code>concurrent.futures.ThreadPoolExecutor</code></td><td>要调用不支持 asyncio 的阻塞库（比如某些数据库驱动）</td></tr>
+    <tr><td>多进程，每个进程管一批房间</td><td><code>multiprocessing</code>，或干脆启动多个服务端进程，前面放网关分流</td><td>CPU 密集的游戏逻辑、要用满多核</td></tr>
+    <tr><td>网络线程 + 逻辑线程 + 消息队列</td><td><code>queue.Queue</code>（线程安全的队列）</td><td>C++ 服务端常见，但在 Python 里因为 GIL，收益有限</td></tr>
+  </table>
+  <div class="box key"><div class="box-title">一定要记住</div>
+    <p>线程之间传数据，用<strong>队列</strong>而不是共享变量：Python 的 <code>queue.Queue</code> 自带锁，一边 <code>put</code>、一边 <code>get</code>；asyncio 里用 <code>asyncio.Queue</code>；进程之间用 <code>multiprocessing.Queue</code>。锁只出现在队列里，其余代码都可以当成单线程来写。</p>
+  </div>
+
+  <details class="quiz"><summary>有 GIL，为什么 Python 多线程还需要加锁？</summary>
+    <p>GIL 只保证同一时刻只有一个线程执行字节码，不保证一段多步操作（读-改-写）不被打断。线程可以在任意两条字节码之间被切换，所以共享数据仍然会有竞态条件。</p>
+  </details>
+  <details class="quiz"><summary>游戏 tick 太慢，开 4 个线程分别算 4 个房间，能变快吗？</summary>
+    <p>在标准 CPython 里不能。tick 是纯计算（CPU 密集），GIL 让 4 个线程轮流执行，总共还是一个核。要变快得用多进程，或者优化/用 C 扩展重写热点代码。</p>
+  </details>
+  <details class="quiz"><summary>asyncio 是单线程的，为什么还会出现「金币扣成负数」？</summary>
+    <p>协程在 await 处会让出控制权。「检查」和「修改」之间如果有 await，别的协程就可能在这期间修改同一份数据。</p>
+  </details>
+</section>
+
+<section class="chapter" id="ch12" data-num="12" data-title="大略过一遍：其他服务端知识速览" data-part="第二部分 · 大略过一遍">
+  <h2><span class="ch">第 12 章</span>大略过一遍：其他服务端知识速览</h2>
+  <p class="lead">每个主题只讲：是什么、解决什么问题、Python 里用什么。</p>
+
+  <h3>12.1 要会用的 <span class="prio p2">★★ 要会用</span></h3>
+  <div class="cards">
+    <div class="card">
+      <h4>虚拟环境和依赖管理</h4>
+      <p>每个项目一套独立的第三方库，避免项目之间版本打架：</p>
+      <pre style="font-size:12.5px;margin:6px 0"><code class="txt">python -m venv .venv
+.venv\Scripts\activate
+pip install websockets</code></pre>
+      <p>依赖写进 <code>pyproject.toml</code>（或老式的 <code>requirements.txt</code>），别人拿到代码能一键装好。新工具 <strong>uv</strong> 做同样的事，速度快很多。</p>
+      <div class="when">C++ 项目里对应的是 build.bat 和链接参数。</div>
+    </div>
+    <div class="card">
+      <h4>调试</h4>
+      <p>VS Code 的 Python 调试器：打断点、看变量、单步执行，最常用。代码里写一行 <code>breakpoint()</code>，运行到那里会进入命令行调试器 pdb。</p>
+      <p>服务器卡住了想看它在干什么：<strong>py-spy</strong>（第三方）可以附加到正在运行的 Python 进程上，打印每个线程当前的调用栈，不用重启。</p>
+      <div class="when">Python 崩溃时打印的 traceback 就是 C++ 里 gdb 的 bt，从下往上读，最后一行是出错的位置。</div>
+    </div>
+    <div class="card">
+      <h4>性能分析</h4>
+      <p><code>python -m cProfile -s cumtime 程序.py</code>：标准库自带，列出每个函数花了多少时间。py-spy 还能生成<strong>火焰图</strong>。</p>
+      <div class="when">Python 比 C++ 更需要这个：先测量，找到真正慢的那 10% 代码，再优化。</div>
+    </div>
+    <div class="card">
+      <h4>日志：logging 模块</h4>
+      <pre style="font-size:12.5px;margin:6px 0"><code class="py">import logging
+logging.basicConfig(level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
+log.info("玩家 %s 加入", name)
+log.exception("出错了")   # 在 except 里用，自动带上调用栈</code></pre>
+      <div class="when">日志参数用 <code>%s</code> 占位而不是 f-string：日志级别不够时根本不会格式化字符串，省时间。</div>
+    </div>
+    <div class="card">
+      <h4>数据库</h4>
+      <p><strong>sqlite3</strong> 是标准库自带的嵌入式数据库，一个文件就是一个数据库，不用装服务，学 SQL 最方便：</p>
+      <pre style="font-size:12.5px;margin:6px 0"><code class="py">import sqlite3
+db = sqlite3.connect("game.db")
+db.execute("SELECT name, level FROM player WHERE id = ?", (1001,))</code></pre>
+      <p>注意 <code>?</code> 占位符：<strong>永远不要用字符串拼接 SQL</strong>，否则会被 SQL 注入。正式项目用 MySQL / PostgreSQL，Redis 用 <code>redis-py</code>（有 asyncio 版本）。</p>
+      <div class="when">你的项目把账号存在 JSON 文件里（accounts.cpp），用「先写临时文件再替换」防止写坏。Python 里对应 <code>os.replace(临时文件, 正式文件)</code>。</div>
+    </div>
+    <div class="card">
+      <h4>测试：pytest</h4>
+      <p>写一个 <code>test_xxx.py</code>，里面的 <code>test_</code> 开头的函数用 <code>assert</code> 检查结果，运行 <code>pytest</code> 自动找到并执行。</p>
+      <div class="when">Python 的很多错误要运行到那一行才暴露，测试比 C++ 更重要。协议解析这类代码，用第 6 章的「随机切碎再喂进去」做测试很有效。</div>
+    </div>
+    <div class="card">
+      <h4>类型检查：mypy / pyright</h4>
+      <p>读类型注解，在运行前找出拼错的名字、传错的类型。VS Code 的 Pylance 就是 pyright。</p>
+      <div class="when">相当于把 C++ 编译器的类型检查补回来。</div>
+    </div>
+    <div class="card">
+      <h4>Wireshark、Linux、Git</h4>
+      <p>和语言无关，见<a href="network-guide.html#ch12">原版第 12 章</a>。抓包时过滤 <code>tcp.port == 3001</code>，可以看到本文那些 Python 示例的每一个包。</p>
+    </div>
+  </div>
+
+  <h3>12.2 了解即可的 <span class="prio p1">★ 了解即可</span></h3>
+  <div class="cards">
+    <div class="card">
+      <h4>常用的第三方网络库</h4>
+      <ul>
+        <li><strong>websockets</strong>：WebSocket 服务端和客户端（第 8 章）</li>
+        <li><strong>FastAPI</strong> / <strong>aiohttp</strong>：asyncio 的 HTTP 框架，也支持 WebSocket</li>
+        <li><strong>uvloop</strong>：更快的 asyncio 事件循环（Linux / macOS），一行替换</li>
+        <li><strong>httpx</strong> / <strong>requests</strong>：HTTP 客户端</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>让 Python 变快</h4>
+      <ul>
+        <li><strong>numpy</strong>：数组运算在 C 里完成，网格类的计算（距离场、碰撞图）可以快很多</li>
+        <li><strong>Cython</strong> / C 扩展：把热点函数编译成 C</li>
+        <li><strong>PyPy</strong>：带 JIT 的 Python 解释器，纯 Python 代码常常快几倍</li>
+      </ul>
+      <div class="when">「C++ 写底层 + 脚本写逻辑」的游戏服务端架构，就是这个思路的极致。</div>
+    </div>
+    <div class="card">
+      <h4>分布式架构</h4>
+      <p>网关服、登录服、逻辑服、匹配服、DB 代理服。服务器之间也用 TCP 通信，用的还是第 4～6 章的知识。Python 里常配合 Redis、消息队列（RabbitMQ、Kafka）使用。</p>
+    </div>
+    <div class="card">
+      <h4>TLS 与 wss</h4>
+      <p>Python 有标准库 <code>ssl</code> 可以给 socket 加密，asyncio 和 websockets 都支持直接传 SSL 上下文。但常见做法和 C++ 一样：前面放 Nginx 负责加解密。</p>
+    </div>
+    <div class="card">
+      <h4>Protobuf、MessagePack</h4>
+      <p>二进制序列化，比 JSON 小、快。<code>pip install protobuf</code> / <code>msgpack</code>。</p>
+      <div class="when">再次提醒：不要用 pickle 处理网络数据（第 6 章）。</div>
+    </div>
+    <div class="card">
+      <h4>Docker 与部署</h4>
+      <p>Python 服务的部署通常是一个 Docker 镜像：基础镜像带好 Python，装依赖，复制代码。用 systemd 或 supervisor 保证进程挂了自动重启。</p>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="ch13" data-num="13" data-title="学习路线与面试自测" data-part="第二部分 · 大略过一遍">
+  <h2><span class="ch">第 13 章</span>学习路线与面试自测</h2>
+  <p class="lead">Python 版的好处是每一步都能在 Windows 上直接动手。</p>
+
+  <h3>13.1 推荐的学习路线</h3>
+  <table>
+    <tr><th style="width:90px">阶段</th><th>学什么、做什么</th><th>怎么检验</th></tr>
+    <tr><td>第 1 阶段</td><td>读完第 1～9 章，跑通每一段示例代码，玩一遍所有演示</td><td>能在纸上画出三次握手和 WebSocket 帧格式，解释粘包</td></tr>
+    <tr><td>第 2 阶段</td><td>自己写第 4 章的阻塞回声服务器，再改成第 5 章的 selectors 版本，再写 asyncio 版本</td><td>同时开 3 个客户端都能正常回声；客户端突然关掉，服务端不报错</td></tr>
+    <tr><td>第 3 阶段</td><td>在 asyncio 版本上加长度前缀协议，做一个多人聊天室</td><td>一个人发言所有人收到；用随机切碎的方式发数据，服务器不出错</td></tr>
+    <tr><td>第 4 阶段</td><td>手写一个 WebSocket 服务端（第 8 章），用浏览器控制台连上去</td><td>浏览器能收发消息；发一条 70KB 的消息，服务端用 1009 关闭</td></tr>
+    <tr><td>第 5 阶段</td><td>对照<a href="server-guide-python.html">服务端导读 Python 版</a>，用 Python 实现地图生成，和 C++ 服务端的 <code>--dump-map</code> 对拍</td><td>输出逐字节一致</td></tr>
+    <tr><td>第 6 阶段</td><td>系统学习计算机网络和操作系统；Python 方面读官方文档的 asyncio、socket 章节</td><td>刷面试题</td></tr>
+  </table>
+
+  <h3>13.2 动手练习</h3>
+  <ol>
+    <li><strong>端口和四元组</strong>：运行第 2 章的四元组代码，再开几个连接，观察客户端端口的变化。</li>
+    <li><strong>压测机器人</strong>：用 asyncio 写一个脚本，同时开 100 个 WebSocket 连接到你自己写的 Python 服务端（不要压别人的服务器），每个连接每秒发 20 条消息，看服务端每帧耗时（第 10 章的监控代码）。</li>
+    <li><strong>select 的上限</strong>：在 Windows 上用 selectors 版回声服务器，写个脚本开 600 个连接，看看会发生什么；换成 asyncio 版本再试。</li>
+    <li><strong>竞态</strong>：运行第 11 章的计数代码，去掉 <code>time.sleep(0)</code> 再试，然后加锁。</li>
+    <li><strong>抓包</strong>：用 Wireshark 抓你的 Python WebSocket 服务端，找到 101 响应，手动解析一个帧的前两个字节。</li>
+  </ol>
+
+  <h3>13.3 面试高频题自测</h3>
+  <p>网络部分（TCP/UDP、三次握手、TIME_WAIT、粘包、select/poll/epoll、WebSocket 握手、心跳、同步方式）和<a href="network-guide.html#ch13">原版第 13 章</a>一样，先去那里过一遍。下面是 Python 服务端岗位会额外问的：</p>
+  <details class="quiz"><summary>什么是 GIL？对多线程有什么影响？</summary>
+    <p>CPython 的全局解释器锁，同一时刻只有一个线程执行 Python 字节码。IO 等待时会释放，所以多线程适合 IO 密集任务；CPU 密集任务用多线程不会变快，要用多进程或 C 扩展。3.13 起有实验性的无 GIL 版本。（第 11 章）</p>
+  </details>
+  <details class="quiz"><summary>asyncio 和多线程的区别？什么时候用哪个？</summary>
+    <p>asyncio 是单线程的协作式调度，只在 await 处切换，不需要锁，单个连接的开销很小，适合大量并发连接；多线程由操作系统抢占式调度，任意位置都可能切换，需要锁，适合调用不支持 asyncio 的阻塞库。网络服务端首选 asyncio，遇到阻塞调用用 <code>asyncio.to_thread</code> 放到线程里。（第 5、11 章）</p>
+  </details>
+  <details class="quiz"><summary>在 async 函数里调用 time.sleep(1) 会怎样？</summary>
+    <p>整个事件循环被阻塞 1 秒，所有协程（所有连接）都卡住。要用 <code>await asyncio.sleep(1)</code>。（第 5 章）</p>
+  </details>
+  <details class="quiz"><summary>bytes 和 str 的区别？</summary>
+    <p>bytes 是字节序列，str 是 Unicode 字符序列，两者不能直接拼接，通过 encode / decode 按某种编码（通常 UTF-8）互相转换。网络收发的是 bytes，程序内部处理文字用 str。（第 1 章）</p>
+  </details>
+  <details class="quiz"><summary>Python 的参数传递是传值还是传引用？</summary>
+    <p>都不是，是「传对象引用」：函数拿到的是同一个对象。可变对象（list、dict、bytearray）在函数里修改，外面能看到；不可变对象（int、str、bytes、tuple）无法修改，对参数重新赋值只是让局部名字指向新对象。（第 1 章）</p>
+  </details>
+  <details class="quiz"><summary>默认参数 <code>def f(x=[])</code> 有什么问题？</summary>
+    <p>默认值只在定义函数时求值一次，所有调用共享同一个列表，上一次调用往里加的东西下一次还在。用 <code>None</code> 做默认值再在函数里新建，dataclass 里用 <code>field(default_factory=list)</code>。（第 1 章）</p>
+  </details>
+  <details class="quiz"><summary>Python 怎么管理内存？会内存泄漏吗？</summary>
+    <p>引用计数为主（计数为 0 立刻释放），加上周期性的循环垃圾回收处理循环引用。会泄漏：对象被不再需要的地方一直引用着（全局字典、缓存、断开的连接没从表里删掉），就永远不会被释放。socket、文件这类系统资源要用 <code>with</code> 或显式 <code>close()</code> 及时释放。</p>
+  </details>
+  <details class="quiz"><summary>is 和 == 的区别？</summary>
+    <p><code>is</code> 判断是不是同一个对象，<code>==</code> 判断值是否相等。和 None、枚举成员比较用 <code>is</code>；比较数字、字符串的值用 <code>==</code>。</p>
+  </details>
+  <details class="quiz"><summary>非阻塞 socket 上 recv 没数据会怎样？send 没发完呢？</summary>
+    <p>recv 抛 <code>BlockingIOError</code>；send 返回实际发出的字节数（可能小于给的长度），缓冲区完全满时抛 <code>BlockingIOError</code>。非阻塞模式不要用 sendall，因为出错时无法知道发了多少。（第 4、5 章）</p>
+  </details>
+  <details class="quiz"><summary>为什么不能用 pickle 处理客户端发来的数据？</summary>
+    <p>pickle 反序列化时可以执行任意代码，攻击者能构造数据在服务器上执行命令。不可信数据只能用 JSON、Protobuf 这类纯数据格式。（第 6 章）</p>
+  </details>
+  <details class="quiz"><summary>Python 写游戏服务端的主要瓶颈是什么？怎么解决？</summary>
+    <p>CPU 密集的游戏逻辑（tick、寻路、碰撞、序列化）运行慢，且 GIL 让一个进程只能用一个核。解决：先用 cProfile 找热点并优化算法；按房间拆到多个进程；热点代码用 numpy / Cython / C 扩展；或者采用「C++ 底层 + Python 写逻辑」的混合架构。（第 10、11 章）</p>
+  </details>
+</section>
+
+<section class="chapter" id="glossary" data-title="附录：术语速查表" data-part="附录">
+  <h2>附录：术语速查表（Python 补充）</h2>
+  <p class="lead">网络术语（TCP、UDP、四元组、粘包、epoll、帧、掩码……）见<a href="network-guide.html#glossary">原版附录</a>，这里只列 Python 版新出现的。</p>
+  <table class="vocab">
+    <tr><th>术语</th><th>一句话解释</th><th>章节</th></tr>
+    <tr><td>bytes / bytearray</td><td>不可变 / 可变的字节序列，取下标得到 0～255 的 int</td><td>1</td></tr>
+    <tr><td>str</td><td>Unicode 字符序列，和 bytes 之间用 encode / decode 转换</td><td>1</td></tr>
+    <tr><td>memoryview</td><td>不复制数据的字节视图，对应 C++ 的 string_view</td><td>1</td></tr>
+    <tr><td>int.from_bytes / to_bytes</td><td>字节和整数互转，要指定 "big" 或 "little"</td><td>1、6</td></tr>
+    <tr><td>struct</td><td>按格式字符串打包 / 解包二进制数据，<code>!</code> 表示网络字节序</td><td>1、6</td></tr>
+    <tr><td>dataclass</td><td>根据字段自动生成构造函数的类</td><td>1、9</td></tr>
+    <tr><td>default_factory</td><td>每个对象新建一个可变默认值，避免共享</td><td>1、9</td></tr>
+    <tr><td>with / 上下文管理器</td><td>离开代码块时自动清理资源，对应 C++ 的 RAII</td><td>1、11</td></tr>
+    <tr><td>OSError 及其子类</td><td>系统调用失败时抛出的异常</td><td>1、4</td></tr>
+    <tr><td>BlockingIOError</td><td>非阻塞操作「暂时做不了」，对应 EAGAIN / EWOULDBLOCK</td><td>5</td></tr>
+    <tr><td>ConnectionResetError</td><td>连接被对方 RST</td><td>3</td></tr>
+    <tr><td>create_server / create_connection</td><td>socket 模块的组合函数：建监听 socket / 建连接</td><td>4</td></tr>
+    <tr><td>send / sendall</td><td>发一部分并返回字节数 / 循环发完（只适合阻塞模式）</td><td>4</td></tr>
+    <tr><td>selectors</td><td>统一的 IO 多路复用接口，自动选 epoll / kqueue / select</td><td>5</td></tr>
+    <tr><td>asyncio</td><td>标准库里的事件循环框架</td><td>5</td></tr>
+    <tr><td>协程 async / await</td><td>能在 await 处暂停、之后恢复的函数</td><td>5</td></tr>
+    <tr><td>StreamReader / StreamWriter</td><td>asyncio 里一个连接的读端 / 写端</td><td>5、6</td></tr>
+    <tr><td>readexactly</td><td>一直等到读满 n 字节</td><td>6</td></tr>
+    <tr><td>pickle</td><td>Python 对象序列化，<strong>不能用于不可信数据</strong></td><td>6</td></tr>
+    <tr><td>websockets</td><td>最常用的 Python WebSocket 第三方库</td><td>8</td></tr>
+    <tr><td>time.monotonic</td><td>单调时钟，返回秒数，对应 C++ 的 steady_clock</td><td>9、10</td></tr>
+    <tr><td>GIL</td><td>全局解释器锁，同一时刻只有一个线程执行 Python 字节码</td><td>11</td></tr>
+    <tr><td>IO 密集 / CPU 密集</td><td>时间主要花在等待 / 计算上</td><td>11</td></tr>
+    <tr><td>threading.Lock</td><td>互斥锁，配合 with 使用</td><td>11</td></tr>
+    <tr><td>multiprocessing</td><td>多进程，能用满多个 CPU 核</td><td>11</td></tr>
+    <tr><td>queue.Queue / asyncio.Queue</td><td>线程安全队列 / 协程间的队列</td><td>11</td></tr>
+    <tr><td>venv / pip</td><td>虚拟环境 / 包管理器</td><td>12</td></tr>
+    <tr><td>cProfile / py-spy</td><td>性能分析工具</td><td>12</td></tr>
+  </table>
+</section>
+
+</main>
+</div>
+
+<script>
+/* ================= 通用：主题、目录、进度、代码高亮、源码链接、视频 ================= */
+(function () {
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('theme-btn');
+  const savedTheme = localStorage.getItem('ng-theme');
+  if (savedTheme) root.dataset.theme = savedTheme;
+  const syncThemeBtn = () => { themeBtn.textContent = root.dataset.theme === 'dark' ? '切换浅色' : '切换深色'; };
+  syncThemeBtn();
+  themeBtn.onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('ng-theme', root.dataset.theme);
+    syncThemeBtn();
+  };
+
+  // 目录
+  const chapters = [...document.querySelectorAll('section.chapter')];
+  const list = document.getElementById('toc-list');
+  let lastPart = null, ol = null;
+  const links = new Map();
+  for (const sec of chapters) {
+    if (sec.dataset.part && sec.dataset.part !== lastPart) {
+      lastPart = sec.dataset.part;
+      const p = document.createElement('div');
+      p.className = 'part'; p.textContent = lastPart;
+      list.appendChild(p);
+      ol = null;
+    }
+    if (!ol) { ol = document.createElement('ol'); list.appendChild(ol); }
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = '#' + sec.id;
+    a.innerHTML = '<span class="num"></span><span class="title"></span><span class="done-mark">✓</span>';
+    a.querySelector('.num').textContent = sec.dataset.num || '';
+    a.querySelector('.title').textContent = sec.dataset.title;
+    li.appendChild(a); ol.appendChild(li);
+    links.set(sec.id, a);
+  }
+
+  // 已读进度
+  const doneKey = 'ngpy-done';
+  const done = new Set(JSON.parse(localStorage.getItem(doneKey) || '[]'));
+  const counted = chapters.filter(s => s.dataset.num);
+  function renderProgress() {
+    for (const [id, a] of links) a.classList.toggle('done', done.has(id));
+    const n = counted.filter(s => done.has(s.id)).length;
+    document.getElementById('progress-bar').style.width = (100 * n / counted.length) + '%';
+    document.getElementById('progress-text').textContent = `已读 ${n} / ${counted.length} 章`;
+  }
+  for (const sec of counted) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'done-btn';
+    const sync = () => { b.classList.toggle('on', done.has(sec.id)); b.textContent = done.has(sec.id) ? '✓ 这一章我读完了' : '○ 这一章我读完了'; };
+    b.onclick = () => { done.has(sec.id) ? done.delete(sec.id) : done.add(sec.id); localStorage.setItem(doneKey, JSON.stringify([...done])); sync(); renderProgress(); };
+    sync(); sec.appendChild(b);
+  }
+  renderProgress();
+
+  // 当前章节高亮
+  const io = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      for (const a of links.values()) a.classList.remove('active');
+      links.get(e.target.id)?.classList.add('active');
+    }
+  }, { rootMargin: '0px 0px -70% 0px' });
+  chapters.forEach(s => io.observe(s));
+
+  // 代码高亮
+  const KW = new Set('if else while for do return break continue switch case default struct class public private protected virtual override const constexpr static inline auto using namespace new delete true false nullptr this enum template typename sizeof static_cast reinterpret_cast const_cast dynamic_cast explicit operator try catch throw void bool char short int long unsigned signed float double let var function async await of in typeof'.split(' '));
+  const TYPES = new Set('uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t socket_t pollfd_t pollfd string string_view vector unordered_map map unique_ptr shared_ptr ConnId Connection WebSocketServer WebSocketHandler GameServer sockaddr sockaddr_in sockaddr_in6 std chrono mutex lock_guard thread atomic Clock SOCKET'.split(' '));
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*#[a-z]+[^\n]*)|(\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)/gm;
+  function highlight(src) {
+    let out = '', last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      const t = esc(m[0]);
+      if (m[1]) out += `<span class="tk-com">${t}</span>`;
+      else if (m[2]) out += `<span class="tk-str">${t}</span>`;
+      else if (m[3]) out += `<span class="tk-pre">${t}</span>`;
+      else if (m[4]) out += `<span class="tk-num">${t}</span>`;
+      else if (KW.has(m[0])) out += `<span class="tk-kw">${t}</span>`;
+      else if (TYPES.has(m[0])) out += `<span class="tk-type">${t}</span>`;
+      else out += t;
+      last = re.lastIndex;
+    }
+    return out + esc(src.slice(last));
+  }
+  for (const code of document.querySelectorAll('pre > code.cpp, pre > code.js')) {
+    code.innerHTML = highlight(code.textContent);
+  }
+
+  // Python 代码高亮（Python 版新增）
+  const PY_KW = new Set('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case self super'.split(' '));
+  const PY_TYPES = new Set('int float str bytes bytearray memoryview bool list dict set tuple object len range isinstance print enumerate sorted sum min max next Exception ValueError TypeError OSError RuntimeError RecursionError BlockingIOError ConnectionError ConnectionResetError UnicodeDecodeError socket selectors asyncio threading time struct json hashlib base64 ipaddress sys logging sqlite3 Enum dataclass field Connection State StreamReader StreamWriter'.split(' '));
+  const pyRe = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|\b[rbfRBF]{1,2}"(?:\\.|[^"\\\n])*"|\b[rbfRBF]{1,2}'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*@[\w.]+)|(\b0[xXbBoO][0-9a-fA-F_]+\b|\b\d[\d_]*(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)/gm;
+  function highlightPy(src) {
+    let out = '', last = 0, m;
+    pyRe.lastIndex = 0;
+    while ((m = pyRe.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      const t = esc(m[0]);
+      if (m[1]) out += `<span class="tk-com">${t}</span>`;
+      else if (m[2]) out += `<span class="tk-str">${t}</span>`;
+      else if (m[3]) out += `<span class="tk-pre">${t}</span>`;
+      else if (m[4]) out += `<span class="tk-num">${t}</span>`;
+      else if (PY_KW.has(m[0])) out += `<span class="tk-kw">${t}</span>`;
+      else if (PY_TYPES.has(m[0])) out += `<span class="tk-type">${t}</span>`;
+      else out += t;
+      last = pyRe.lastIndex;
+    }
+    return out + esc(src.slice(last));
+  }
+  for (const code of document.querySelectorAll('pre > code.py')) {
+    code.innerHTML = highlightPy(code.textContent);
+  }
+
+  // 源码链接：<a class="src-link" data-src="server/src/net/websocket_server.cpp:86">
+  const href = location.href;
+  const docsIdx = href.lastIndexOf('/docs/');
+  const projectRoot = docsIdx >= 0 ? href.slice(0, docsIdx + 1) : '../';
+  for (const a of document.querySelectorAll('a.src-link[data-src]')) {
+    const [file, line] = a.dataset.src.split(':');
+    if (!a.textContent.trim()) a.textContent = a.dataset.src;
+    if (projectRoot.startsWith('file:///')) {
+      const abs = decodeURIComponent(projectRoot.slice('file:///'.length)) + file;
+      a.href = 'vscode://file/' + abs + (line ? ':' + line : '');
+      a.title = '在 VS Code 中打开';
+    } else {
+      a.href = projectRoot + file;
+    }
+  }
+
+  // B 站视频：点击后再加载播放器，避免一打开页面就加载十几个播放器
+  for (const v of document.querySelectorAll('.video[data-bv]')) {
+    const bv = v.dataset.bv;
+    const page = v.dataset.p || '1';
+    v.innerHTML = `
+      <div class="v-head">
+        <div class="v-icon">B站</div>
+        <div class="v-info"><div class="v-title"></div><div class="v-desc"></div></div>
+        <div class="v-actions">
+          <button type="button" class="v-load">在这里播放</button>
+          <a class="btn" target="_blank" rel="noopener" href="https://www.bilibili.com/video/${bv}/?p=${page}">去 B 站看</a>
+        </div>
+      </div>`;
+    v.querySelector('.v-title').textContent = v.dataset.title;
+    v.querySelector('.v-desc').textContent = v.dataset.desc || '';
+    const btn = v.querySelector('.v-load');
+    btn.onclick = () => {
+      if (v.querySelector('iframe')) { v.querySelector('iframe').remove(); btn.textContent = '在这里播放'; return; }
+      const f = document.createElement('iframe');
+      f.className = 'v-frame';
+      f.src = `https://player.bilibili.com/player.html?bvid=${bv}&p=${page}&autoplay=0&high_quality=1`;
+      f.allowFullscreen = true;
+      f.setAttribute('scrolling', 'no');
+      f.setAttribute('allow', 'fullscreen');
+      v.appendChild(f);
+      btn.textContent = '收起播放器';
+    };
+  }
+})();
+
+/* ================= 通用：时序图步进器 ================= */
+function makeSeqDemo(el, cfg) {
+  el.innerHTML = `
+    <div class="controls">
+      <button type="button" class="primary nx">下一步</button>
+      <button type="button" class="pv">上一步</button>
+      <button type="button" class="rs">重来</button>
+      <span class="muted cnt" style="font-size:13px"></span>
+    </div>
+    <div class="seq">
+      <div class="actor">${cfg.left}</div><div></div><div class="actor">${cfg.right}</div>
+      <div class="state sl"></div><div></div><div class="state sr"></div>
+    </div>
+    <div class="rows"></div>
+    <div class="explain"></div>`;
+  const rows = el.querySelector('.rows');
+  const ex = el.querySelector('.explain');
+  let i = 0;
+  function render() {
+    rows.innerHTML = '';
+    let sl = cfg.initLeft || '', sr = cfg.initRight || '';
+    for (let k = 0; k < i; k++) {
+      const s = cfg.steps[k];
+      if (s.ls !== undefined) sl = s.ls;
+      if (s.rs !== undefined) sr = s.rs;
+      if (!s.msg) continue;
+      const row = document.createElement('div');
+      row.className = 'seq';
+      row.innerHTML = `<div class="row ${k === i - 1 ? 'cur' : ''}"><div class="lane"></div><div class="msg ${s.dir === 'L' ? 'left' : 'right'} ${s.kind || ''}"><div class="lbl"></div><div class="line"></div></div><div class="lane"></div></div>`;
+      row.querySelector('.lbl').textContent = s.msg;
+      row.querySelector('.lbl').title = s.msg;
+      rows.appendChild(row);
+    }
+    el.querySelector('.sl').textContent = sl;
+    el.querySelector('.sr').textContent = sr;
+    ex.innerHTML = i === 0 ? (cfg.intro || '点「下一步」开始。') : cfg.steps[i - 1].text;
+    el.querySelector('.cnt').textContent = `${i} / ${cfg.steps.length}`;
+    el.querySelector('.nx').disabled = i >= cfg.steps.length;
+    el.querySelector('.pv').disabled = i <= 0;
+  }
+  el.querySelector('.nx').onclick = () => { if (i < cfg.steps.length) { i++; render(); } };
+  el.querySelector('.pv').onclick = () => { if (i > 0) { i--; render(); } };
+  el.querySelector('.rs').onclick = () => { i = 0; render(); };
+  render();
+}
+
+/* ================= SHA-1 / Base64（握手计算器用） ================= */
+function sha1Bytes(bytes) {
+  const ml = bytes.length * 8;
+  const withPad = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+  withPad.set(bytes); withPad[bytes.length] = 0x80;
+  const dv = new DataView(withPad.buffer);
+  dv.setUint32(withPad.length - 4, ml >>> 0); dv.setUint32(withPad.length - 8, Math.floor(ml / 2 ** 32));
+  let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+  const w = new Uint32Array(80);
+  const rotl = (x, n) => (x << n) | (x >>> (32 - n));
+  for (let off = 0; off < withPad.length; off += 64) {
+    for (let t = 0; t < 16; t++) w[t] = dv.getUint32(off + t * 4);
+    for (let t = 16; t < 80; t++) w[t] = rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let t = 0; t < 80; t++) {
+      let f, k;
+      if (t < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+      else if (t < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+      else if (t < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+      else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+      const tmp = (rotl(a, 5) + f + e + k + w[t]) >>> 0;
+      e = d; d = c; c = rotl(b, 30) >>> 0; b = a; a = tmp;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  const out = new Uint8Array(20); const odv = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4].forEach((h, i) => odv.setUint32(i * 4, h));
+  return out;
+}
+const toHex = (n, w = 2) => n.toString(16).toUpperCase().padStart(w, '0');
+const bytesToBase64 = bytes => btoa(String.fromCharCode(...bytes));
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const bin8 = v => { const s = (v & 0xFF).toString(2).padStart(8, '0'); return s.slice(0, 4) + ' ' + s.slice(4); };
+
+/* ---------- 第 1 章：位运算计算器 ---------- */
+(function () {
+  const out = $('bits-out');
+  if (!out) return;
+  function clamp(v, lo, hi) { v = Math.floor(Number(v) || 0); return Math.min(hi, Math.max(lo, v)); }
+  function render() {
+    const a = clamp($('bits-a').value, 0, 255), b = clamp($('bits-b').value, 0, 255), n = clamp($('bits-n').value, 0, 7);
+    const rows = [
+      ['a', a, ''],
+      ['b', b, ''],
+      ['a &amp; b', a & b, '两位都是 1 才是 1'],
+      ['a | b', a | b, '有一位是 1 就是 1'],
+      ['a ^ b', a ^ b, '两位不同才是 1'],
+      ['~a', (~a) & 0xFF, '每一位取反。注意 Python 里 ~a 等于 -a-1（负数），这里显示的是 ~a &amp; 0xFF'],
+      [`a &lt;&lt; ${n}`, (a << n) & 0xFF, (a << n) > 255 ? `完整结果是 ${a << n}，超出了 8 位。Python 的 int 不会自动截断，这里显示的是 (a &lt;&lt; n) &amp; 0xFF` : '左移 n 位 = 乘以 2 的 n 次方'],
+      [`a &gt;&gt; ${n}`, a >> n, '右移 n 位 = 除以 2 的 n 次方（向下取整）'],
+    ];
+    out.innerHTML = '<table><tr><th>表达式</th><th>二进制</th><th>十六进制</th><th>十进制</th><th>说明</th></tr>' +
+      rows.map(([k, v, note]) => `<tr><td class="mono">${k}</td><td class="mono">${bin8(v)}</td><td class="mono">0x${toHex(v)}</td><td class="mono">${v}</td><td style="font-size:13.5px">${note}</td></tr>`).join('') +
+      '</table>';
+  }
+  ['bits-a', 'bits-b', 'bits-n'].forEach(id => $(id).addEventListener('input', render));
+  render();
+})();
+
+/* ---------- 第 2 章：封装与拆封 ---------- */
+(function () {
+  const el = $('demo-encap');
+  if (!el) return;
+  const D = { t: '数据', s: '{"type":"move","x":12}', c: 'var(--seg-4)' };
+  const T = { t: 'TCP 头', s: '源端口 52811 → 目的端口 3000，序号…', c: 'var(--seg-2)' };
+  const I = { t: 'IP 头', s: '192.168.1.5 → 192.168.1.23', c: 'var(--seg-1)' };
+  const L = { t: '链路层头', s: '网卡地址 MAC', c: 'var(--seg-3)' };
+  const LT = { t: '尾', s: '校验', c: 'var(--seg-3)' };
+  const steps = [
+    { segs: [D], layer: 0, text: '<strong>发送方·应用层</strong>：游戏客户端要发一条移动消息。它只关心消息内容，不关心怎么送过去。' },
+    { segs: [T, D], layer: 1, text: '<strong>发送方·传输层（TCP）</strong>：在前面加上 TCP 头，写明<strong>端口号</strong>（交给对方的哪个程序）和<strong>序号</strong>（用来保证顺序和重传）。' },
+    { segs: [I, T, D], layer: 2, text: '<strong>发送方·网络层（IP）</strong>：再加上 IP 头，写明<strong>源 IP 和目的 IP</strong>。路由器只看这一层，决定往哪转发。' },
+    { segs: [L, I, T, D, LT], layer: 3, text: '<strong>发送方·链路层</strong>：最后加上链路层的头和尾（网卡地址、校验码），变成能在网线或 WiFi 上传的一帧。' },
+    { segs: [{ t: '0101100111010…', s: '电信号 / 无线电波', c: 'var(--surface-2)' }], layer: -1, text: '在网线、光纤、WiFi 上以电信号或电磁波的形式传输，中间可能经过很多个路由器。' },
+    { segs: [L, I, T, D, LT], layer: 3, text: '<strong>接收方·链路层</strong>：服务器的网卡收到这一帧，检查校验码没问题，拆掉链路层的头和尾，交给上一层。' },
+    { segs: [I, T, D], layer: 2, text: '<strong>接收方·网络层</strong>：确认目的 IP 是自己，拆掉 IP 头，交给 TCP。' },
+    { segs: [T, D], layer: 1, text: '<strong>接收方·传输层</strong>：TCP 按序号排好顺序、回复确认，再看<strong>目的端口 3000</strong>，把数据放进监听 3000 端口的那个程序的 socket 接收缓冲区。' },
+    { segs: [D], layer: 0, text: '<strong>接收方·应用层</strong>：荒野求生服务端调用 recv，拿到了这条消息。<strong>它完全不知道前面那几层发生了什么</strong>，这就是分层的好处。' },
+  ];
+  let i = 0;
+  const pk = el.querySelector('.packet'), ex = el.querySelector('.explain');
+  function render() {
+    const s = steps[i];
+    pk.innerHTML = s.segs.map(g => `<div class="seg" style="background:${g.c}"><strong>${escHtml(g.t)}</strong><small class="mono">${escHtml(g.s)}</small></div>`).join('');
+    el.querySelectorAll('.layers div').forEach(d => d.classList.toggle('on', Number(d.dataset.l) === s.layer));
+    ex.innerHTML = s.text;
+    el.querySelector('.cnt').textContent = `${i + 1} / ${steps.length}`;
+    el.querySelector('.nx').disabled = i >= steps.length - 1;
+    el.querySelector('.pv').disabled = i <= 0;
+  }
+  el.querySelector('.nx').onclick = () => { if (i < steps.length - 1) { i++; render(); } };
+  el.querySelector('.pv').onclick = () => { if (i > 0) { i--; render(); } };
+  el.querySelector('.rs').onclick = () => { i = 0; render(); };
+  render();
+})();
+
+/* ---------- 第 3 章：TCP 握手挥手 ---------- */
+(function () {
+  const el = $('demo-tcp');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '客户端', right: '服务端', initLeft: 'CLOSED', initRight: 'LISTEN',
+    intro: '服务端已经在监听（LISTEN），客户端还没连接（CLOSED）。两边方框下面的绿字是 TCP 连接的<strong>状态</strong>。点「下一步」开始。',
+    steps: [
+      { dir: 'R', msg: 'SYN  seq=100', ls: 'SYN_SENT', text: '<strong>第 1 次握手</strong>：客户端调用 <code>connect()</code>，发出 SYN（同步）包，随机选一个初始序号 100。意思是「我想和你建立连接，我的字节从 100 号开始编」。' },
+      { dir: 'L', msg: 'SYN+ACK  seq=300  ack=101', rs: 'SYN_RCVD', text: '<strong>第 2 次握手</strong>：服务端回复 SYN+ACK。ack=101 表示「你的 100 号我收到了，下一个想要 101」；同时自己也选一个初始序号 300。' },
+      { dir: 'R', msg: 'ACK  ack=301', ls: 'ESTABLISHED', rs: 'ESTABLISHED', text: '<strong>第 3 次握手</strong>：客户端回复 ACK，确认收到服务端的 300 号。双方都进入 ESTABLISHED（已建立）。此时客户端的 <code>connect()</code> 返回成功，服务端的 <code>accept()</code> 能取出这个新连接。' },
+      { dir: 'R', kind: 'data', msg: '数据 "hello"  seq=101（5 字节）', text: '客户端 <code>send("hello")</code>。这 5 个字节的序号是 101～105。' },
+      { dir: 'L', msg: 'ACK  ack=106', text: '服务端确认：「106 之前的都收到了」。如果客户端一直等不到这个确认，就会重发 "hello"（超时重传）。' },
+      { dir: 'L', kind: 'data', msg: '数据 "world"  seq=301（5 字节）', text: '服务端也可以发数据。TCP 是<strong>全双工</strong>的，两个方向互不影响。' },
+      { dir: 'R', msg: 'ACK  ack=306', text: '客户端确认收到。' },
+      { dir: 'R', kind: 'close', msg: 'FIN  seq=106', ls: 'FIN_WAIT_1', text: '<strong>第 1 次挥手</strong>：客户端调用 <code>close()</code>，发出 FIN：「我没有数据要发了」。' },
+      { dir: 'L', msg: 'ACK  ack=107', ls: 'FIN_WAIT_2', rs: 'CLOSE_WAIT', text: '<strong>第 2 次挥手</strong>：服务端确认。此时服务端的 <code>recv()</code> 会返回 0。但服务端可能还有数据没发完，所以先不发 FIN，进入 CLOSE_WAIT。' },
+      { dir: 'L', kind: 'close', msg: 'FIN  seq=306', rs: 'LAST_ACK', text: '<strong>第 3 次挥手</strong>：服务端处理完了，也调用 <code>close()</code>，发出自己的 FIN。' },
+      { dir: 'R', msg: 'ACK  ack=307', ls: 'TIME_WAIT', rs: 'CLOSED', text: '<strong>第 4 次挥手</strong>：客户端确认。服务端收到后彻底关闭。客户端（主动关闭方）进入 <strong>TIME_WAIT</strong>，还要再等一会。' },
+      { ls: 'CLOSED', text: '等待 2 倍的「报文最长存活时间」（通常共 1～4 分钟）后，客户端也彻底关闭。这样即使最后一个 ACK 丢了，服务端重发 FIN 时客户端也还能回应。' },
+    ],
+  });
+})();
+
+/* ---------- 第 4 章：Socket API 调用顺序 ---------- */
+(function () {
+  const el = $('demo-sockapi');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '客户端程序', right: '服务端程序', initLeft: '', initRight: '',
+    intro: '绿字表示程序当前调用到了哪个函数。为了简洁，动画里省略了 TCP 的 ACK 包。',
+    steps: [
+      { rs: 'socket() → 3', text: '服务端调用 <code>socket()</code>，操作系统创建一个 socket，返回号码牌 3（文件描述符）。' },
+      { rs: 'bind(3, 端口 3000)', text: '服务端调用 <code>bind()</code>，把 3 号 socket 绑定到 3000 端口。如果 3000 已经被别的程序占了，这一步会失败。' },
+      { rs: 'listen(3)', text: '调用 <code>listen()</code>，3 号 socket 变成<strong>监听 socket</strong>，操作系统开始替它接受连接请求。' },
+      { rs: 'accept(3) 等待中…', text: '调用 <code>accept()</code>。现在还没有客户端，在阻塞模式下程序会停在这里等。' },
+      { ls: 'socket() → 7', text: '客户端（比如浏览器）也创建一个 socket。客户端的 socket 不需要 bind，操作系统会自动分配一个临时端口（比如 52811）。' },
+      { dir: 'R', msg: 'SYN', ls: 'connect() 等待中…', text: '客户端调用 <code>connect(服务端IP, 3000)</code>，操作系统开始三次握手。' },
+      { dir: 'L', msg: 'SYN+ACK', text: '服务端的操作系统<strong>自动</strong>回复，服务端程序这时还什么都不知道。' },
+      { dir: 'R', msg: 'ACK', ls: 'connect() 返回成功', rs: 'accept() 返回 4', text: '握手完成。<strong>accept 返回了一个新的 socket：4 号</strong>，专门和这个客户端通信。3 号继续当迎宾员。' },
+      { dir: 'R', kind: 'data', msg: 'send(7, "hi")', rs: 'recv(4) 得到 "hi"', text: '客户端 send，服务端从 <strong>4 号</strong> socket recv 到数据（不是从 3 号）。' },
+      { dir: 'L', kind: 'data', msg: 'send(4, "hi")', ls: 'recv(7) 得到 "hi"', text: '回声服务器把数据原样发回。' },
+      { dir: 'R', kind: 'close', msg: 'close(7) → FIN', ls: 'close(7)', rs: 'recv(4) 返回 0', text: '客户端关闭连接。服务端的 recv 返回 <strong>0</strong>，这就是「对方关闭了」的信号。' },
+      { dir: 'L', kind: 'close', msg: 'close(4) → FIN', rs: 'close(4)，回去 accept(3)', text: '服务端也关闭 4 号 socket，然后回去在 3 号上 accept 下一个客户端。' },
+    ],
+  });
+})();
+
+/* ---------- 第 8 章：WebSocket 完整过程 ---------- */
+(function () {
+  const el = $('demo-wshs');
+  if (!el) return;
+  makeSeqDemo(el, {
+    left: '浏览器', right: '荒野求生服务端', initLeft: '', initRight: '',
+    intro: '绿字是 Python 版里 <code>Connection.state</code> 的值，或者浏览器端 WebSocket 的状态。',
+    steps: [
+      { dir: 'R', msg: 'TCP 三次握手', ls: 'CONNECTING', rs: '_accept_all() → HANDSHAKE', text: '<code>new WebSocket(url)</code> 先建立 TCP 连接。服务端的 <code>_accept_all()</code> 接受它，创建一个 Connection，状态是 <code>State.HANDSHAKE</code>。' },
+      { dir: 'R', msg: 'GET /ws  Upgrade: websocket  Sec-WebSocket-Key: …', text: '浏览器发出 HTTP 升级请求。服务端在 <code>_handle_handshake</code> 里等到 <code>\\r\\n\\r\\n</code> 出现，再逐行解析头部。' },
+      { dir: 'L', msg: '101 Switching Protocols  Sec-WebSocket-Accept: …', ls: 'OPEN', rs: 'OPEN → on_open()', text: '服务端算出 Accept 回复 101，状态切换为 <code>State.OPEN</code>，并调用 <code>self._handler.on_open(id)</code> 通知游戏层。浏览器验证 Accept 正确后触发 <code>ws.onopen</code>。' },
+      { dir: 'R', kind: 'data', msg: '文本帧（带掩码）{"type":"join",…}', text: '浏览器在 onopen 里发出 join 消息。服务端在 <code>_handle_frames</code> 里解析帧、解掩码、<code>decode("utf-8")</code>，调用 <code>on_message(id, text)</code>。' },
+      { dir: 'L', kind: 'data', msg: '文本帧 {"type":"welcome",…}', text: '游戏层调用 <code>ws.send(id, …)</code>，网络层用 <code>_send_frame</code> 包成帧发出（服务端的帧不带掩码）。' },
+      { dir: 'L', kind: 'data', msg: '文本帧 {"type":"positions",…}', text: '<strong>服务端主动推送</strong>：每个 tick 都把其他玩家的位置发过来，浏览器不需要先问。这是 HTTP 做不到的。' },
+      { dir: 'L', msg: 'Ping（控制帧）', rs: 'awaiting_pong = True', text: '30 秒一次的心跳：服务端发 Ping，并标记「在等回复」。' },
+      { dir: 'R', msg: 'Pong（控制帧）', rs: 'awaiting_pong = False', text: '浏览器自动回 Pong（不需要写任何 JS 代码），服务端收到后清除标记。' },
+      { dir: 'R', kind: 'close', msg: 'Close 帧（关闭码 1001：页面离开）', ls: 'CLOSING', text: '玩家关闭了网页，浏览器发出 Close 帧。' },
+      { dir: 'L', kind: 'close', msg: 'Close 帧（关闭码 1000）', rs: 'CLOSING → on_close()', text: '服务端 <code>_start_close</code> 回一个 Close 帧，状态变成 <code>State.CLOSING</code>，游戏层收到 <code>on_close</code>，把玩家移出房间、通知其他人。' },
+      { dir: 'R', kind: 'close', msg: 'TCP 四次挥手', ls: 'CLOSED', rs: 'DROPPED → 从 _conns 删除', text: '最后 TCP 连接关闭，服务端 <code>_drop</code> 先 unregister 再关闭 socket，<code>_remove_dropped</code> 把这个连接从字典里删掉。' },
+    ],
+  });
+})();
+
+/* ---------- 第 5 章：事件循环模拟器 ---------- */
+(function () {
+  const el = $('demo-loop');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <button type="button" class="primary" id="loop-run">暂停</button>
+      <button type="button" id="loop-new">新玩家连接</button>
+      <label><input type="checkbox" id="loop-auto"> 玩家自动随机发消息</label>
+    </div>
+    <div class="ev-grid">
+      <div>
+        <div class="zone-title">客户端连接（橙色 = 有数据待读，绿色 = 正在处理）</div>
+        <div class="clients" id="loop-clients"></div>
+      </div>
+      <div>
+        <div class="zone-title">服务端主循环（__main__.py）</div>
+        <div class="loop-box">
+          <div class="step" data-s="poll">① ws.poll(timeout) —— sel.select() 等网络事件</div>
+          <div class="step" data-s="handle">② accept 新连接 / _handle_readable 读数据</div>
+          <div class="step" data-s="tick">③ 到点了：game.tick() 推进游戏</div>
+        </div>
+        <div class="mono" id="loop-status" style="font-size:12.5px;margin-top:6px;color:var(--muted)"></div>
+      </div>
+    </div>
+    <div class="log" id="loop-log"></div>`);
+  const SLOW = 30;          // 1 毫秒模拟时间 = 30 毫秒真实时间
+  const TICK = 50;
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const clients = [{ id: 'A', q: 0 }, { id: 'B', q: 0 }, { id: 'C', q: 0 }];
+  let pendingAccept = 0, running = true, sim = 0, nextTick = TICK, ticks = 0, handling = null;
+  const logEl = $('loop-log');
+  function log(s) {
+    const d = document.createElement('div');
+    d.className = 'new';
+    d.innerHTML = `<span class="muted">[${String(Math.floor(sim)).padStart(5, ' ')}ms]</span> ${s}`;
+    logEl.appendChild(d);
+    while (logEl.children.length > 150) logEl.firstChild.remove();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setStep(s) { el.querySelectorAll('.loop-box .step').forEach(x => x.classList.toggle('on', x.dataset.s === s)); }
+  function renderClients() {
+    $('loop-clients').innerHTML = clients.map(c => `
+      <div class="client ${handling === c.id ? 'handling' : c.q > 0 ? 'ready' : ''}">
+        <div class="row1"><strong>玩家 ${c.id}</strong><button type="button" data-id="${c.id}">发消息</button></div>
+        <div class="muted" style="font-size:12.5px">接收缓冲区：${c.q ? c.q + ' 条消息' : '空'}</div>
+      </div>`).join('') + (pendingAccept ? `<div class="client ready"><strong>监听 socket</strong><div class="muted" style="font-size:12.5px">${pendingAccept} 个新连接等待 accept</div></div>` : '');
+    $('loop-clients').querySelectorAll('button').forEach(b => b.onclick = () => { clients.find(c => c.id === b.dataset.id).q++; renderClients(); });
+  }
+  function status(extra) {
+    $('loop-status').textContent = `模拟时间 ${Math.floor(sim)}ms · 距下次 tick ${Math.max(0, Math.ceil(nextTick - sim))}ms · 已 tick ${ticks} 次${extra ? ' · ' + extra : ''}`;
+  }
+  const anyReady = () => pendingAccept > 0 || clients.some(c => c.q > 0);
+  $('loop-run').onclick = () => { running = !running; $('loop-run').textContent = running ? '暂停' : '继续'; };
+  $('loop-new').onclick = () => {
+    if (clients.length + pendingAccept >= names.length) { log('（演示最多 6 个玩家）'); return; }
+    pendingAccept++; renderClients();
+  };
+  setInterval(() => {
+    if (!running || !$('loop-auto').checked || !clients.length) return;
+    if (Math.random() < 0.35) { clients[Math.floor(Math.random() * clients.length)].q++; renderClients(); }
+  }, 700);
+  let visible = false;
+  new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(el);
+  async function waitRunning() { while (!running || !visible) await sleep(150); }
+  async function loop() {
+    renderClients();
+    log('服务器启动，进入主循环');
+    while (true) {
+      await waitRunning();
+      setStep('poll');
+      const timeout = Math.max(0, Math.ceil(nextTick - sim));
+      log(`poll(${clients.length + 1} 个 socket, 超时 ${timeout}ms)：开始等待…`);
+      while (sim < nextTick && !anyReady()) {
+        await sleep(40); await waitRunning();
+        sim += 40 / SLOW; status('线程在休息，不占 CPU');
+      }
+      if (anyReady()) {
+        const ready = clients.filter(c => c.q > 0).map(c => c.id);
+        if (pendingAccept) ready.unshift('监听 socket');
+        log(`<strong>poll 立刻返回</strong>：${ready.join('、')} 可读`);
+        setStep('handle'); status();
+        await sleep(500); await waitRunning();
+        while (pendingAccept > 0) {
+          pendingAccept--;
+          const id = names.find(n => !clients.some(c => c.id === n));
+          clients.push({ id, q: 0 });
+          log(`_accept_all()：接受新连接，创建 Connection，玩家 ${id} 加入（新的 socket）`);
+          renderClients(); await sleep(450); await waitRunning();
+        }
+        for (const c of clients.filter(c => c.q > 0)) {
+          handling = c.id; renderClients();
+          const k = c.q, bytes = k * (20 + Math.floor(Math.random() * 15));
+          await sleep(550); await waitRunning();
+          c.q = 0;
+          log(`_handle_readable(${c.id})：recv 一直读到抛 BlockingIOError，共 ${bytes} 字节 → 解析出 ${k} 帧 → on_message × ${k}`);
+          handling = null; renderClients();
+        }
+      } else {
+        log('poll 超时返回：这段时间没有任何网络事件');
+      }
+      if (sim >= nextTick) {
+        setStep('tick');
+        ticks++;
+        log(`<strong>game.tick(dt = 0.05)</strong>：推进子弹和怪物，broadcastPositions() 把位置发给所有玩家`);
+        status();
+        await sleep(600); await waitRunning();
+        nextTick += TICK;
+      }
+    }
+  }
+  loop();
+})();
+
+/* ---------- 第 6 章：粘包演示 ---------- */
+(function () {
+  const el = $('demo-sticky');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <label><input type="radio" name="sticky-mode" value="raw" checked> 不处理边界（每次 recv 当成一条消息）</label>
+      <label><input type="radio" name="sticky-mode" value="len"> 长度前缀（先写 1 字节长度）</label>
+    </div>
+    <div class="controls" id="sticky-send"></div>
+    <div class="controls">
+      <button type="button" class="primary" id="sticky-recv">recv()</button>
+      <button type="button" id="sticky-recvall">一直 recv 到读完</button>
+      <button type="button" id="sticky-reset">清空重来</button>
+    </div>
+    <div class="zone-title">服务端操作系统里的接收缓冲区（TCP 收到的字节按顺序排在这里，看不出原来是分几次发的）</div>
+    <div class="stream" id="sticky-kbuf"></div>
+    <div class="zone-title">每次 recv() 实际读到的字节（数量随机）</div>
+    <div class="chunks" id="sticky-chunks"></div>
+    <div id="sticky-appbuf-wrap" style="display:none">
+      <div class="zone-title">程序自己的接收缓冲区 inbuf（数据不够一条完整消息时，先留在这里等）</div>
+      <div class="stream" id="sticky-appbuf"></div>
+    </div>
+    <div class="zone-title">程序认为收到的消息</div>
+    <div class="msgs-out" id="sticky-msgs"></div>
+    <div class="explain" id="sticky-explain"></div>`);
+  const words = ['hello', 'world', 'hi', 'move 3 4'];
+  const segs = ['var(--seg-1)', 'var(--seg-2)', 'var(--seg-3)', 'var(--seg-4)', 'var(--seg-5)', 'var(--seg-6)'];
+  let kbuf = [], appbuf = [], chunks = [], msgs = [], mid = 0, recvCount = 0;
+  const mode = () => el.querySelector('input[name=sticky-mode]:checked').value;
+  $('sticky-send').innerHTML = words.map((w, i) => `<button type="button" data-i="${i}">send("${w}")</button>`).join('');
+  const cell = b => `<span class="ch" style="background:${segs[b.m % segs.length]}${b.len ? ';outline:2px solid var(--text)' : ''}" title="${b.len ? '长度字节' : ''}">${b.len ? '[' + b.v + ']' : escHtml(b.v === ' ' ? '␣' : b.v)}</span>`;
+  function render() {
+    $('sticky-kbuf').innerHTML = kbuf.map(cell).join('') || '<span class="muted" style="font-size:13px">（空）</span>';
+    $('sticky-chunks').innerHTML = chunks.slice(-5).map(c => `<div class="chunk"><span class="tag">第 ${c.n} 次 recv</span><div class="stream" style="min-height:0;padding:3px">${c.bytes.map(cell).join('')}</div><span class="muted">${c.bytes.length} 字节</span></div>`).join('') || '<span class="muted" style="font-size:13px">还没有调用过 recv</span>';
+    $('sticky-appbuf-wrap').style.display = mode() === 'len' ? '' : 'none';
+    $('sticky-appbuf').innerHTML = appbuf.map(cell).join('') || '<span class="muted" style="font-size:13px">（空）</span>';
+    $('sticky-msgs').innerHTML = msgs.map(m => `<span style="${m.bad ? 'background:var(--red-soft);color:var(--red)' : ''}">${escHtml(m.t)}</span>`).join('') || '<span class="muted" style="font-size:13px">（还没有）</span>';
+  }
+  function explain(s) { $('sticky-explain').innerHTML = s; }
+  el.querySelectorAll('#sticky-send button').forEach(b => b.onclick = () => {
+    const w = words[b.dataset.i];
+    const m = mid++;
+    if (mode() === 'len') kbuf.push({ v: w.length, m, len: true });
+    for (const ch of w) kbuf.push({ v: ch, m });
+    explain(mode() === 'len'
+      ? `发送了 "${escHtml(w)}"：先写 1 个字节的长度 <strong>[${w.length}]</strong>（带黑框的格子），再写 ${w.length} 个字节的内容。`
+      : `发送了 "${escHtml(w)}"，${w.length} 个字节进入了对方的接收缓冲区，紧挨着前面的数据。多发几条再 recv 看看。`);
+    render();
+  });
+  function doRecv() {
+    if (!kbuf.length) { explain('接收缓冲区是空的。非阻塞模式下 recv 会抛 BlockingIOError；阻塞模式下会一直等。'); return false; }
+    const n = Math.min(kbuf.length, 1 + Math.floor(Math.random() * 9));
+    const bytes = kbuf.splice(0, n);
+    recvCount++;
+    chunks.push({ n: recvCount, bytes });
+    if (mode() === 'raw') {
+      const text = bytes.map(b => b.v).join('');
+      const whole = words.includes(text) && new Set(bytes.map(b => b.m)).size === 1;
+      msgs.push({ t: text, bad: !whole });
+      explain(whole
+        ? `这次碰巧读到了一条完整的消息 "${escHtml(text)}"。但这只是运气，多试几次就会出错。`
+        : `程序把 "${escHtml(text)}" 当成了一条消息，但它${new Set(bytes.map(b => b.m)).size > 1 ? '是<strong>好几条消息粘在一起</strong>（看颜色）' : '只是<strong>某条消息的一部分</strong>'}。这就是粘包 / 拆包。`);
+    } else {
+      appbuf.push(...bytes);
+      const got = [];
+      while (appbuf.length >= 1) {
+        const len = appbuf[0].v;
+        if (appbuf.length < 1 + len) break;
+        const body = appbuf.slice(1, 1 + len).map(b => b.v).join('');
+        appbuf.splice(0, 1 + len);
+        got.push(body);
+        msgs.push({ t: body });
+      }
+      let s = `读到 ${n} 字节，追加到 inbuf。`;
+      if (got.length) s += ` 解析出 ${got.length} 条完整消息：${got.map(g => '"' + escHtml(g) + '"').join('、')}。`;
+      if (appbuf.length) {
+        const need = appbuf.length >= 1 ? 1 + appbuf[0].v - appbuf.length : 1;
+        s += ` inbuf 里剩下 ${appbuf.length} 字节，${appbuf.length >= 1 ? `长度字节说这条消息有 ${appbuf[0].v} 字节，还差 ${need} 字节` : ''}，<strong>先留着，等下次 recv</strong>。`;
+      } else s += ' inbuf 正好清空了。';
+      explain(s);
+    }
+    render();
+    return true;
+  }
+  $('sticky-recv').onclick = doRecv;
+  $('sticky-recvall').onclick = () => { let k = 0; while (kbuf.length && k++ < 50) doRecv(); };
+  function reset() { kbuf = []; appbuf = []; chunks = []; msgs = []; mid = 0; recvCount = 0; explain('先点上面的 send 按钮发几条消息。'); render(); }
+  $('sticky-reset').onclick = reset;
+  el.querySelectorAll('input[name=sticky-mode]').forEach(r => r.onchange = reset);
+  reset();
+})();
+
+/* ---------- 第 6 章：字节序观察器 ---------- */
+(function () {
+  const out = $('endian-out');
+  if (!out) return;
+  function render() {
+    const w = Number(document.querySelector('input[name=endian-w]:checked').value);
+    const max = w === 2 ? 0xFFFF : 0xFFFFFFFF;
+    let n = Math.floor(Number($('endian-n').value) || 0);
+    let note = '';
+    if (n < 0) n = 0;
+    if (n > max) { note = `<p style="color:var(--red);font-size:13.5px">${n} 超出了 ${w * 8} 位整数的范围（最大 ${max}），这里只取低 ${w * 8} 位。</p>`; n = n % (max + 1); }
+    const bytes = [];
+    for (let i = w - 1; i >= 0; i--) bytes.push(Math.floor(n / 2 ** (8 * i)) & 0xFF);   // 大端：高位在前
+    const little = [...bytes].reverse();
+    // highIdx：最高位字节在 arr 里的下标，用不同颜色标出来
+    const cells = (arr, label, highIdx) => `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="min-width:200px;font-size:14px">${label}</span><div class="bytes">${arr.map((b, i) => `<div class="byte ${i === highIdx ? 'f1' : 'f2'}">${toHex(b)}<small>第 ${i} 字节${i === highIdx ? '·最高位' : ''}</small></div>`).join('')}</div></div>`;
+    const wrongVal = little.reduce((acc, b) => acc * 256 + b, 0);
+    const hx = arr => arr.map(b => '\\x' + toHex(b).toLowerCase()).join('');
+    const code = `n.to_bytes(${w}, "big")      # = b'${hx(bytes)}'  大端：高位在前\n` +
+      `n.to_bytes(${w}, "little")   # = b'${hx(little)}'  小端\n` +
+      `struct.pack("!${w === 2 ? 'H' : 'I'}", n)     # 和 "big" 一样，! 表示网络字节序\n` +
+      `int.from_bytes(b'${hx(bytes)}', "big")   # 读回来 = ${n}`;
+    out.innerHTML = note +
+      `<p class="mono" style="font-size:14px;margin:6px 0">十进制 ${n} = 十六进制 0x${toHex(n, w * 2)}</p>` +
+      cells(bytes, '<strong>大端（网络字节序）</strong>', 0) +
+      cells(little, '小端（你电脑内存里的样子）', w - 1) +
+      `<p style="font-size:14px">如果发送方按小端写、接收方按大端读，${n} 会被读成 <strong class="mono">${wrongVal}</strong>。${n === wrongVal ? '（这个数正好前后对称，看不出区别，换一个数试试）' : ''}</p>` +
+      `<pre style="margin:6px 0"><code># Python：变成字节的那一刻说明字节序\n${code}</code></pre>`;
+  }
+  $('endian-n').addEventListener('input', render);
+  document.querySelectorAll('input[name=endian-w]').forEach(r => r.addEventListener('change', render));
+  render();
+})();
+
+/* ---------- 第 8 章：握手计算器 ---------- */
+(function () {
+  const out = $('accept-out');
+  if (!out) return;
+  const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  function render() {
+    const key = $('accept-key').value.trim();
+    const joined = key + GUID;
+    const digest = sha1Bytes(new TextEncoder().encode(joined));
+    const accept = bytesToBase64(digest);
+    out.innerHTML =
+      `<div>① 拼接：<span style="background:var(--seg-2);padding:1px 3px;border-radius:3px">${escHtml(key)}</span><span style="background:var(--seg-1);padding:1px 3px;border-radius:3px">${GUID}</span></div>` +
+      `<div>② SHA-1（20 字节）：${[...digest].map(b => toHex(b)).join(' ')}</div>` +
+      `<div>③ Base64：<strong style="font-size:15px">${accept}</strong></div>` +
+      `<div class="muted">→ 服务端回复：Sec-WebSocket-Accept: ${accept}</div>`;
+  }
+  $('accept-key').addEventListener('input', render);
+  $('accept-rand').onclick = () => {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    $('accept-key').value = bytesToBase64(b);
+    render();
+  };
+  render();
+})();
+
+/* ---------- 第 8 章：帧编码器 ---------- */
+(function () {
+  const out = $('frame-out');
+  if (!out) return;
+  const MASK = [0x37, 0xFA, 0x21, 0x3D];
+  function bitsHtml(byte, groups) {
+    let s = '', pos = 7;
+    for (const [w, label, color] of groups) {
+      let bits = '';
+      for (let k = 0; k < w; k++, pos--) bits += `<span class="bit" style="background:${color}">${(byte >> pos) & 1}</span>`;
+      s += `<span class="bit-group"><span class="bits">${bits}</span><small>${label}</small></span>`;
+    }
+    return s;
+  }
+  function render() {
+    let text = $('frame-text').value;
+    if ($('frame-long').checked) text = text.repeat(10);
+    const c2s = document.querySelector('input[name=frame-dir]:checked').value === 'c2s';
+    const payload = [...new TextEncoder().encode(text)];
+    const n = payload.length;
+    const cells = [];
+    const b0 = 0x80 | 0x1;
+    const lenField = n < 126 ? n : n <= 0xFFFF ? 126 : 127;
+    const b1 = (c2s ? 0x80 : 0) | lenField;
+    cells.push({ v: b0, cls: 'f1', lbl: 'FIN+op' });
+    cells.push({ v: b1, cls: 'f2', lbl: 'MASK+len' });
+    if (lenField === 126) { cells.push({ v: (n >> 8) & 0xFF, cls: 'f3', lbl: '长度高' }); cells.push({ v: n & 0xFF, cls: 'f3', lbl: '长度低' }); }
+    if (lenField === 127) for (let i = 7; i >= 0; i--) cells.push({ v: Math.floor(n / 2 ** (8 * i)) & 0xFF, cls: 'f3', lbl: '长度' });
+    if (c2s) MASK.forEach((m, i) => cells.push({ v: m, cls: 'f5', lbl: 'key[' + i + ']' }));
+    const header = cells.length;
+    const SHOW = 32;
+    payload.forEach((b, i) => {
+      if (i >= SHOW) return;
+      const ch = b >= 32 && b < 127 ? String.fromCharCode(b) : '·';
+      cells.push({ v: c2s ? b ^ MASK[i % 4] : b, cls: 'f4', lbl: c2s ? `${escHtml(ch)}^k${i % 4}` : escHtml(ch) });
+    });
+    const total = header + n;
+    let html = `<div class="bytes">${cells.map(c => `<div class="byte ${c.cls}">${toHex(c.v)}<small>${c.lbl}</small></div>`).join('')}${n > SHOW ? `<div class="byte" style="align-self:center">… 还有 ${n - SHOW} 字节</div>` : ''}</div>`;
+    html += `<p style="font-size:14px;margin:4px 0">整帧共 <strong>${total}</strong> 字节 = 帧头 ${header} 字节（${2} 字节基本头${lenField === 126 ? ' + 2 字节扩展长度' : lenField === 127 ? ' + 8 字节扩展长度' : ''}${c2s ? ' + 4 字节掩码 key' : ''}）+ 内容 ${n} 字节${/[^\x00-\x7F]/.test(text) ? '（中文在 UTF-8 里每个字占 3 字节）' : ''}。</p>`;
+    html += `<div style="margin-top:8px"><strong style="font-size:14px">前两个字节拆开看：</strong></div>`;
+    html += `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+      <div>第 0 字节 0x${toHex(b0)}<br>${bitsHtml(b0, [[1, 'FIN', 'var(--seg-1)'], [3, 'RSV', 'var(--surface-2)'], [4, 'opcode', 'var(--seg-1)']])}</div>
+      <div>第 1 字节 0x${toHex(b1)}<br>${bitsHtml(b1, [[1, 'MASK', 'var(--seg-2)'], [7, 'payload len', 'var(--seg-2)']])}</div></div>`;
+    const lines = [
+      `fin    = bool(buf[0] &amp; 0x80)  → ${b0 & 0x80 ? 'True（最后一帧）' : 'False'}`,
+      `opcode = buf[0] &amp; 0x0F        → ${b0 & 0x0F}（文本帧）`,
+      `masked = bool(buf[1] &amp; 0x80)  → ${b1 & 0x80 ? 'True' : 'False'}${c2s ? '' : '（服务端发出的帧不带掩码）'}`,
+      `length = buf[1] &amp; 0x7F        → ${lenField}${lenField === 126 ? `，所以真正长度在 buf[2:4]：int.from_bytes(b'\\x${toHex((n >> 8) & 0xFF).toLowerCase()}\\x${toHex(n & 0xFF).toLowerCase()}', "big") = ${n}` : lenField === 127 ? `，所以真正长度在后面 8 字节 = ${n}` : '，就是内容长度'}`,
+    ];
+    if (c2s && n > 0) {
+      const b = payload[0];
+      lines.push(`解掩码 payload[0] = 0x${toHex(b ^ MASK[0])} ^ mask[0] 0x${toHex(MASK[0])} = 0x${toHex(b)}${b >= 32 && b < 127 ? `（'${escHtml(String.fromCharCode(b))}'）` : ''}`);
+    }
+    html += `<div style="margin-top:8px"><strong style="font-size:14px">Python 版 _handle_frames 里的解析结果：</strong></div><pre style="margin:4px 0"><code>${lines.join('\n')}</code></pre>`;
+    if (c2s) html += `<p class="muted" style="font-size:13px;margin:0">掩码 key 本来每帧随机生成，这里固定为 37 FA 21 3D 方便观察。内容格子下面的 <code>{^k0</code> 表示「原字符 { 和 key[0] 异或后的结果」，所以格子里的字节已经和原文不一样了，这就是掩码的效果。</p>`;
+    out.innerHTML = html;
+  }
+  $('frame-text').addEventListener('input', render);
+  $('frame-long').addEventListener('change', render);
+  document.querySelectorAll('input[name=frame-dir]').forEach(r => r.addEventListener('change', render));
+  render();
+})();
+
+/* ---------- 第 10 章：延迟与插值 ---------- */
+(function () {
+  const cv = $('lag-canvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, LANE = H / 3;
+  const ids = ['delay', 'jitter', 'rate', 'loss'];
+  const fmt = { delay: v => v + 'ms', jitter: v => '±' + v + 'ms', rate: v => v + ' 次/秒', loss: v => v + '%' };
+  const val = k => Number($('lag-' + k).value);
+  ids.forEach(k => { const f = () => { $('lag-' + k + '-v').textContent = fmt[k](val(k)); }; $('lag-' + k).addEventListener('input', f); f(); });
+  const pos = t => ({ x: W / 2 + (W / 2 - 150) * Math.sin(t * 0.0011), y: 0.5 + 0.32 * Math.sin(t * 0.0027) });
+  let inflight = [], received = [], lastSend = 0, visible = false, looping = false;
+  // 只在画布可见时运行动画；looping 防止快速滚进滚出时同时跑两个循环
+  new IntersectionObserver(es => {
+    visible = es[0].isIntersecting;
+    if (visible && !looping) { looping = true; requestAnimationFrame(frame); }
+  }).observe(cv);
+  function frame(now) {
+    if (!visible) { looping = false; return; }
+    const interval = 1000 / val('rate');
+    if (now - lastSend >= interval) {
+      lastSend = now;
+      if (Math.random() * 100 >= val('loss')) {
+        const p = pos(now);
+        const jitter = (Math.random() * 2 - 1) * val('jitter');
+        inflight.push({ t: now, x: p.x, y: p.y, arrive: now + Math.max(0, val('delay') + jitter) });
+      }
+    }
+    for (let i = inflight.length - 1; i >= 0; i--) {
+      if (inflight[i].arrive <= now) { received.push(inflight[i]); inflight.splice(i, 1); }
+    }
+    received.sort((a, b) => a.t - b.t);
+    while (received.length > 60) received.shift();
+
+    const css = getComputedStyle(document.documentElement);
+    const col = n => css.getPropertyValue(n).trim();
+    ctx.clearRect(0, 0, W, H);
+    const lanes = ['服务端（真实位置）', '客户端：收到就直接跳过去', '客户端：插值（故意晚一点显示）'];
+    ctx.font = '14px "Microsoft YaHei", sans-serif';
+    lanes.forEach((name, i) => {
+      if (i) { ctx.strokeStyle = col('--border'); ctx.beginPath(); ctx.moveTo(0, i * LANE); ctx.lineTo(W, i * LANE); ctx.stroke(); }
+      ctx.fillStyle = col('--muted'); ctx.fillText(name, 12, i * LANE + 20);
+    });
+    const dot = (p, lane, color, r = 13, alpha = 1) => {
+      ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.beginPath();
+      ctx.arc(p.x, lane * LANE + 24 + p.y * (LANE - 34), r, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    };
+    const truth = pos(now);
+    dot(truth, 0, col('--info'));
+    // 直接跳：用发送时间最新的那个快照
+    const latest = received[received.length - 1];
+    dot(truth, 1, col('--info'), 13, 0.15);
+    if (latest) dot(latest, 1, col('--warn'));
+    // 插值：渲染时间 = 现在 - (延迟 + 抖动 + 一个发送间隔)
+    const buffer = val('delay') + val('jitter') + interval;
+    const rt = now - buffer;
+    dot(truth, 2, col('--info'), 13, 0.15);
+    let shown = null;
+    for (let i = received.length - 1; i > 0; i--) {
+      const a = received[i - 1], b = received[i];
+      if (a.t <= rt && rt <= b.t) {
+        const k = (rt - a.t) / (b.t - a.t || 1);
+        shown = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+        break;
+      }
+    }
+    if (!shown && received.length) {
+      const older = received.filter(s => s.t <= rt);
+      shown = older.length ? older[older.length - 1] : received[0];
+    }
+    if (shown) dot(shown, 2, col('--accent'));
+    ctx.fillStyle = col('--muted');
+    ctx.font = '12.5px "Microsoft YaHei", sans-serif';
+    ctx.fillText(`浅色圆 = 真实位置。会一跳一跳，并且落后约 ${val('delay')}ms`, 12, 2 * LANE - 8);
+    ctx.fillText(`很平滑，代价是比真实位置晚约 ${Math.round(buffer)}ms`, 12, 3 * LANE - 8);
+    requestAnimationFrame(frame);
+  }
+})();
+
+/* ---------- 第 11 章：竞态条件 ---------- */
+(function () {
+  const el = $('demo-race');
+  if (!el) return;
+  el.insertAdjacentHTML('beforeend', `
+    <div class="controls">
+      <label><input type="checkbox" id="race-lock"> 加锁（threading.Lock）</label>
+      <button type="button" id="race-reset">重来</button>
+    </div>
+    <div class="race">
+      <div class="thread" id="race-A"></div>
+      <div class="memory"><div class="muted" style="font-size:13px">内存里的 count</div><div class="val" id="race-count">0</div><div id="race-lockst" class="muted" style="font-size:12.5px"></div></div>
+      <div class="thread" id="race-B"></div>
+    </div>
+    <div class="explain" id="race-explain"></div>`);
+  let st;
+  const progs = locked => locked
+    ? [['lock', 'lock.acquire()   # with lock: 的第一步'], ['read', 'LOAD_GLOBAL count   # 读'], ['add', 'BINARY_OP +=        # 加'], ['write', 'STORE_GLOBAL count  # 写'], ['unlock', 'lock.release()   # 离开 with 块']]
+    : [['read', 'LOAD_GLOBAL count   # 读'], ['add', 'BINARY_OP +=        # 加'], ['write', 'STORE_GLOBAL count  # 写']];
+  function reset() {
+    st = { count: 0, owner: null, A: { pc: 0, reg: '?' }, B: { pc: 0, reg: '?' }, prog: progs($('race-lock').checked) };
+    $('race-explain').innerHTML = '两个线程都要执行 <code>count += 1</code>，它被编译成了下面几条字节码（第 11.3 节）。点按钮决定让哪个线程走一步。<br>试试这个顺序：A 读 → B 读 → A 加 → B 加 → A 写 → B 写。';
+    render();
+  }
+  function render() {
+    for (const t of ['A', 'B']) {
+      const th = st[t];
+      $('race-' + t).innerHTML = `<strong>线程 ${t}</strong>` +
+        st.prog.map(([, code], i) => `<div class="ln ${i < th.pc ? 'done' : i === th.pc ? 'pc' : ''}">${escHtml(code)}</div>`).join('') +
+        `<div class="reg">栈上的临时值 = ${th.reg}</div>` +
+        `<div style="margin-top:6px"><button type="button" data-t="${t}" ${th.pc >= st.prog.length ? 'disabled' : ''}>线程 ${t} 走一步</button></div>`;
+      $('race-' + t).querySelector('button').onclick = () => step(t);
+    }
+    $('race-count').textContent = st.count;
+    $('race-lockst').textContent = st.prog[0][0] === 'lock' ? (st.owner ? `锁被线程 ${st.owner} 持有` : '锁空闲') : '';
+  }
+  function step(t) {
+    const th = st[t], other = t === 'A' ? 'B' : 'A';
+    const [op] = st.prog[th.pc];
+    let msg = '';
+    if (op === 'lock') {
+      if (st.owner && st.owner !== t) {
+        $('race-explain').innerHTML = `线程 ${t} 想加锁，但锁正被线程 ${st.owner} 持有，<strong>只能等待</strong>，这一步没有执行。让线程 ${st.owner} 先走完吧。`;
+        return;
+      }
+      st.owner = t; msg = `线程 ${t} 拿到了锁。在它解锁之前，线程 ${other} 无法进入。`;
+    } else if (op === 'read') { th.reg = st.count; msg = `线程 ${t} 从内存读到 count = ${st.count}，放到自己的求值栈上。`; }
+    else if (op === 'add') { th.reg = th.reg + 1; msg = `线程 ${t} 在<strong>自己栈上的临时值</strong>上加 1，得到 ${th.reg}。内存里的 count 还没变。`; }
+    else if (op === 'write') { st.count = th.reg; msg = `线程 ${t} 把 ${th.reg} 写回内存，count = ${st.count}。`; }
+    else if (op === 'unlock') { st.owner = null; msg = `线程 ${t} 解锁了。`; }
+    th.pc++;
+    if (st.A.pc >= st.prog.length && st.B.pc >= st.prog.length) {
+      msg += st.count === 2
+        ? '<br><strong>两个线程都执行完了，count = 2，结果正确。</strong>'
+        : '<br><strong style="color:var(--red)">两个线程都执行完了，count 却等于 1！</strong> 两个线程读到的都是 0，各自加 1 得到 1，再先后写回 1，有一次更新丢失了。这就是竞态条件。勾选「加锁」再试试。';
+    }
+    $('race-explain').innerHTML = msg;
+    render();
+  }
+  $('race-reset').onclick = reset;
+  $('race-lock').onchange = reset;
+  reset();
+})();
+</script>
+</body>
+</html>

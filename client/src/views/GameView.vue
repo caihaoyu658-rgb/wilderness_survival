@@ -1,0 +1,1661 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import type Phaser from 'phaser'
+import type { ArenaState, CampAction, CampKey, CampaignState, GameMode, Team, TeamScores } from '../../../shared/protocol'
+import { ROLE_STATS } from '../../../shared/rules'
+import { createGame } from '@/game'
+import { trialHint } from '@/game/trials'
+import { createVirtualInput, prefersTouchControls } from '@/game/input'
+import { attackKind, attackLabel, roleInfo } from '@/game/roles'
+import type { ActionSlot, BossStatus, HudStats, PartyMember, RewardInfo, SelfStatus } from '@/game/scenes/MainScene'
+import { ALLY_CSS, TEAM_CSS, TEAM_NAMES } from '@/game/teams'
+import { GameClient, JoinRejectedError } from '@/net/GameClient'
+import { getCurrentUser } from '@/services/auth'
+import { loadProfile } from '@/services/profile'
+import AppIcon from '@/components/AppIcon.vue'
+import AvatarImage from '@/components/AvatarImage.vue'
+import ForestBackdrop from '@/components/ForestBackdrop.vue'
+import TouchControls from '@/components/TouchControls.vue'
+import CampaignCamp from '@/components/CampaignCamp.vue'
+import ActionBar from '@/components/ActionBar.vue'
+import SiegeView from './SiegeView.vue'
+
+type Status = 'connecting' | 'playing' | 'error'
+
+interface Toast {
+  id: number
+  text: string
+}
+
+/** 闯关阶段的提示横幅 */
+interface Banner {
+  tone: 'info' | 'good' | 'bad'
+  title: string
+  desc: string
+  count: string
+}
+
+const TOAST_DURATION = 3000
+const MAX_TOASTS = 4
+
+const router = useRouter()
+const route = useRoute()
+const playerName = getCurrentUser()?.username ?? '玩家'
+const profile = loadProfile()
+/** 闯关模式：大厅里选择要加入的小队；不带表示新建一支 */
+const partyId = typeof route.query.party === 'string' ? route.query.party : undefined
+const touchMode = prefersTouchControls()
+const virtualInput = createVirtualInput()
+const role = roleInfo(profile.role)
+const attackIcon = attackKind(profile.role)
+const attackText = attackLabel(profile.role)
+
+const container = ref<HTMLDivElement>()
+const status = ref<Status>('connecting')
+const errorMsg = ref('')
+/** 被服务端拒绝加入（如英雄未解锁、小队已满）时为 true，此时重连没有意义，只提供返回大厅 */
+const rejected = ref(false)
+const mode = ref<GameMode>(profile.mode)
+/** 团队对战中的队伍；闯关模式为 null */
+const selfTeam = ref<Team | null>(null)
+const arena = ref<ArenaState>()
+const scores = ref<TeamScores>({ red: 0, blue: 0 })
+const stats = ref<HudStats>({ tileX: 0, tileY: 0, online: 1, kills: 0 })
+const selfHp = ref<SelfStatus>({ hp: ROLE_STATS[profile.role].maxHp, maxHp: ROLE_STATS[profile.role].maxHp })
+const party = ref<PartyMember[]>([])
+/** 出战栏（技能栏），由场景通知冷却和道具数量 */
+const actions = ref<ActionSlot[]>([])
+/** 账号的金币、钻石，以及这次进游戏以来赚到的 */
+const wallet = ref({ gold: 0, diamonds: 0 })
+const earned = ref({ gold: 0, diamonds: 0 })
+const campaign = ref<CampaignState | null>(null)
+const run = computed(() => campaign.value?.runs?.find(p => p.name === playerName))
+const inCamp = computed(() => {
+  const c = campaign.value
+  return c?.phase === 'cleared' && c.level < c.levelCount && !!run.value
+})
+function command(action: CampAction, key?: CampKey) {
+  if (!inCamp.value || !campaign.value || !run.value) return
+  client?.send({ type:'camp', action, key, epoch:campaign.value.epoch, revision:run.value.revision })
+}
+const arrivals = ref<string[]>([])
+let warningTimer: number | undefined
+function clearWarning() {
+  window.clearTimeout(warningTimer)
+  arrivals.value = []
+}
+function announceBoss(name: string) {
+  arrivals.value.push(name)
+  window.clearTimeout(warningTimer)
+  warningTimer = window.setTimeout(clearWarning, 3000)
+}
+
+const boss = ref<BossStatus | null>(null)
+const toasts = ref<Toast[]>([])
+const pressed = reactive(new Set<string>())
+/** 被击败时显示的信息，null 表示存活。endsAt 是预计复活的时刻（本地时钟），rescue 是被队友救援的进度 0 ~ 1 */
+const death = ref<{ killer: string; endsAt: number; rescue: number } | null>(null)
+/** 闯关阶段倒计时：结束时刻（本地时钟）和当前时刻 */
+const phaseEndsAt = ref(0)
+const now = ref(Date.now())
+const trialEndsAt = ref(0)
+let selfId = ''
+const objectiveText = computed(() => {
+  const c = campaign.value
+  if (c?.phase !== 'fighting' || !c.trial) return ''
+  return trialHint(c.trial, Math.max(0,trialEndsAt.value-now.value), selfId)
+})
+
+let game: Phaser.Game | null = null
+let client: GameClient | null = null
+let disposed = false
+let toastId = 0
+let clockTimer: ReturnType<typeof setInterval> | undefined
+
+const ringColor = computed(() => (selfTeam.value ? TEAM_CSS[selfTeam.value] : ALLY_CSS))
+const hpRatio = computed(() => (selfHp.value.maxHp > 0 ? selfHp.value.hp / selfHp.value.maxHp : 0))
+const hpColor = computed(() => (hpRatio.value > 0.6 ? '#7fd45a' : hpRatio.value > 0.3 ? '#f2c14e' : '#f0604f'))
+const teammates = computed(() => party.value.filter((m) => !m.self))
+const ranking = computed(() => [...party.value].sort((a, b) => b.kills - a.kills))
+const phaseLeft = computed(() => Math.max(0, Math.ceil((phaseEndsAt.value - now.value) / 1000)))
+/** 复活倒计时停在 1，等服务端的复活消息再关闭 */
+const deathLeft = computed(() => (death.value ? Math.max(1, Math.ceil((death.value.endsAt - now.value) / 1000)) : 0))
+
+/** 队伍列表里倒下的队友：正在被救就显示救援进度，否则显示复活倒计时 */
+function downText(m: PartyMember): string {
+  if (m.rescue) return `救援 ${Math.round(m.rescue * 100)}%`
+  if (m.respawnAt) return `${Math.max(1, Math.ceil((m.respawnAt - now.value) / 1000))} 秒`
+  return '倒下'
+}
+
+const banner = computed<Banner | null>(() => {
+  const c = campaign.value
+  if (!c || inCamp.value) return null
+  const s = phaseLeft.value
+  switch (c.phase) {
+    case 'intro':
+      return { tone: 'info', title: `第 ${c.level} 关 · ${c.levelName}`, desc: c.levelDesc, count: `${s} 秒后怪物出现` }
+    case 'break':
+      return { tone: 'info', title: `第 ${c.wave + 1} 波`, desc: `第 ${c.wave} 波已清除，抓紧时间调整位置`, count: `${s} 秒后出现` }
+    case 'cleared':
+      return {
+        tone: 'good',
+        title: '关卡完成',
+        desc: c.level < c.levelCount ? `准备进入第 ${c.level + 1} 关` : '最后一关已经完成',
+        count: `${s} 秒后继续`,
+      }
+    case 'failed': {
+      const crystalLost = !!c.objective && c.objective.hp <= 0
+      return {
+        tone: 'bad',
+        title: crystalLost ? '水晶被摧毁' : '队伍全灭',
+        desc: crystalLost ? '别让怪物靠近水晶，再来一次' : '别灰心，再来一次',
+        count: `${s} 秒后重新挑战第 ${c.level} 关`,
+      }
+    }
+    default:
+      return null
+  }
+})
+
+async function start() {
+  status.value = 'connecting'
+  try {
+    const { client: c, welcome } = await GameClient.connect({
+      token: getCurrentUser()?.token ?? '',
+      mode: profile.mode,
+      role: profile.role,
+      team: profile.mode === 'team' ? profile.team : undefined,
+      party: profile.mode !== 'team' ? partyId : undefined,
+    })
+    // 连接期间页面已被卸载，直接断开
+    if (disposed || !container.value) {
+      c.close()
+      return
+    }
+    client = c
+    client.onClose = () => {
+      teardown()
+      showError('与服务器的连接已断开')
+    }
+
+    mode.value = welcome.mode
+    selfId = welcome.selfId
+    arena.value = welcome.arena
+    const self = welcome.players.find((p) => p.id === welcome.selfId)
+    selfTeam.value = self?.team ?? null
+    if (self) selfHp.value = { hp: self.hp, maxHp: self.maxHp }
+    if (welcome.scores) scores.value = welcome.scores
+    wallet.value = { gold: welcome.loadout?.gold ?? 0, diamonds: welcome.loadout?.diamonds ?? 0 }
+
+    game = createGame(container.value, {
+      client,
+      welcome,
+      input: virtualInput,
+      touch: touchMode,
+      hooks: {
+        onStats: (s) => (stats.value = s),
+        onArena: (state) => (arena.value = state),
+        onScores: (s) => (scores.value = s),
+        onNotice: pushToast,
+        onBossArrival: announceBoss,
+        onDeath: showDeath,
+        onRespawnTimer: (ms) => {
+          if (death.value) death.value.endsAt = Date.now() + ms
+        },
+        onRescue: (progress) => {
+          if (death.value) death.value.rescue = progress
+        },
+        onRespawn: clearDeath,
+        onSelf: (s) => (selfHp.value = s),
+        onParty: (m) => (party.value = m),
+        onCampaign: setCampaign,
+        onBoss: (b) => (boss.value = b),
+        onActions: (slots) => (actions.value = slots),
+        onReward,
+      },
+    })
+    status.value = 'playing'
+  } catch (err) {
+    if (err instanceof JoinRejectedError) showError(err.message, true)
+    else showError('无法连接服务器，请确认服务端已启动')
+  }
+}
+
+function showError(msg: string, isRejected = false) {
+  errorMsg.value = msg
+  rejected.value = isRejected
+  status.value = 'error'
+}
+
+function teardown() {
+  game?.destroy(true)
+  game = null
+  client?.close()
+  client = null
+  toasts.value = []
+  campaign.value = null
+  boss.value = null
+  party.value = []
+  clearDeath()
+}
+
+function setCampaign(c: CampaignState) {
+  if (campaign.value?.epoch === c.epoch && c.phase === 'fighting') {
+    const next = c.runs?.find(p => p.name === playerName)
+    if (run.value?.tonic && next && !next.tonic) pushToast('月露药剂已自动回复生命')
+    if (run.value?.feather && next && !next.feather) pushToast('不死鸟之羽让你原地复活')
+  }
+  if (c.phase !== 'fighting') clearWarning()
+  campaign.value = c
+  if (c.trial) trialEndsAt.value = Date.now() + c.trial.left
+  // 服务端给的是"还剩多少毫秒"而不是结束时刻：两台电脑的时钟不一定对得上，
+  // 换算成本地时钟的结束时刻，之后用本地时钟倒数即可（误差只有消息在路上的那点延迟）
+  phaseEndsAt.value = Date.now() + c.phaseMs
+  // 全队倒下时由「队伍全灭」横幅接替个人的死亡提示
+  if (c.phase === 'failed' || c.phase === 'cleared' || c.phase === 'complete') clearDeath()
+}
+
+/** 获得奖励：更新余额；完成关卡这类有原因的奖励弹一条提示（击败一只怪的小奖励只在画面上飘字） */
+function onReward(r: RewardInfo) {
+  wallet.value = { gold: r.totalGold, diamonds: r.totalDiamonds }
+  earned.value = { gold: earned.value.gold + r.gold, diamonds: earned.value.diamonds + r.diamonds }
+  if (!r.reason) return
+  const parts = [r.gold > 0 ? `+${r.gold} 金币` : '', r.diamonds > 0 ? `+${r.diamonds} 钻石` : ''].filter(Boolean)
+  pushToast(`${r.reason}：${parts.join(' ')}`)
+}
+
+/** 点技能栏的格子：和按快捷键一样，交给场景处理 */
+function pressAction(index: number) {
+  const slot = actions.value[index]
+  if (!slot) return
+  if (slot.kind === 'item') virtualInput.itemTaps++
+  else virtualInput.skillTaps[index]++
+}
+
+function restartCampaign() {
+  client?.send({ type: 'restart' })
+}
+
+function formatTime(ms: number): string {
+  const s = Math.round(ms / 1000)
+  return `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
+}
+
+function showDeath(killer: string, respawnMs: number) {
+  // 服务端给的是"还要多久"，和阶段倒计时一样换算成本地时钟的结束时刻
+  death.value = { killer, endsAt: Date.now() + respawnMs, rescue: 0 }
+}
+
+function clearDeath() {
+  death.value = null
+}
+
+function pushToast(text: string) {
+  const id = ++toastId
+  toasts.value = [...toasts.value, { id, text }].slice(-MAX_TOASTS)
+  setTimeout(() => {
+    toasts.value = toasts.value.filter((t) => t.id !== id)
+  }, TOAST_DURATION)
+}
+
+// 记录按下的操作键，用于点亮按键提示
+const HINT_KEYS: Record<string, string> = {
+  KeyW: 'W',
+  KeyA: 'A',
+  KeyS: 'S',
+  KeyD: 'D',
+  Digit1: '1',
+  Numpad1: '1',
+}
+function onKeyDown(e: KeyboardEvent) {
+  const key = HINT_KEYS[e.code]
+  if (key) pressed.add(key)
+}
+function onKeyUp(e: KeyboardEvent) {
+  const key = HINT_KEYS[e.code]
+  if (key) pressed.delete(key)
+}
+function clearKeys() {
+  pressed.clear()
+}
+// 鼠标左键在游戏画面上按下时点亮提示（HUD 上的按钮会拦下点击，不算攻击）
+function onMouseDown(e: MouseEvent) {
+  if (e.button === 0 && e.target instanceof HTMLCanvasElement) pressed.add('mouse')
+}
+function onMouseUp(e: MouseEvent) {
+  if (e.button === 0) pressed.delete('mouse')
+}
+
+onMounted(() => {
+  if (profile.mode === 'siege') return
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('mousedown', onMouseDown)
+  window.addEventListener('mouseup', onMouseUp)
+  window.addEventListener('blur', clearKeys)
+  clockTimer = setInterval(() => (now.value = Date.now()), 250)
+  start()
+})
+
+onBeforeUnmount(() => {
+  clearWarning()
+  disposed = true
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('mousedown', onMouseDown)
+  window.removeEventListener('mouseup', onMouseUp)
+  window.removeEventListener('blur', clearKeys)
+  clearInterval(clockTimer)
+  teardown()
+})
+
+function backToLobby() {
+  router.replace({ name: 'lobby' })
+}
+</script>
+
+<template>
+  <SiegeView v-if="profile.mode === 'siege'" :party="partyId" :role="profile.role" />
+  <main v-else class="game-page" :class="{ camping: inCamp, touch: touchMode, campaign: mode === 'campaign', 'boss-on': !!boss || !!campaign?.objective }">
+    <div ref="container" class="game-container"></div>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <template v-if="status === 'playing'">
+      <div v-if="arrivals.length" class="boss-warning" role="alert">
+        <div><AppIcon name="skull" :size="22" /> 首领降临 <AppIcon name="skull" :size="22" /></div>
+        <strong>{{ arrivals.join('　✦　') }}</strong>
+      </div>
+      <CampaignCamp v-if="inCamp && campaign && run" :state="campaign" :run="run" @command="command" @exit="backToLobby" />
+      <section class="hud hud-player panel" aria-label="玩家信息">
+        <span class="avatar" :style="{ borderColor: ringColor }">
+          <AvatarImage :role="profile.role" :size="36" />
+        </span>
+        <div class="player-info">
+          <div class="player-name">
+            <span class="name-text">{{ playerName }}</span>
+            <span class="role-tag" :style="{ color: role.css, borderColor: role.css }">
+              <AppIcon :name="role.icon" :size="11" />{{ role.name }}
+            </span>
+            <span v-if="selfTeam && !arena" class="team-tag" :class="selfTeam">{{ TEAM_NAMES[selfTeam] }}</span>
+          </div>
+          <div class="hp-row" role="meter" :aria-valuenow="selfHp.hp" :aria-valuemax="selfHp.maxHp" aria-label="生命值">
+            <AppIcon name="heart" :size="12" class="hp-icon" />
+            <span class="hp-bar"><span class="hp-fill" :style="{ width: `${hpRatio * 100}%`, background: hpColor }"></span></span>
+            <span class="hp-text">{{ selfHp.hp }}/{{ selfHp.maxHp }}</span>
+          </div>
+          <div v-if="run" class="run-slots" aria-label="远征装备">
+            <span><AppIcon :name="run.useFocus ? 'wand' : 'swords'" :size="12" /> {{ run.useFocus ? '法典 '+run.focus : run.blade ? '焰刃 '+run.blade : '主手 —' }}</span>
+            <span><AppIcon :name="run.useWind ? 'wind' : 'shield'" :size="12" /> {{ run.useWind ? '风靴 '+run.wind : run.armor ? '石甲 '+run.armor : '防具 —' }}</span>
+            <AppIcon v-if="run.pulse" name="zap" :size="13" />
+            <AppIcon v-if="run.bloom" name="heart" :size="13" />
+            <AppIcon v-if="run.tonic" name="flask" :size="13" />
+            <AppIcon v-if="run.feather" name="ankh" :size="13" />
+          </div>
+          <div class="player-meta">
+            <span class="online"><i class="online-dot"></i>{{ mode === 'campaign' ? '小队' : '在线' }} {{ stats.online }}</span>
+            <span class="sep"></span>
+            <span>击败 <b class="kills">{{ stats.kills }}</b></span>
+            <span class="sep"></span>
+            <span class="money gold" title="金币"><AppIcon name="coin" :size="12" />{{ wallet.gold }}</span>
+            <span class="money diamond" title="钻石"><AppIcon name="gem" :size="12" />{{ wallet.diamonds }}</span>
+            <span class="sep coords-sep"></span>
+            <span class="coords">{{ stats.tileX }}, {{ stats.tileY }}</span>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="mode === 'campaign' && teammates.length" class="hud hud-party panel" aria-label="队友">
+        <div v-for="m in teammates" :key="m.id" class="member" :class="{ down: !m.alive }">
+          <AppIcon :name="roleInfo(m.role).icon" :size="13" :style="{ color: roleInfo(m.role).css }" />
+          <span class="member-name">{{ m.name }}</span>
+          <span v-if="m.alive" class="mini-bar"><span :style="{ width: `${(m.hp / m.maxHp) * 100}%` }"></span></span>
+          <span v-else class="member-down" :class="{ rescuing: m.rescue }">{{ downText(m) }}</span>
+        </div>
+      </section>
+
+      <template v-if="arena">
+        <section class="hud hud-score panel arena-score" aria-label="竞技比分">
+          <strong>{{ Math.floor(arena.seconds/60) }}:{{ String(arena.seconds%60).padStart(2,'0') }}</strong>
+          <small>{{ arena.target }} 分制</small>
+          <span v-for="p in arena.scores" :key="p.name" :style="{color: TEAM_CSS[p.team]}">
+            <b>{{ p.name === playerName ? '我' : p.name }}</b>{{ p.kills }}
+          </span>
+        </section>
+        <div v-if="arena.phase === 'countdown' || arena.phase === 'loading'" class="banner">
+          <p class="banner-title">{{ arena.scores.length === 3 ? "双溪渡口" : "星湖林地" }}</p>
+          <p class="banner-desc">独立计分 · 先得 {{ arena.target }} 分获胜</p>
+          <p class="banner-count">{{ arena.phase === 'loading' ? '等待玩家就绪…' : arena.seconds }}</p>
+        </div>
+        <div v-if="arena.phase === 'finished'" class="victory">
+          <div class="victory-card panel" role="dialog" aria-label="竞技结算">
+            <span class="trophy"><AppIcon name="trophy" :size="30" /></span>
+            <h2>{{ arena.winner ? (arena.winner === playerName ? '你赢了！' : arena.winner + ' 获胜') : '对局结束' }}</h2>
+            <p class="victory-time">{{ arena.reason }}</p>
+            <ol class="ranking">
+              <li v-for="p in [...arena.scores].sort((a,b)=>b.kills-a.kills)" :key="p.name" :class="{me:p.name===playerName}">
+                <span class="rank-name">{{ p.name }}</span><span class="rank-kills">{{ p.kills }} 分</span>
+              </li>
+            </ol>
+            <button class="btn btn-primary" @click="backToLobby">返回大厅</button>
+          </div>
+        </div>
+      </template>
+      <section v-if="mode === 'team'" class="hud hud-score panel" aria-label="队伍比分">
+        <span class="score-team red" :class="{ mine: selfTeam === 'red' }">红队</span>
+        <span class="score-num red">{{ scores.red }}</span>
+        <span class="score-sep">:</span>
+        <span class="score-num blue">{{ scores.blue }}</span>
+        <span class="score-team blue" :class="{ mine: selfTeam === 'blue' }">蓝队</span>
+      </section>
+
+      <section v-else-if="campaign" class="hud hud-level panel" aria-label="关卡进度">
+        <div class="level-title">
+          <AppIcon name="flag" :size="14" />
+          第 {{ campaign.level }}/{{ campaign.levelCount }} 关 · {{ campaign.levelName }}
+        </div>
+        <div v-if="campaign.beacons" class="level-meta light-progress">
+          <span>站圈点灯 {{ campaign.beacons.filter(b => b.progress === 100).length }}/{{ campaign.beacons.length }}</span>
+          <span v-for="(lamp,i) in campaign.beacons" :key="i" class="lamp" :class="{ lit: lamp.progress === 100 }">
+            <i :style="{ width: lamp.progress + '%' }"></i>
+            <b>{{ lamp.progress === 100 ? '✓' : ['西北','东北','南'][i] }}</b>
+          </span>
+        </div>
+        <div v-else-if="campaign.timeSavedMs !== undefined" class="level-meta">
+          <span class="survive">坚守 {{ campaign.phase === 'fighting' ? phaseLeft + ' 秒' : '血月' }}</span>
+          <span class="sep"></span>
+          <span class="light-progress">全队已缩短 {{ Math.round(campaign.timeSavedMs / 100) / 10 }} 秒</span>
+        </div>
+        <div v-else-if="objectiveText" class="level-meta">
+          <span class="light-progress">{{ objectiveText }}</span>
+          <span class="sep"></span>
+          <span v-if="campaign.waveCount > 1">{{ campaign.wave }}/{{ campaign.waveCount }} 波</span>
+          <span class="enemies"><AppIcon name="skull" :size="12" />{{ campaign.enemiesLeft }}</span>
+        </div>
+        <div v-else class="level-meta">
+          <span>第 {{ Math.max(1, campaign.wave) }}/{{ campaign.waveCount }} 波</span>
+          <span class="sep"></span>
+          <span class="enemies"><AppIcon name="skull" :size="12" />剩余 {{ campaign.enemiesLeft }}</span>
+          <template v-if="campaign.feature === 'survive' && campaign.phase === 'fighting'">
+            <span class="sep"></span>
+            <span class="survive">坚守 {{ phaseLeft }} 秒</span>
+          </template>
+        </div>
+        <div v-if="boss" class="boss">
+          <div class="boss-head">
+            <span>首领 · {{ boss.name }}<b v-if="boss.enraged" class="enraged">狂暴</b></span>
+            <span class="boss-hp">{{ boss.hp }}/{{ boss.maxHp }}</span>
+          </div>
+          <span class="boss-bar"><span :style="{ width: `${(boss.hp / boss.maxHp) * 100}%` }"></span></span>
+        </div>
+        <div v-if="campaign.objective" class="boss crystal">
+          <div class="boss-head">
+            <span><AppIcon name="gem" :size="12" /> 守护水晶</span>
+            <span class="boss-hp">{{ campaign.objective.hp }}/{{ campaign.objective.maxHp }}</span>
+          </div>
+          <span class="boss-bar">
+            <span :style="{ width: `${(campaign.objective.hp / campaign.objective.maxHp) * 100}%` }"></span>
+          </span>
+        </div>
+      </section>
+
+      <button class="hud hud-exit panel" title="返回大厅" @click="backToLobby">
+        <AppIcon name="arrow-left" :size="16" />
+        <span>大厅</span>
+      </button>
+
+      <TouchControls v-if="touchMode && !inCamp" :input="virtualInput" :label="attackText" :icon="attackIcon" />
+      <ActionBar v-if="actions.length" :slots="actions" :touch="touchMode" @press="pressAction" />
+
+      <section v-else-if="!touchMode" class="hud hud-keys panel" aria-label="操作说明">
+        <div class="key-group">
+          <div class="keys">
+            <kbd :class="{ on: pressed.has('W') }" class="k-w">W</kbd>
+            <kbd :class="{ on: pressed.has('A') }" class="k-a">A</kbd>
+            <kbd :class="{ on: pressed.has('S') }" class="k-s">S</kbd>
+            <kbd :class="{ on: pressed.has('D') }" class="k-d">D</kbd>
+          </div>
+          <span class="keys-label">移动</span>
+        </div>
+        <span class="key-divider"></span>
+        <div class="key-group">
+          <span class="mouse" :class="{ on: pressed.has('mouse') }" aria-hidden="true">
+            <AppIcon name="mouse" :size="22" />
+          </span>
+          <div class="keys-text">
+            <span class="keys-label">鼠标瞄准</span>
+            <span class="keys-label">左键 / <kbd :class="{ on: pressed.has('1') }" class="k-inline">1</kbd> {{ attackText }}</span>
+          </div>
+        </div>
+      </section>
+
+      <TransitionGroup name="toast" tag="div" class="toasts" aria-live="polite">
+        <div v-for="t in toasts" :key="t.id" class="toast panel">{{ t.text }}</div>
+      </TransitionGroup>
+
+      <Transition name="banner">
+        <div v-if="banner" :key="banner.title" class="banner" :class="banner.tone" role="status">
+          <p class="banner-title">{{ banner.title }}</p>
+          <p class="banner-desc">{{ banner.desc }}</p>
+          <p class="banner-count">{{ banner.count }}</p>
+        </div>
+      </Transition>
+
+      <Transition name="death">
+        <div v-if="death && arena?.phase !== 'finished'" class="death-overlay" role="status">
+          <p class="death-title">{{ mode === 'campaign' ? '你倒下了' : '你被击败了' }}</p>
+          <p class="death-by">击败你的是 <strong>{{ death.killer }}</strong></p>
+          <p class="death-count">
+            <span>{{ deathLeft }}</span> 秒后{{ mode === 'campaign' ? '原地复活' : '复活' }}
+          </p>
+          <p v-if="mode === 'campaign' && teammates.length" class="death-rescue" :class="{ active: death.rescue > 0 }">
+            <template v-if="death.rescue > 0">队友正在救你… {{ Math.round(death.rescue * 100) }}%</template>
+            <template v-else>队友站到你倒下的地方，就能把你原地救起来</template>
+          </p>
+        </div>
+      </Transition>
+
+      <Transition name="fade">
+        <div v-if="campaign?.phase === 'complete'" class="victory">
+          <div class="victory-card panel" role="dialog" aria-labelledby="victory-title">
+            <span class="trophy"><AppIcon name="trophy" :size="30" /></span>
+            <h2 id="victory-title">通关！</h2>
+            <p class="victory-time">
+              {{ campaign.startLevel > 1 ? `第 ${campaign.startLevel}~${campaign.levelCount} 关` : `${campaign.levelCount} 关` }}全部完成 · 用时
+              {{ formatTime(campaign.elapsedMs) }}
+            </p>
+            <p v-for="(drop,i) in run?.loot" :key="i" class="drop">首领掉落 · {{ drop }}</p>
+            <p v-if="earned.gold || earned.diamonds" class="victory-earned">
+              这一趟赚到
+              <span class="money gold"><AppIcon name="coin" :size="13" />{{ earned.gold }}</span>
+              <span class="money diamond"><AppIcon name="gem" :size="13" />{{ earned.diamonds }}</span>
+            </p>
+            <ol class="ranking">
+              <li v-for="(m, i) in ranking" :key="m.id" :class="{ me: m.self }">
+                <span class="rank">{{ i + 1 }}</span>
+                <AppIcon :name="roleInfo(m.role).icon" :size="14" :style="{ color: roleInfo(m.role).css }" />
+                <span class="rank-name">{{ m.name }}</span>
+                <span class="rank-kills">击败 {{ m.kills }}</span>
+              </li>
+            </ol>
+            <div class="overlay-actions">
+              <button v-if="!campaign.host || campaign.host===playerName" class="btn btn-primary" @click="restartCampaign">
+                <AppIcon name="refresh" :size="16" />
+                再闯一次
+              </button>
+              <button class="btn btn-ghost" @click="backToLobby">返回大厅</button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </template>
+
+    <Transition name="fade">
+      <div v-if="status !== 'playing'" class="overlay">
+        <ForestBackdrop />
+        <div class="overlay-card panel">
+          <template v-if="status === 'connecting'">
+            <span class="spinner big"></span>
+            <h2>正在进入荒野</h2>
+            <p>连接服务器中…</p>
+          </template>
+          <template v-else>
+            <span class="error-icon"><AppIcon name="alert" :size="26" /></span>
+            <h2>{{ rejected ? '无法加入' : '连接失败' }}</h2>
+            <p>{{ errorMsg }}</p>
+            <div class="overlay-actions">
+              <button v-if="!rejected" class="btn btn-primary" @click="start">
+                <AppIcon name="refresh" :size="16" />
+                重新连接
+              </button>
+              <button class="btn" :class="rejected ? 'btn-primary' : 'btn-ghost'" @click="backToLobby">
+                返回大厅
+              </button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </Transition>
+  </main>
+</template>
+
+<style scoped>
+.game-page {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  /* 触屏摇杆离屏幕边缘的距离：随屏幕大小变化，手机横屏和平板上手指不用伸到最边上；技能栏、队友列表跟着摇杆走 */
+  --stick-gap-x: clamp(28px, 6vw, 88px);
+  --stick-gap-y: clamp(24px, 7vh, 64px);
+  /* 禁止触屏上的滚动、缩放和长按菜单，避免操作时页面跟着动 */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.game-container {
+  position: absolute;
+  inset: 0;
+}
+
+/* 画面四周压暗，增强氛围并让 HUD 更易读 */
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(5, 8, 6, 0.55) 100%);
+}
+
+.hud {
+  position: absolute;
+  z-index: 10;
+}
+
+/* 左上：玩家信息 */
+.hud-player {
+  top: 16px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 10px;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2.5px solid;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.player-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.name-text {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-tag,
+.team-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.role-tag {
+  border: 1px solid;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.team-tag.red {
+  color: #ffb8ab;
+  background: rgba(229, 96, 79, 0.22);
+}
+
+.team-tag.blue {
+  color: #b0d0ff;
+  background: rgba(79, 143, 229, 0.22);
+}
+
+.hp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.hp-icon {
+  color: #f0806b;
+  flex-shrink: 0;
+}
+
+.hp-bar {
+  position: relative;
+  width: 120px;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border);
+}
+
+.hp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  transition: width 0.2s ease, background 0.2s;
+}
+
+.hp-text {
+  min-width: 36px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+/* 左侧：队友列表（闯关模式） */
+.hud-party {
+  top: 112px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  min-width: 170px;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.member-name {
+  flex: 1;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-bar {
+  position: relative;
+  width: 52px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.mini-bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: #7fd45a;
+  transition: width 0.2s;
+}
+
+.member.down {
+  opacity: 0.6;
+}
+
+.member-down {
+  font-size: 11px;
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
+.member-down.rescuing {
+  color: #9be37a;
+}
+
+/* 顶部居中：队伍比分 */
+.hud-score {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+}
+
+.score-team {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-bottom: 2px;
+  border-bottom: 2px solid transparent;
+}
+
+.score-team.mine.red {
+  color: #ffb8ab;
+  border-color: #e5604f;
+}
+
+.score-team.mine.blue {
+  color: #b0d0ff;
+  border-color: #4f8fe5;
+}
+
+.score-num {
+  min-width: 24px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-num.red {
+  color: #ff9b8c;
+}
+
+.score-num.blue {
+  color: #8fbcff;
+}
+
+.score-sep {
+  color: var(--text-faint);
+}
+
+/* 顶部居中：关卡进度（闯关模式） */
+.hud-level {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 18px;
+  min-width: 240px;
+}
+
+.level-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--accent);
+}
+
+.level-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.enemies {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.boss-warning {
+  position:absolute; z-index:12; pointer-events:none; top:27%; left:50%; width:min(94vw,620px);
+  text-align:center; padding:9px 8px; color:#ffda99; transform:translateX(-50%);
+  background:linear-gradient(90deg,transparent,#4c1019e8 23%,#220d18f5 50%,#4c1019e8 77%,transparent);
+  border-block:2px solid; border-image:linear-gradient(90deg,transparent,#eb6238,#ffe79f,#eb6238,transparent) 1;
+  text-shadow:0 0 14px #ff572c; animation:arrival 3s both;
+}
+.boss-warning div { display:flex; align-items:center; justify-content:center; gap:13px; font-size:clamp(17px,3.6vw,24px); font-weight:900; letter-spacing:5px }
+.boss-warning strong { color:#fff3de; font-size:clamp(13px,2vw,18px); letter-spacing:2px }
+.drop { color:#ffce78; font-weight:700 }
+@keyframes arrival {
+  0% { opacity:0; transform:translateX(-50%) scaleX(.54) }
+  9%,80% { opacity:1; transform:translateX(-50%) }
+  100% { opacity:0; transform:translate(-50%,-14px) }
+}
+@media(prefers-reduced-motion:reduce) { .boss-warning { animation:none } }
+@media(max-height:480px) { .boss-warning { top:24%; padding:2px; line-height:1.1 } .boss-warning div { font-size:16px } }
+.boss {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.boss-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffc9a8;
+  margin-bottom: 3px;
+}
+
+.enraged {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: #fff;
+  background: var(--danger);
+  animation: enraged-pulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes enraged-pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.boss-hp {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-bar {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 140, 90, 0.35);
+}
+
+.boss-bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #e2523c, #f2924a);
+  transition: width 0.2s;
+}
+
+.light-progress { color: #71f6e4; font-size: 12px; white-space: nowrap }
+.lamp {
+  position: relative; isolation: isolate; overflow: hidden; min-width: 32px; border-radius: 5px;
+  background: #0c2137; border: 1px solid #3e757f; text-align: center; line-height: 17px;
+}
+.lamp i { position: absolute; inset: 0 auto 0 0; z-index: -1; background: #166966; transition: width .11s linear }
+.lamp b { font-size: 10px; color: #e6fffe }
+.lamp.lit { border-color: #ffd777 }
+.lamp.lit i { background: #986028 }
+.survive {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: #ff8a7a;
+}
+
+.crystal .boss-head {
+  color: #a8e6ff;
+}
+
+.crystal .boss-head span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.crystal .boss-bar {
+  border-color: rgba(120, 210, 255, 0.4);
+}
+
+.crystal .boss-bar span {
+  background: linear-gradient(90deg, #3fa8e8, #8fe4ff);
+}
+
+.money {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.money.gold {
+  color: #f2c14e;
+}
+
+.money.diamond {
+  color: #8fd4ff;
+}
+
+.victory-earned {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: -6px 0 14px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.player-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.online {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(130, 212, 108, 0.18);
+}
+
+.sep {
+  width: 1px;
+  height: 10px;
+  background: var(--border-strong);
+}
+
+.coords {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.kills {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右上：退出 */
+.hud-exit {
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.hud-exit:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* 左下：按键提示 */
+.hud-keys {
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  animation: settle 1s ease 6s forwards;
+}
+
+.hud-keys:hover {
+  animation: none;
+}
+
+@keyframes settle {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.key-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.key-divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-strong);
+}
+
+.k-inline {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  border-bottom-width: 2px;
+  font-size: 11px;
+  vertical-align: middle;
+}
+
+.mouse {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 46px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  transition: color 0.08s, background 0.08s;
+}
+
+.mouse.on {
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+}
+
+.keys-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(2, 28px);
+  gap: 4px;
+}
+
+.k-w {
+  grid-column: 2;
+  grid-row: 1;
+}
+.k-a {
+  grid-column: 1;
+  grid-row: 2;
+}
+.k-s {
+  grid-column: 2;
+  grid-row: 2;
+}
+.k-d {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+kbd {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 3px;
+  background: rgba(236, 232, 220, 0.06);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 0.08s, color 0.08s, transform 0.08s, border-color 0.08s;
+}
+
+kbd.on {
+  background: var(--accent);
+  border-color: #b9802a;
+  color: var(--accent-ink);
+  transform: translateY(1px);
+}
+
+.keys-label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* 顶部居中：进出提示，放在比分 / 关卡信息下面 */
+.toasts {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  z-index: 10;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.campaign .toasts {
+  top: 92px;
+}
+
+.campaign.boss-on .toasts {
+  top: 132px;
+}
+
+.toast {
+  padding: 8px 16px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.3s, transform 0.3s;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* 闯关阶段横幅：不拦截操作 */
+.banner {
+  position: absolute;
+  top: 26%;
+  left: 50%;
+  z-index: 14;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  text-align: center;
+  pointer-events: none;
+}
+
+.banner p {
+  margin: 0;
+}
+
+.banner-title {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #fff3d6;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.7), 0 0 28px rgba(234, 169, 68, 0.45);
+}
+
+.banner.good .banner-title {
+  color: #d9ffc9;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.7), 0 0 28px rgba(130, 212, 108, 0.55);
+}
+
+.banner.bad .banner-title {
+  color: #ffd2c8;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.7), 0 0 28px rgba(240, 96, 79, 0.6);
+}
+
+.banner-desc {
+  margin-top: 8px !important;
+  font-size: 15px;
+  color: var(--text);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+
+.banner-count {
+  display: inline-block;
+  margin-top: 12px !important;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.banner-enter-active {
+  transition: opacity 0.35s, transform 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.banner-leave-active {
+  transition: opacity 0.25s;
+}
+
+.banner-enter-from {
+  opacity: 0;
+  transform: translateX(-50%) scale(1.2);
+}
+
+.banner-leave-to {
+  opacity: 0;
+}
+
+/* 被击败遮罩：不拦截操作，只做提示 */
+.death-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(40, 6, 4, 0.35), rgba(70, 10, 6, 0.75));
+}
+
+.death-overlay p {
+  margin: 0;
+}
+
+.death-title {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: 8px;
+  margin-right: -8px;
+  color: #ffd9cf;
+  text-shadow: 0 4px 24px rgba(240, 80, 50, 0.6);
+}
+
+.death-by {
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+.death-by strong {
+  color: var(--text);
+}
+
+.death-count {
+  margin-top: 8px !important;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-strong);
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.death-count span {
+  color: var(--accent);
+  font-weight: 700;
+  font-family: var(--mono);
+}
+
+.death-rescue {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.death-rescue.active {
+  color: #9be37a;
+  font-weight: 700;
+}
+
+.death-enter-active {
+  transition: opacity 0.35s;
+}
+
+.death-enter-active .death-title {
+  transition: transform 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.death-leave-active {
+  transition: opacity 0.25s;
+}
+
+.death-enter-from,
+.death-leave-to {
+  opacity: 0;
+}
+
+.death-enter-from .death-title {
+  transform: scale(1.3);
+}
+
+/* 通关结算 */
+.victory {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: radial-gradient(ellipse at center, rgba(40, 32, 8, 0.45), rgba(5, 8, 6, 0.8));
+}
+
+.victory-card {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 28px 22px 24px;
+  background: var(--surface-strong);
+  box-shadow: var(--shadow);
+}
+
+.trophy {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.14);
+  border: 1px solid rgba(234, 169, 68, 0.4);
+  box-shadow: 0 0 32px rgba(234, 169, 68, 0.35);
+}
+
+.victory-card h2 {
+  margin: 14px 0 4px;
+  font-size: 26px;
+  letter-spacing: 6px;
+  margin-right: -6px;
+}
+
+.victory-time {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.ranking {
+  list-style: none;
+  width: 100%;
+  margin: 18px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ranking li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(236, 232, 220, 0.04);
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.ranking li.me {
+  border-color: rgba(234, 169, 68, 0.5);
+  background: rgba(234, 169, 68, 0.08);
+}
+
+.rank {
+  width: 18px;
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+.rank-name {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-kills {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 连接中 / 断线遮罩 */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.overlay-card {
+  position: relative;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 32px 24px 28px;
+  background: var(--surface-strong);
+  box-shadow: var(--shadow);
+}
+
+.overlay-card h2 {
+  margin: 16px 0 6px;
+  font-size: 19px;
+  letter-spacing: 1px;
+}
+
+.overlay-card p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.spinner.big {
+  width: 34px;
+  height: 34px;
+  border-width: 3px;
+  color: var(--accent);
+}
+
+.error-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  color: var(--danger);
+  background: rgba(240, 128, 107, 0.12);
+  border: 1px solid rgba(240, 128, 107, 0.3);
+}
+
+.overlay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.4s;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 窄屏：比分 / 关卡信息移到第二行，避免与玩家信息重叠；队友列表移到左下（触屏按键上方） */
+@media (max-width: 720px) {
+  .hud-score,
+  .hud-level {
+    top: 96px;
+    padding: 6px 14px;
+  }
+
+  .score-num {
+    font-size: 18px;
+  }
+
+  .toasts {
+    top: 146px;
+  }
+
+  .campaign .toasts {
+    top: 166px;
+  }
+
+  .campaign.boss-on .toasts {
+    top: 204px;
+  }
+
+  .hud-party {
+    top: auto;
+    bottom: calc(var(--stick-gap-y, 20px) + 180px);
+    left: 12px;
+    min-width: 0;
+  }
+
+  .banner {
+    top: 34%;
+  }
+
+  .banner-title {
+    font-size: 26px;
+  }
+
+  .coords,
+  .coords-sep {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .hud-player {
+    top: 12px;
+    left: 12px;
+    padding: 8px 12px 8px 8px;
+  }
+
+  .hud-exit {
+    top: 12px;
+    right: 12px;
+  }
+
+  .hud-exit span {
+    display: none;
+  }
+
+  .name-text {
+    max-width: 90px;
+  }
+
+  .hp-bar {
+    width: 92px;
+  }
+}
+.victory-card .ranking + button { margin-top:18px }
+.arena-score { white-space:nowrap; max-width:96vw; font: bold 16px var(--mono) }
+.arena-score strong { color:var(--accent) }
+.arena-score span { display:flex; align-items:center; gap:5px }
+.arena-score b { font:600 13px var(--font); color:var(--text); overflow:hidden; text-overflow:ellipsis; max-width: min(6em,10vw) }
+@media(max-width:1080px) {
+  .arena-score { top:96px; gap:8px; padding:7px 10px }
+}
+@media(max-height:520px) {
+  .hud-player { top:8px; left:8px; padding:5px 8px }
+  .player-meta,.hud-player .avatar,.hud-player .team-tag,.hud-player .role-tag { display:none }
+  .hud-score,.hud-level { top:8px; padding:6px 9px; gap:6px }
+  .hud-score small { display:none }
+  .arena-score b { max-width:5vw }
+  .game-page { --stick-gap-y:12px; --stick-gap-x:20px }
+  .hud-exit { top:8px; right:8px }
+  .victory { overflow:auto; align-items:safe center }
+  .victory-card { padding:14px }
+  .trophy { display:none }
+  .toasts { top:64px }
+}
+@media(max-width:620px) and (max-height:520px) {
+  .hud-score,.hud-level { top:62px }
+}
+.run-slots,.run-slots span { display:flex; align-items:center; gap:5px; color:#87e6d1; font-size:11px }
+.run-slots { gap:10px }
+.game-page.camping { touch-action:pan-y }
+@media (max-height:520px) { .run-slots { display:none } }
+@media (max-width:1080px) and (min-height:521px) { .campaign .hud-level { top:114px } }
+</style>

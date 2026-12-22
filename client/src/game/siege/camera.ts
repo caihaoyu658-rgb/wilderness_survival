@@ -1,0 +1,67 @@
+import type { Point, SiegeInit, SiegeObstacle } from '../../../../shared/siege'
+import { boundsOf, core } from './cards'
+
+/** 画布始终使用 1600×1000 逻辑像素。指针、预览和战场共用这一组坐标变换。 */
+export class SiegeCamera {
+  readonly bounds: SiegeObstacle
+  readonly minZoom:number
+  private readonly defender:boolean
+  private hero:Point=core
+  zoom=1
+  following=false
+  left=0
+  top=0
+
+  constructor(init:SiegeInit) {
+    this.bounds=boundsOf(init)
+    this.minZoom=Math.max(1600/this.bounds.w,1000/this.bounds.h)
+    this.defender=init.self!==init.attacker
+    this.reset()
+    if(!this.defender) this.fit()
+  }
+
+  get width() {return 1600/this.zoom}
+  get height() {return 1000/this.zoom}
+  private position(x:number,y:number) {
+    const b=this.bounds
+    this.left=Math.max(b.x,Math.min(b.x+b.w-this.width,x))
+    this.top=Math.max(b.y,Math.min(b.y+b.h-this.height,y))
+  }
+  private center(p:Point) {this.position(p.x-this.width/2,p.y-this.height/2)}
+
+  world(p:Point):Point {
+    return {x:this.left+p.x/this.zoom,y:this.top+p.y/this.zoom}
+  }
+  reset() {
+    this.following=this.defender
+    this.zoom=Math.max(this.minZoom,this.defender ? .9 : 1)
+    this.center(this.defender?this.hero:core)
+  }
+  fit() {
+    this.following=false
+    this.zoom=this.minZoom
+    this.center(core)
+  }
+  track(p:Point,dt:number) {
+    this.hero=p
+    if(!this.following) return
+    const speed=1-Math.exp(-dt/94)
+    this.position(this.left+(p.x-this.left-this.width/2)*speed,this.top+(p.y-this.top-this.height/2)*speed)
+  }
+  jump(fx:number,fy:number) {
+    this.following=false
+    if(this.zoom===this.minZoom) this.zoom=1
+    const b=this.bounds
+    this.center({x:b.x+fx*b.w,y:b.y+fy*b.h})
+  }
+  pan(dx:number,dy:number) {
+    this.following=false
+    this.position(this.left-dx/this.zoom,this.top-dy/this.zoom)
+  }
+  zoomBy(factor:number,p:Point=core) {
+    const anchor=this.world(p)
+    this.zoom=Math.max(this.minZoom,Math.min(2,factor*this.zoom))
+    if(this.following) this.center(this.hero)
+    else this.position(anchor.x-p.x/this.zoom,anchor.y-p.y/this.zoom)
+  }
+}

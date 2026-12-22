@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>荒野求生 · 主机编辑器</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#2d4055;--mint:#68ebc2;--sub:#98b0c7;--gold:#ffce77}
+body{margin:0;background:radial-gradient(ellipse at 20% 0,#18383c 0,transparent 53%),#0a121e;color:#e9f3fc;font:15px/1.6 "Microsoft YaHei",sans-serif;min-height:100vh}
+main{width:min(100% - 36px,1030px);margin:auto;padding:7vh 0}
+header,nav,footer,.title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:32px}
+.brand{display:flex;align-items:center;gap:16px}.logo{background:linear-gradient(135deg,#73f7cb,#3eaba4);color:#102332;border-radius:16px;padding:9px;box-shadow:0 6px 30px #5aeab126}
+h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:2px}h2{font-size:23px}
+small,.hint,#status,#feedback{color:var(--sub);font-size:13px}
+#status{border-radius:24px;border:1px solid var(--line);padding:6px 15px}
+#status.live{color:var(--mint);border-color:#2e6057;background:#14403655}
+button,input{font:inherit;color:inherit;outline-offset:4px}
+button{padding:9px 17px;border:1px solid transparent;border-radius:9px;cursor:pointer;background:transparent;color:var(--sub)}
+button:hover{background:#253951;color:white}
+nav button.active{color:var(--mint);border-color:#387363;background:#1b403c}
+nav{margin-bottom:16px}
+.layout{display:grid;grid-template-columns:260px 1fr;border:1px solid var(--line);border-radius:18px;background:#121f30;box-shadow:0 20px 50px #0003;overflow:hidden}
+aside{padding:18px;background:#0e1928;border-right:1px solid var(--line)}
+input{width:100%;border:1px solid #364a60;background:#0a1422;padding:10px 12px;border-radius:8px;outline:none}
+input:focus{border-color:var(--mint);box-shadow:0 0 0 3px #68ebc21a}
+#list{display:grid;gap:5px;margin-top:15px;max-height:480px;overflow:auto;scrollbar-width:thin}
+#list button{padding:10px 12px;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
+#list button.active{background:#20364b;color:#fff;box-shadow:inset 3px 0 var(--mint)}
+#list span{font-size:12px;color:var(--gold)}
+.category{grid-column:1/-1;color:var(--mint);font-size:12px;letter-spacing:2px;padding:7px 0 0;border-top:1px solid var(--line)}
+#list .category{margin:5px 12px 0;align-self:center}
+#list .category:first-child{margin-top:0;padding-top:0;border:0}
+article{padding:30px;min-width:0}
+.title{justify-content:space-between;overflow-wrap:anywhere;margin-bottom:8px}
+.title small{color:var(--mint);letter-spacing:1px}
+#fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:24px 0}
+label{display:block;color:#cbdceb;font-size:14px}
+label input{font:600 20px/1.5 Consolas,monospace;margin:6px 0 2px;letter-spacing:1px}
+label small{display:block;font-size:12px}
+label.changed input{border-color:var(--gold);color:var(--gold)}
+label.toggle{cursor:pointer}
+.toggle input{display:block;accent-color:var(--mint);width:24px;height:24px;margin:19px 0 18px;cursor:pointer}
+.toggle.changed{color:var(--gold)}
+.toggle.changed input{accent-color:var(--gold)}
+label span{margin-left:8px;font-size:12px;color:var(--mint)}
+footer{border-top:1px solid var(--line);padding-top:20px}
+footer button{border-color:var(--line);font-size:14px}
+#apply{margin-left:auto;background:var(--mint);color:#092c29;font-weight:700;padding-inline:24px}
+button:disabled{pointer-events:none;opacity:.45}
+#feedback{margin-top:15px;min-height:24px;color:var(--gold)}
+#feedback.good{color:var(--mint)}
+.note{margin-top:18px;font-size:13px;color:var(--sub)}
+@media(max-width:700px){main{padding:25px 0;width:94%}header{margin-bottom:18px}h1{font-size:21px}nav{gap:2px}button,footer button{padding:7px 10px}aside,article{padding:15px}.layout{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--line)}#list{display:flex;overflow:auto}#list button{flex:none}#fields{gap:12px}#apply{padding-inline:12px}}
+</style>
+<main>
+<header>
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" width="56" height="56" aria-hidden="true"><path fill="currentColor" d="M1 32 16 5l8 14 5-8 10 21H1zm10-10 5-3 5 3-5-10z" fill-rule="evenodd"/></svg>
+    <div><small>荒野求生　/　主机工具</small><h1>实时编辑器</h1></div>
+  </div>
+  <div id="status">正在连接…</div>
+</header>
+<nav><button data-group="roles">英雄属性</button><button data-group="monsters">怪物属性</button><button data-group="siege">水晶攻防</button><button data-group="players">玩家资产</button></nav>
+<div class="layout">
+  <aside><input type="search" id="search" placeholder="按名称查找" aria-label="按名称查找"><div id="list"></div></aside>
+  <article>
+    <div class="title"><h2 id="name">等待服务器</h2><small id="code"></small></div>
+    <p class="hint" id="hint"></p>
+    <form id="panel">
+      <div id="fields"></div>
+      <footer><button type="button" id="reload">重新读取</button><button type="button" id="restore">恢复默认</button><button id="apply" disabled>保存并生效</button></footer>
+    </form>
+    <p id="feedback" role="status"></p>
+  </article>
+</div>
+<p class="note">仅本机可用　·　每 3 秒同步一次。金色表示待保存的改动，切换前请保存。已保存的设置在重启后保留。</p>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+let ws, rows = [], group = 'roles', selected, old, dirty = false, pending = false, readable = true
+const tabs = document.querySelectorAll('nav button')
+function feedback(message, ok = false) {
+  $('feedback').textContent = message
+  $('feedback').className = ok ? 'good' : ''
+}
+function fieldValue(input) {
+  return input.type === 'checkbox' ? Number(input.checked) : input.valueAsNumber
+}
+function section(text) {
+  const title = document.createElement('div')
+  title.className = 'category'
+  title.textContent = text
+  return title
+}
+function siegeCategory(row) {
+  if (['core','economy','tactics','spells'].includes(row.id)) return '对局规则'
+  return row.fields.some(f=>f.key==='buildingsOnly') ? '进攻怪物' : '守护建筑'
+}
+function siegeHint(row) {
+  if (row.id === 'spells') return '每方三个法术共享冷却，在「圣坛、指令和地形」里调整。陨星和复苏不影响水晶，守护可保护水晶。暗幕会暂停范围内建筑的攻击、治疗和产出。'
+  if (row.id === 'core') return '脱战等待结束时首次回复，随后按间隔回复。再次受伤会重新计时。关闭回血后仍保留各项数值。'
+  if (row.id === 'economy') return '双人防守时，进攻者的初始生命源和每次收入都会按倍率调整。初始值在新对局生效。'
+  if (row.id === 'tactics') return '圣坛每轮只能夺取一次，增益最晚在换边时结束。战鼓和冰封作用于范围内的怪物。潮汐群岛有浅水，熔火裂谷在每个周期末喷发。'
+  if (row.id === 'spring') return '回春泉治疗附近的守护者和其他建筑。水晶单独按自动回血规则恢复。'
+  if (row.fields.some(f=>f.key==='skillCost')) return '主动技能由进攻者选择时机施放，消耗生命源。普攻和技能分别计时。'
+  return '只调整水晶攻防中的该张卡牌。费用以生命源计算。'
+}
+function edited() {
+  dirty = false
+  for (const input of $('fields').querySelectorAll('input')) {
+    const n = fieldValue(input)
+    const changed = n !== old[input.name]
+    const hint = input.parentNode.querySelector('span')
+    if (hint) hint.textContent = input.type === 'checkbox' ? (n ? '开' : '关') : Number.isFinite(n) ? n/1000+' 秒' : ''
+    input.parentNode.classList.toggle('changed', changed)
+    if (changed) dirty = true
+  }
+  $('apply').disabled = !dirty || pending || ws?.readyState !== 1 || (!readable && group !== 'players')
+}
+function drawList() {
+  const query = $('search').value.trim().toLowerCase()
+  for (const tab of tabs) tab.classList.toggle('active', tab.dataset.group === group)
+  const buttons = []
+  let previous
+  for (const r of rows) {
+    if (r.group !== group || !(r.name+' '+r.id).toLowerCase().includes(query)) continue
+    if (group === 'siege') {
+      const category = siegeCategory(r)
+      if (previous !== category) buttons.push(section(category))
+      previous = category
+    }
+    const b = document.createElement('button')
+    b.textContent = r.name
+    b.classList.toggle('active', selected === r.id)
+    const detail = document.createElement('span')
+    detail.textContent = group === 'players' ? '◇ '+r.fields[1].value : r.fields.some(f=>f.base !== f.value) ? '已调整' : ''
+    b.append(detail)
+    b.onclick = () => select(group, r.id)
+    buttons.push(b)
+  }
+  $('list').replaceChildren(...(buttons.length ? buttons : ['暂无匹配结果']))
+}
+function render() {
+  const row = rows.find(r => r.group === group && r.id === selected)
+  drawList()
+  $('name').textContent = row?.name ?? '暂无数据'
+  $('code').textContent = group !== 'players' ? row?.id.toUpperCase() ?? '' : '账号余额'
+  $('hint').textContent = !row ? '新玩家注册后会自动出现在这里。' : group === 'players'
+    ? '输入修改后的余额。在线玩家会立即收到更新，离线玩家下次登录可见。'
+    : group === 'siege' ? siegeHint(row)
+    : group === 'roles' ? '所有模式同步生效。修改生命上限时保留当前生命比例，闯关装备单独加成。'
+    : '攻击间隔越小，攻击越快。弹速影响新射出的子弹，生命只影响新生成的怪物。'+(selected === 'lich' ? '星蚀领主 Faust 也使用巫妖的基础数值。' : '')
+  $('restore').hidden = group === 'players' || !row
+  $('fields').replaceChildren()
+  old = {}
+  for (const f of row?.fields ?? []) {
+    if (group === 'siege' && f.key === 'skillCost') $('fields').append(section('主动技能'))
+    if (group === 'siege' && f.key === 'regenEnabled') $('fields').append(section('水晶恢复'))
+    if (row.id === 'tactics' && f.key === 'orderCost') $('fields').append(section('战鼓与冰封'))
+    if (row.id === 'spells' && f.key.endsWith('Cost')) $('fields').append(section({
+      meteorCost: '进攻 · 陨星', veilCost: '进攻 · 暗幕', wardCost: '防守 · 守护', healCost: '防守 · 复苏'
+    }[f.key]))
+    if (row.id === 'tactics' && f.key === 'waterSlowPct') $('fields').append(section('浅水与熔岩'))
+    const label = document.createElement('label')
+    label.textContent = f.label
+    const input = document.createElement('input')
+    old[f.key] = f.value
+    const note = document.createElement('small')
+    if (group === 'siege' && f.min === 0 && f.max === 1) {
+      label.className = 'toggle'
+      Object.assign(input,{type:'checkbox',name:f.key,checked:Boolean(f.value)})
+      note.textContent = f.base ? '默认开启' : '默认关闭'
+    } else {
+      Object.assign(input,{type:'number', name:f.key, min:f.min, max:f.max, step:f.integer?'1':'any', required:true, value:f.value})
+      note.textContent = group === 'players' ? '当前余额 '+f.value : '默认 '+f.base+'　范围 '+f.min+' – '+f.max
+    }
+    if (group === 'siege' && (f.key.endsWith('Ms') || input.type === 'checkbox')) label.append(document.createElement('span'))
+    label.append(input,note)
+    $('fields').append(label)
+  }
+  edited()
+  if (!readable && group !== 'players') feedback('balance.json 读取失败，请修复文件后重启。')
+}
+function select(next, id) {
+  if (pending || (dirty && !confirm('放弃尚未保存的修改？'))) return
+  if (next !== group) $('search').value = ''
+  group = next
+  selected = id ?? rows.find(r => r.group === group)?.id
+  feedback('')
+  render()
+}
+tabs.forEach(b => b.onclick = () => select(b.dataset.group))
+$('search').oninput = drawList
+$('reload').onclick = () => select(group, selected)
+$('restore').onclick = () => {
+  const row = rows.find(r => r.group === group && r.id === selected)
+  for (const f of row.fields) {
+    const input = $('panel').elements.namedItem(f.key)
+    if (input.type === 'checkbox') input.checked = Boolean(f.base)
+    else input.value = f.base
+  }
+  edited()
+  feedback('已填入默认值，保存后生效。')
+}
+$('fields').oninput = () => { feedback(''); edited() }
+$('panel').onsubmit = e => {
+  e.preventDefault()
+  if ($('apply').disabled) return
+  const values = Object.fromEntries([...$('fields').querySelectorAll('input')].map(i => [i.name, fieldValue(i)]))
+  pending = true
+  $('fields').inert = true
+  $('restore').disabled = true
+  edited()
+  ws.send(JSON.stringify({type:'save',group,id:selected,values,old}))
+}
+function unlock() {
+  pending = false
+  $('fields').inert = false
+  $('restore').disabled = false
+}
+function connect() {
+  ws = new WebSocket('ws://'+location.host+'/edit')
+  ws.onmessage = event => {
+    const msg = JSON.parse(event.data)
+    $('status').textContent = '●　已连接主机'
+    $('status').className = 'live'
+    readable = msg.readable
+    rows = []
+    for (const field of msg.fields) {
+      let row = rows.find(r => r.group === field.group && r.id === field.id)
+      if (!row) rows.push(row = {group:field.group, id:field.id, name:field.name, fields:[]})
+      row.fields.push(field)
+    }
+    for (const p of msg.players) rows.push({group:'players', id:p.id, name:p.id, fields:
+      [['gold','金币'],['diamonds','钻石']].map(([key,label])=>({key,label,min:0,max:1000000000,integer:true,value:p[key]}))})
+    if (msg.result) {
+      unlock()
+      if (msg.result === 'ok') { render(); feedback('已保存 · '+$('name').textContent+' 的数据已生效',true) }
+      else { edited(); feedback(msg.result) }
+      return
+    }
+    selected ??= rows.find(r => r.group === group)?.id
+    const row = rows.find(r => r.group === group && r.id === selected)
+    const changed = row?.fields.some(f => old?.[f.key] !== f.value)
+    if (!dirty && !pending && (changed || !row || !old)) render()
+    else { drawList(); edited() }
+    if (dirty && changed && !pending) feedback('服务器数据已有变化，请重新读取后再编辑。')
+  }
+  ws.onclose = () => {
+    $('status').textContent = '连接中断 · 正在重试'
+    $('status').className = ''
+    if (pending) feedback('未收到保存结果，重连后请重新读取。')
+    unlock()
+    edited()
+    setTimeout(connect,2000)
+  }
+}
+setInterval(() => { if (!pending && ws.readyState === 1) ws.send('{"type":"refresh"}') },3000)
+connect()
+</script>
+</html>

@@ -1,0 +1,1867 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import type {
+  AccountState,
+  GameMode,
+  ItemId,
+  LevelFeature,
+  Role,
+  RoomInfo,
+  ShopKind,
+  SkillId,
+  TeamChoice,
+  WaitingRoom,
+} from '../../../shared/protocol'
+import { GAME_CONFIG } from '../../../shared/config'
+import { liveRoles as ROLE_STATS } from '@/net/GameClient'
+import { ROOM_NAME_MAX_CHARS } from '../../../shared/rules'
+import AppIcon from '@/components/AppIcon.vue'
+import AvatarImage from '@/components/AvatarImage.vue'
+import BagDialog from '@/components/BagDialog.vue'
+import ShopDialog from '@/components/ShopDialog.vue'
+import SiegeBriefing, { siegeMaps } from '@/components/SiegeBriefing.vue'
+import SiegeIcon from '@/components/SiegeIcon.vue'
+import WalletChips from '@/components/WalletChips.vue'
+import ForestBackdrop from '@/components/ForestBackdrop.vue'
+import { DEFAULT_ROLE, ROLES, attackKind, roleInfo } from '@/game/roles'
+import { ownsRole, priceText } from '@/game/shop'
+import { ALLY_CSS, TEAM_CSS, TEAM_NAMES } from '@/game/teams'
+import { connectLobby, type LobbyConnection, type LobbyInfo, type LobbyStatus } from '@/net/GameClient'
+import { getCurrentUser, logout } from '@/services/auth'
+import { loadProfile, saveProfile } from '@/services/profile'
+
+const router = useRouter()
+// 路由守卫保证进到大厅时已经登录
+const user = getCurrentUser()!
+const playerName = user.username
+
+const profile = reactive(loadProfile())
+watch(profile, () => saveProfile(profile), { deep: true })
+
+const lobby = ref<LobbyInfo | null>(null)
+const status = ref<LobbyStatus>('connecting')
+const teamRoom = computed(() => lobby.value?.team)
+const arenaSize = ref<2 | 3>(2)
+const arenaMode = computed(() => profile.mode === 'arena')
+const siegeMode = computed(() => profile.mode === 'siege')
+const needsSiegeUpdate = computed(() => siegeMode.value && status.value === 'online' && !lobby.value?.supportsSiege)
+const siegeSize = ref<2 | 3>(2)
+const siegeMap = ref<1 | 2>(1)
+const createAsAttacker = ref(false)
+const supportsBots = computed(() => siegeMode.value && lobby.value?.supportsSiegeBots && !needsSiegeUpdate.value)
+// 第一个空位始终在房主对面。三人局才有第二位守护者，切回双人局时不计入。
+const botSlots = ref([false, false])
+const otherSeats = computed(() => {
+  const first = createAsAttacker.value ? '守护者' : '进攻者'
+  return siegeSize.value === 2 ? [first] : [createAsAttacker.value ? '守护者 1' : first, '守护者 2']
+})
+const draftBots = computed(() => {
+  const botAttacker = !createAsAttacker.value && botSlots.value[0]
+  const total = botSlots.value.slice(0, siegeSize.value - 1).filter(Boolean).length
+  return { botAttacker, botDefenders: total - Number(botAttacker) }
+})
+const rooms = computed(() => lobby.value?.rooms.filter(r =>
+  !!r.arena === arenaMode.value && !!r.siege === siegeMode.value,
+) ?? [])
+const arena = GAME_CONFIG.arena
+/** 自己所在的等待室。进入房间后以服务器下发的阵营和地图为准。 */
+const myRoom = ref<WaitingRoom | null>(null)
+const attacking = computed(() => siegeMode.value &&
+  (myRoom.value ? myRoom.value.attacker === playerName : createAsAttacker.value))
+const battlefield = computed(() => (myRoom.value?.startLevel ?? siegeMap.value) === 2 ? 2 : 1)
+/** 创建房间时填的房间名，空着就叫「某某的房间」 */
+const roomName = ref('')
+const roomError = ref('')
+const isHost = computed(() => !!myRoom.value && myRoom.value.selfId === myRoom.value.hostId)
+const emptySlots = computed(() => (myRoom.value ? Math.max(0, myRoom.value.maxPlayers - myRoom.value.members.length) : 0))
+const chosenLevel = computed(() => myRoom.value?.levels[myRoom.value.startLevel - 1])
+const chapter = ref(0)
+const chapters = computed(() => Array.from({ length: Math.ceil((myRoom.value?.levels.length ?? 0) / 10) }, (_, i) => i * 10))
+watch(() => myRoom.value?.startLevel, level => { chapter.value = Math.floor(((level ?? 1) - 1) / 10) * 10 })
+const pageLevels = computed(() => myRoom.value?.levels.slice(chapter.value, chapter.value + 10)
+  .map((lv, i) => ({ ...lv, number: chapter.value + i + 1 })))
+const roomBots = computed(() => myRoom.value?.members.filter(m => m.bot) ?? [])
+const botAttacks = computed(() => roomBots.value.some(m => m.name === myRoom.value?.attacker))
+const defenderBots = computed(() => roomBots.value.filter(m => m.name !== myRoom.value?.attacker))
+const canEditBots = computed(() => supportsBots.value && myRoom.value?.siege && isHost.value)
+const changingBots = ref(false)
+
+const MODES = [
+  { id: 'campaign', name: '组队闯关', icon: 'flag', desc: '1–4 人 · 40 关荒野远征' },
+  { id: 'arena', name: '好友竞技', icon: 'swords', desc: '双人决斗 · 三人混战' },
+  { id: 'team', name: '团队对战', icon: 'users', desc: '红蓝阵营 · 随时加入' },
+  { id: 'siege', name: '水晶攻防', icon: 'gem', desc: '卡牌布阵 · 1 守或 2 守' },
+] as const satisfies readonly { id: GameMode; name: string; icon: string; desc: string }[]
+
+const TEAM_OPTIONS: { value: TeamChoice; label: string }[] = [
+  { value: 'red', label: '红队' },
+  { value: 'auto', label: '自动分配' },
+  { value: 'blue', label: '蓝队' },
+]
+
+const FEATURE_NAMES: Record<LevelFeature, string> = {
+  fog: '迷雾',
+  meteors: '陨石雨',
+  defend: '守护水晶',
+  shrink: '毒圈',
+  survive: '坚守',
+  treasure: '寻宝',
+  elite: '精英',
+  barrels: '炸药桶',
+  beacons: '点灯',
+  pearls: '运珠', tide: '潮汐', escort: '护送', whirlpool: '涡流',
+  tiles: '地刺', mirror: '反弹', shade: '避暑', bounty: '悬赏',
+  buds: '采花', chain: '连杀', turrets: '炮台', beam: '光束', finale: '终章',
+}
+
+const selectedRole = computed(() => roleInfo(profile.role))
+const heroStats = computed(() => ROLE_STATS[profile.role])
+
+function heroHp(role: Role) {
+  const stats = ROLE_STATS[role]
+  // 守方采用独立的战斗倍率，和 SiegeRoom 中的换算一致。
+  if (siegeMode.value) return stats.maxHp * 10 + 55
+  return stats.maxHp + (arenaMode.value ? arena.bonusHp : profile.mode === 'campaign' ? stats.campaignHp ?? 0 : 0)
+}
+
+// ---------------------------------------------------------------- 账号、商店、背包
+
+/** 账号的货币、背包、出战栏，大厅连接认证成功后由服务端推送 */
+const account = ref<AccountState | null>(null)
+const shopOpen = ref(false)
+const shopTab = ref<ShopKind>('skill')
+const bagOpen = ref(false)
+/** 等服务端回复期间禁用购买按钮，免得连点买了两次 */
+const shopBusy = ref(false)
+const shopMessage = ref<{ ok: boolean; text: string } | null>(null)
+
+// 选着的特殊角色还没买（比如在别的账号上选过），换回默认职业
+watch(account, (a) => {
+  if (a && !ownsRole(a, profile.role)) profile.role = DEFAULT_ROLE
+})
+
+function openShop(tab: ShopKind) {
+  shopTab.value = tab
+  shopMessage.value = null
+  bagOpen.value = false
+  shopOpen.value = true
+}
+
+function openBag() {
+  shopMessage.value = null
+  bagOpen.value = true
+}
+
+/** 点没买的特殊角色：打开商店的角色页 */
+function pickRole(role: Role) {
+  if (ownsRole(account.value, role)) profile.role = role
+  else openShop('role')
+}
+
+function buy(kind: ShopKind, id: string, count: number) {
+  shopBusy.value = true
+  shopMessage.value = null
+  lobbyConn?.send({ type: 'buy', kind, id, count })
+}
+
+function equipRelic(id: string) {
+  shopMessage.value = null
+  lobbyConn?.send({ type: 'equipRelic', id })
+}
+
+function setLoadout(skills: SkillId[], item: ItemId | undefined) {
+  shopMessage.value = null
+  lobbyConn?.send({ type: 'setLoadout', skills, item })
+}
+
+function onShopResult(ok: boolean, reason?: string) {
+  shopBusy.value = false
+  if (!ok) shopMessage.value = { ok, text: reason ?? '操作失败' }
+  else if (shopOpen.value) shopMessage.value = { ok, text: '购买成功，已放进背包' }
+}
+
+function attackRangeText(role: Role): string {
+  if (siegeMode.value) return ROLE_STATS[role].attack === 'melee' ? '近战' : '远程'
+  return { melee: '近战', ranged: '远程', magic: '范围' }[attackKind(role)]
+}
+
+const previewRing = computed(() => {
+  if (arenaMode.value) return '#ffce69'
+  if (profile.mode === 'campaign') return ALLY_CSS
+  return profile.team === 'auto' ? 'var(--accent)' : TEAM_CSS[profile.team]
+})
+const previewModeText = computed(() => {
+  if (arenaMode.value) return (myRoom.value?.maxPlayers ?? arenaSize.value) === 3 ? '双溪渡口 · 三人混战' : '星湖林地 · 双人决斗'
+  if (profile.mode === 'campaign') return myRoom.value ? `房间：${myRoom.value.name}` : '创建或加入一个房间'
+  return profile.team === 'auto' ? '进入后分到人少的一队' : `加入${TEAM_NAMES[profile.team]}`
+})
+const startText = computed(() => {
+  if (profile.mode === 'team') return '开始游戏'
+  if (!myRoom.value) return siegeMode.value ? '创建攻防房间' : arenaMode.value ? '创建竞技房间' : '创建闯关房间'
+  if ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value) return '等待玩家加入…'
+  return isHost.value ? '开始游戏' : '等待房主开始…'
+})
+const startDisabled = computed(
+  () => status.value !== 'online' || needsSiegeUpdate.value || changingBots.value || !!(myRoom.value &&
+    (!isHost.value || ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value))),
+)
+function canJoin(room: RoomInfo): boolean {
+  return room.status !== 'complete' && room.members.length < room.maxPlayers
+}
+
+function roomStatusText(room: RoomInfo): string {
+  if (room.siege) return `${siegeMaps[room.level - 1]?.name} · ${room.maxPlayers - 1} 守 1 攻`
+  if (room.arena) return room.maxPlayers === 2 ? '双人决斗' : '三人混战'
+  if (room.status === 'waiting') return `等待开始 · 从第 ${room.level} 关开始`
+  if (room.status === 'playing') return `游戏中 · 第 ${room.level}/${room.levelCount} 关`
+  return '已通关'
+}
+
+function joinText(room: RoomInfo): string {
+  if (room.status === 'complete') return '已通关'
+  if (room.members.length >= room.maxPlayers) return '已满'
+  return room.status === 'playing' ? '中途加入' : '加入'
+}
+
+function teamCount(team: TeamChoice): string {
+  if (!teamRoom.value || team === 'auto') return ''
+  return `${teamRoom.value[team]} 人`
+}
+
+let lobbyConn: LobbyConnection | null = null
+
+/** 房间里显示的自己：名字、英雄 */
+function member() {
+  return { role: profile.role }
+}
+
+function createRoom() {
+  if (startDisabled.value) return
+  roomError.value = ''
+  lobbyConn?.send({
+    type: 'createRoom',
+    ...member(),
+    roomName: roomName.value.trim() || undefined,
+    arenaSize: arenaMode.value ? arenaSize.value : undefined,
+    siegeSize: siegeMode.value ? siegeSize.value : undefined,
+    siegeMap: siegeMode.value ? siegeMap.value : undefined,
+    attacker: siegeMode.value ? createAsAttacker.value : undefined,
+    ...(supportsBots.value ? draftBots.value : {}),
+  })
+}
+
+function joinRoom(room: RoomInfo) {
+  roomError.value = ''
+  // 已经开始的房间直接进游戏中途加入；等待中的房间先进去等房主开始
+  if (room.status === 'playing') enterGame(room.id)
+  else lobbyConn?.send({ type: 'joinRoom', room: room.id, ...member() })
+}
+
+function leaveRoom() {
+  lobbyConn?.send({ type: 'leaveRoom' })
+  myRoom.value = null
+  changingBots.value = false
+}
+
+function chooseLevel(level: number) {
+  if (isHost.value) lobbyConn?.send({ type: 'setRoomLevel', level })
+}
+
+function chooseMap(map: 1 | 2) {
+  if (myRoom.value) chooseLevel(map)
+  else siegeMap.value = map
+}
+
+function assignAttacker(id: string) {
+  if (isHost.value && !botAttacks.value && !changingBots.value) lobbyConn?.send({ type: 'setAttacker', id })
+}
+
+function changeBot(attack: boolean, add: boolean) {
+  if (!canEditBots.value || changingBots.value) return
+  changingBots.value = true
+  lobbyConn?.send({
+    type: 'setSiegeBots',
+    botAttacker: attack ? add : botAttacks.value,
+    botDefenders: defenderBots.value.length + (attack ? 0 : add ? 1 : -1),
+  })
+}
+
+function kick(id: string) {
+  lobbyConn?.send({ type: 'kickMember', id })
+}
+
+// 在房间里换英雄，同步给房间里的其他人
+watch(
+  () => profile.role,
+  () => {
+    if (myRoom.value) lobbyConn?.send({ type: 'updateMember', ...member() })
+  },
+  { deep: true },
+)
+
+/** 游戏页用 profile 选择模式，用地址里的房间 id 重新连接。 */
+function enterGame(roomId: string) {
+  saveProfile(profile)
+  router.push({ name: 'game', query: { party: roomId } })
+}
+
+function onStart() {
+  if (profile.mode === 'team') {
+    saveProfile(profile)
+    router.push({ name: 'game' })
+  } else if (!myRoom.value) {
+    createRoom()
+  } else if (isHost.value) {
+    lobbyConn?.send({ type: 'startRoom' })
+  }
+}
+
+function onLogout() {
+  logout()
+  router.replace({ name: 'login' })
+}
+
+onMounted(() => {
+  lobbyConn = connectLobby(user.token, {
+    onLobby: (info) => (lobby.value = info),
+    onStatus: (s) => (status.value = s),
+    onAccount: (a) => (account.value = a),
+    // 令牌失效（服务端的账号存档被清掉了）：回登录页重新登录
+    onAuthFailed: onLogout,
+    onShopResult,
+    onRoom: (room) => {
+      myRoom.value = room
+      changingBots.value = false
+      if (room) {
+        profile.mode = room.siege ? 'siege' : room.arena ? 'arena' : 'campaign'
+        roomError.value = ''
+      }
+    },
+    onRoomStarted: enterGame,
+    onRoomError: (reason) => {
+      changingBots.value = false
+      roomError.value = reason
+    },
+  })
+})
+onBeforeUnmount(() => lobbyConn?.close())
+</script>
+
+<template>
+  <main class="lobby-page">
+    <ForestBackdrop />
+    <div class="shade" aria-hidden="true"></div>
+
+    <div class="lobby">
+      <header class="lobby-header">
+        <div class="brand">
+          <span class="logo"><AppIcon name="flame" :size="20" /></span>
+          <div>
+            <h1>荒野求生</h1>
+            <p>冒险营地</p>
+          </div>
+        </div>
+        <div class="header-right">
+          <div v-if="account" class="shop-bar panel">
+            <WalletChips :gold="account.gold" :diamonds="account.diamonds" />
+            <button class="bar-btn" @click="openShop('skill')"><AppIcon name="store" :size="16" />商店</button>
+            <button class="bar-btn" @click="openBag"><AppIcon name="bag" :size="16" />背包</button>
+          </div>
+          <div class="user panel">
+            <AvatarImage :role="profile.role" :size="28" class="user-avatar" />
+            <span class="user-name">{{ playerName }}</span>
+            <button class="icon-btn" title="退出登录" aria-label="退出登录" @click="onLogout">
+              <AppIcon name="logout" :size="16" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div class="lobby-grid" :class="{ 'siege-draft': siegeMode && !myRoom }">
+        <section class="card panel" aria-labelledby="mode-title">
+          <h2 v-if="!myRoom" id="mode-title">游戏模式</h2>
+          <div v-if="!myRoom" class="modes" role="radiogroup" aria-labelledby="mode-title">
+            <button
+              v-for="m in MODES"
+              :key="m.id"
+              class="mode"
+              :class="[m.id, { selected: profile.mode === m.id }]"
+              role="radio"
+              :aria-checked="profile.mode === m.id"
+              @click="profile.mode = m.id; roomError = ''"
+            >
+              <span class="mode-icon">
+                <SiegeIcon v-if="m.id === 'siege'" kind="core" class="siege-avatar" />
+                <AppIcon v-else :name="m.icon" :size="24" />
+              </span>
+              <span class="mode-body">
+                <span class="mode-title">
+                  {{ m.name }}
+                  <AppIcon v-if="profile.mode === m.id" name="check" :size="16" class="mode-check" />
+                </span>
+                <span class="mode-desc">{{ m.desc }}</span>
+              </span>
+            </button>
+          </div>
+
+          <template v-if="profile.mode === 'team'">
+            <div class="room-stats">
+              <div class="score">
+                <span class="score-team red">红队</span>
+                <span class="score-num">{{ teamRoom?.scores.red ?? '-' }}</span>
+                <span class="score-sep">:</span>
+                <span class="score-num">{{ teamRoom?.scores.blue ?? '-' }}</span>
+                <span class="score-team blue">蓝队</span>
+              </div>
+              <div class="server-status" :class="status">
+                <i class="dot"></i>
+                <template v-if="status === 'online'">
+                  服务器在线 · 当前 {{ (teamRoom?.red ?? 0) + (teamRoom?.blue ?? 0) }} 人在战斗
+                </template>
+                <template v-else-if="status === 'connecting'">正在连接服务器…</template>
+                <template v-else>无法连接服务器，正在重试…</template>
+              </div>
+            </div>
+
+            <h2 id="team-title">选择队伍</h2>
+            <div class="teams" role="radiogroup" aria-labelledby="team-title">
+              <button
+                v-for="opt in TEAM_OPTIONS"
+                :key="opt.value"
+                class="team-option"
+                :class="[opt.value, { selected: profile.team === opt.value }]"
+                role="radio"
+                :aria-checked="profile.team === opt.value"
+                @click="profile.team = opt.value"
+              >
+                <AppIcon v-if="opt.value === 'auto'" name="shuffle" :size="18" />
+                <i v-else class="team-dot"></i>
+                <span class="team-label">{{ opt.label }}</span>
+                <span class="team-count">{{ opt.value === 'auto' ? '推荐' : teamCount(opt.value) }}</span>
+              </button>
+            </div>
+          </template>
+
+          <template v-else-if="!myRoom">
+            <div class="server-status standalone" :class="status">
+              <i class="dot"></i>
+              <template v-if="status === 'online'">服务器在线 · 当前 {{ rooms.length }} 个房间</template>
+              <template v-else-if="status === 'connecting'">正在连接服务器…</template>
+              <template v-else>无法连接服务器，正在重试…</template>
+            </div>
+
+            <template v-if="arenaMode">
+              <h2>星湖竞技场</h2>
+              <div class="sizes">
+                <button v-for="n in [2,3] as const" :key="n" class="btn btn-ghost" :class="{chosen:arenaSize===n}"
+                  :aria-pressed="arenaSize===n" @click="arenaSize=n">{{ n===2 ? '双人决斗' : '三人混战' }}</button>
+              </div>
+              <p class="hint">{{ previewModeText }}<template v-if="arena.heartHeal"> · 中央爱心每 {{ arena.heartIntervalMs / 1000 }} 秒刷新，回复 {{ arena.heartHeal }} 点生命。</template></p>
+              <p class="hint">每人独立计分，先得 {{ arena.target }} 分获胜。{{ arena.roundSeconds }} 秒后比分高者胜。全员生命 +{{ arena.bonusHp }}，禁用消耗品。</p>
+            </template>
+            <template v-else-if="siegeMode">
+              <p v-if="needsSiegeUpdate" class="room-alert room-error" role="alert">
+                当前服务端还不支持水晶攻防。请主机更新并重启服务端后再建房。
+              </p>
+              <div class="siege-options">
+                <div>
+                  <h2>对战人数</h2>
+                  <div class="sizes">
+                    <button v-for="n in [2, 3] as const" :key="n" class="btn btn-ghost"
+                      :class="{ chosen: siegeSize === n }" :aria-pressed="siegeSize === n"
+                      @click="siegeSize = n">{{ n - 1 }} 守 1 攻</button>
+                  </div>
+                </div>
+                <div>
+                  <h2>我的阵营</h2>
+                  <div class="sizes sides">
+                    <button class="btn btn-ghost" :aria-pressed="!createAsAttacker" @click="createAsAttacker = false">
+                      <AppIcon name="shield" :size="16" />守护者
+                    </button>
+                    <button class="btn btn-ghost" :aria-pressed="createAsAttacker" @click="createAsAttacker = true">
+                      <AppIcon name="skull" :size="16" />进攻者
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <template v-if="supportsBots">
+                <h2>其他席位</h2>
+                <div v-for="(seat, i) in otherSeats" :key="seat" class="seat-choice"
+                  :class="{ offense: !createAsAttacker && i === 0 }" role="group" :aria-label="seat">
+                  <span>
+                    <AppIcon :name="!createAsAttacker && i === 0 ? 'skull' : 'shield'" :size="16" />
+                    {{ seat }}
+                  </span>
+                  <button v-for="bot in [false, true]" :key="Number(bot)" class="btn"
+                    :aria-pressed="botSlots[i] === bot" @click="botSlots[i] = bot">
+                    {{ bot ? '人机' : '真人' }}
+                  </button>
+                </div>
+              </template>
+              <p v-else-if="status === 'online' && !needsSiegeUpdate" class="hint tight">
+                当前服务端只支持真人对战，更新服务端后可添加人机。
+              </p>
+            </template>
+            <h2 id="create-title">房间名称</h2>
+            <input
+              v-model="roomName"
+              class="room-input"
+              aria-labelledby="create-title"
+              :maxlength="ROOM_NAME_MAX_CHARS"
+              :placeholder="`${playerName}的房间`"
+              @keydown.enter="createRoom"
+            />
+            <p v-if="supportsBots" class="hint tight">
+              {{ draftBots.botDefenders + Number(draftBots.botAttacker) === siegeSize - 1
+                ? '建房后即可单人开局。需要邀请好友时，可在房间内移除人机。'
+                : '好友可在水晶攻防列表加入。开局前可在空位添加人机。' }}
+            </p>
+            <p v-else-if="siegeMode" class="hint tight">好友可在水晶攻防列表加入。房主可在开局前更换地图和进攻者。</p>
+            <p v-else class="hint tight">{{ arenaMode ? '朋友可在好友竞技列表加入，满员后由房主开始。' : '建房后可选关，单人也能直接开局。' }}</p>
+
+            <h2 v-if="!siegeMode || rooms.length" id="room-title">房间列表</h2>
+            <p v-if="roomError" class="room-alert room-error" role="alert">
+              <AppIcon name="alert" :size="14" />
+              {{ roomError }}
+            </p>
+            <ul v-if="!siegeMode || rooms.length" class="parties" aria-labelledby="room-title">
+              <li v-for="r in rooms" :key="r.id" class="party-option" :class="{ off: !canJoin(r) }">
+                <img v-if="r.siege" class="party-map" :src="siegeMaps[r.level - 1]?.art" alt="" />
+                <span v-else class="party-icon" :class="r.status"><AppIcon :name="r.status === 'waiting' ? 'users' : 'flag'" :size="18" /></span>
+                <span class="party-body">
+                  <span class="party-name">{{ r.name }}</span>
+                  <span class="party-meta">{{ roomStatusText(r) }} · {{ r.members.length }}/{{ r.maxPlayers }} 人</span>
+                  <span v-if="r.siege" class="party-members">
+                    <b v-if="r.botCount" class="bot-tag">{{ r.botCount }} 人机</b>
+                    {{ r.host }} 开房 · {{ r.attacker ? '进攻者 ' + r.attacker : '进攻席空缺' }}
+                  </span>
+                  <span v-else class="party-members">{{ r.members.join('、') || '（大家正在进入游戏）' }}</span>
+                </span>
+                <button class="btn join-btn" :class="{ live: r.status === 'playing' }" :disabled="!canJoin(r)" @click="joinRoom(r)">
+                  {{ joinText(r) }}
+                </button>
+              </li>
+              <li v-if="status === 'online' && !rooms.length" class="hint empty">现在还没有房间，创建一个吧</li>
+            </ul>
+          </template>
+
+          <template v-else>
+            <div class="room-head">
+              <div class="room-title">
+                <span class="room-label">{{ myRoom.siege ? `水晶攻防 · ${myRoom.maxPlayers - 1} 守 1 攻` : '房间' }}</span>
+                <strong class="room-name">{{ myRoom.name }}</strong>
+              </div>
+              <button class="btn btn-ghost leave-btn" @click="leaveRoom">
+                <AppIcon name="arrow-left" :size="14" />
+                离开
+              </button>
+            </div>
+            <p v-if="roomError" class="room-alert room-error" role="alert">
+              <AppIcon name="alert" :size="14" />
+              {{ roomError }}
+            </p>
+
+            <h2 id="member-title">
+              成员 {{ myRoom.members.length }}/{{ myRoom.maxPlayers }}
+              <small v-if="!myRoom.arena && !myRoom.siege && emptySlots" class="room-capacity">
+                {{ myRoom.members.length === 1 ? '可单人开始 · ' : '' }}还可加入 {{ emptySlots }} 人
+              </small>
+            </h2>
+            <ul class="members" :class="{ 'siege-members': myRoom.siege }" aria-labelledby="member-title">
+              <li v-for="m in myRoom.members" :key="m.id" class="member-row" :class="{ me: m.id === myRoom.selfId }">
+                <SiegeIcon v-if="myRoom.siege" :kind="m.name === myRoom.attacker ? 'drake' : m.role" class="siege-avatar" />
+                <AvatarImage v-else :role="m.role" :size="34" />
+                <div class="member-name">
+                  <span>{{ m.name }}<template v-if="m.id === myRoom.selfId">（我）</template></span>
+                  <span v-if="myRoom.siege" class="side-label" :class="{ offense: m.name === myRoom.attacker }">
+                    {{ m.name === myRoom.attacker ? '进攻者' : '守护者 · ' + roleInfo(m.role).name }}
+                  </span>
+                </div>
+                <span v-if="m.id === myRoom.hostId" class="host-tag"><AppIcon name="crown" :size="12" />房主</span>
+                <template v-if="myRoom.siege && m.bot">
+                  <span class="bot-tag">人机</span>
+                  <button v-if="canEditBots && (m.name === myRoom.attacker || m.id === defenderBots[defenderBots.length - 1]?.id)"
+                    class="btn btn-ghost swap" :disabled="changingBots" :aria-label="`移除${m.name}`"
+                    @click="changeBot(m.name === myRoom.attacker, false)">移除</button>
+                </template>
+                <button v-else-if="myRoom.siege && isHost && !botAttacks && m.name !== myRoom.attacker" class="btn btn-ghost swap"
+                  :disabled="changingBots"
+                  :aria-label="`指定 ${m.name} 为进攻者`" @click="assignAttacker(m.id)">改为进攻</button>
+                <span v-if="!myRoom.siege" class="member-role" :style="{ color: roleInfo(m.role).css }">
+                  <AppIcon :name="roleInfo(m.role).icon" :size="13" />{{ roleInfo(m.role).name }}
+                </span>
+                <button
+                  v-if="isHost && m.id !== myRoom.selfId && !m.bot"
+                  class="icon-btn kick"
+                  title="请出房间"
+                  :aria-label="`请 ${m.name} 离开房间`"
+                  @click="kick(m.id)"
+                >
+                  <AppIcon name="x" :size="14" />
+                </button>
+              </li>
+              <li v-for="i in (myRoom.siege || myRoom.arena ? emptySlots : 0)" :key="`empty-${i}`" class="member-row empty">
+                <span>等待<template v-if="myRoom.siege">{{ !myRoom.attacker && i === 1 ? '进攻者' : '守护者' }}</template>加入…</span>
+                <button v-if="canEditBots" class="btn btn-ghost swap add-bot" :disabled="changingBots"
+                  :aria-label="`添加人机${!myRoom.attacker && i === 1 ? '进攻者' : '守护者'}`"
+                  @click="changeBot(!myRoom.attacker && i === 1, true)">
+                  <AppIcon name="plus" :size="14" />添加人机
+                </button>
+              </li>
+            </ul>
+
+            <p v-if="myRoom.siege" class="hint tight">
+              <template v-if="!isHost">房主可在开局前调整席位和地图。</template>
+              <template v-else-if="botAttacks">要换成真人进攻，请先移除进攻人机。</template>
+              <template v-else-if="defenderBots.length">人机只占用空位。移除人机后，好友就能加入。</template>
+              <template v-else>选择一名守护者改为进攻，原进攻者会自动换到守方。</template>
+            </p>
+            <template v-else-if="myRoom.arena">
+              <h2>{{ previewModeText }}</h2>
+              <p class="hint">先得 {{ arena.target }} 分或限时结束时领先即可获胜。复活保护 {{ arena.protectionMs / 1000 }} 秒。可在背包更换技能，空技能栏默认携带冲刺和星芒。</p>
+            </template>
+            <template v-else>
+            <h2 id="level-title">起始关卡</h2>
+            <div class="chapters" aria-label="浏览关卡">
+              <button v-for="offset in chapters" :key="offset" :aria-pressed="chapter === offset"
+                @click="chapter = offset">
+                {{ offset + 1 }}–{{ Math.min(offset + 10, myRoom.levels.length) }}
+              </button>
+            </div>
+            <div :key="chapter" class="levels" role="radiogroup" aria-labelledby="level-title">
+              <button
+                v-for="lv in pageLevels"
+                :key="lv.name"
+                class="level-option"
+                :class="{ selected: myRoom.startLevel === lv.number, locked: !isHost }"
+                role="radio"
+                :aria-checked="myRoom.startLevel === lv.number"
+                :disabled="!isHost"
+                @click="chooseLevel(lv.number)"
+              >
+                <span class="level-num">{{ lv.number }}</span>
+                <span class="level-name">{{ lv.name }}</span>
+                <span v-if="lv.feature" class="level-tag feature">{{ FEATURE_NAMES[lv.feature] }}</span>
+                <span v-if="lv.boss" class="level-tag boss">首领</span>
+              </button>
+            </div>
+            <p v-if="chosenLevel" class="level-desc">
+              <strong>第 {{ myRoom.startLevel }} 关 · {{ chosenLevel.name }}</strong>
+              <span v-if="myRoom.startLevel >= 7"> · 初始装备 {{ Math.min(GAME_CONFIG.campaign.maxRank, Math.floor((myRoom.startLevel-1)/6)) }} 级</span>
+              · {{ chosenLevel.waves }} 波<br />{{ chosenLevel.desc }}
+            </p>
+            <p class="hint tight">
+              {{ isHost ? '过关后可在营地整备。最后一关直接结算。' : '由房主选择关卡和开始游戏。你可以自由更换英雄。' }}
+            </p>
+            </template>
+          </template>
+        </section>
+
+        <section class="card panel" :aria-labelledby="siegeMode ? 'siege-title' : 'role-title'">
+          <SiegeBriefing
+            v-if="siegeMode" :map="battlefield" :attacking="attacking"
+            :locked="!!myRoom && !isHost" @choose="chooseMap"
+          />
+          <template v-if="!attacking">
+          <h2 id="role-title">选择英雄</h2>
+          <div class="roles" role="radiogroup" aria-labelledby="role-title">
+            <button
+              v-for="r in ROLES"
+              :key="r.id"
+              class="role-option"
+              :class="{ selected: profile.role === r.id, locked: !ownsRole(account, r.id) }"
+              :style="{ '--role': r.css }"
+              role="radio"
+              :aria-checked="profile.role === r.id"
+              :title="ownsRole(account, r.id) ? '' : `特殊角色，在商店购买：${priceText(ROLE_STATS[r.id].price ?? {})}`"
+              @click="pickRole(r.id)"
+            >
+              <span class="role-icon">
+                <SiegeIcon v-if="siegeMode" :kind="r.id" style="width:50px"/>
+                <AvatarImage v-else :role="r.id" :size="50" />
+                <span v-if="!ownsRole(account, r.id)" class="lock"><AppIcon name="lock" :size="11" /></span>
+              </span>
+              <span class="role-name">{{ r.name }}</span>
+              <span v-if="!ownsRole(account, r.id)" class="role-price">{{ priceText(ROLE_STATS[r.id].price ?? {}) }}</span>
+              <span v-else class="role-stats">
+                <span><AppIcon name="heart" :size="11" /> {{ heroHp(r.id) }}</span>
+                <span>{{ attackRangeText(r.id) }}</span>
+                <span v-if="ROLE_STATS[r.id].speed !== 1">移速 ×{{ ROLE_STATS[r.id].speed }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-if="siegeMode" class="role-desc">
+            {{ selectedRole.name }} · 普攻伤害 {{ heroStats.damage * 4 }} · 间隔 {{ heroStats.cooldown / 1000 }} 秒 · 移速 ×{{ heroStats.speed }}
+            <br />自动攻击身边的怪物，倒下后自动复活。本模式不使用背包技能和道具。
+          </p>
+          <p v-else class="role-desc">{{ selectedRole.desc }}
+            <template v-if="profile.mode === 'campaign'">
+              <span v-if="profile.role === 'mage'">远征中每第三发伤害 +1，爆炸半径增大 40%。</span>
+              <span v-if="ROLE_STATS[profile.role].campaignHaste">远征攻击间隔缩短 {{ ROLE_STATS[profile.role].campaignHaste }}%。</span>
+            </template>
+          </p>
+
+          <p v-if="profile.mode==='campaign'" class="hint">过关赚星砂，强化主手和防具。同槽装备共享等级，回营可免费切换。单人挑战每局可免费原地复活一次。</p>
+          <div v-if="!siegeMode" class="preview" :style="{ '--glow': previewRing }">
+            <AvatarImage :role="profile.role" :size="112" animated />
+            <div class="preview-info">
+              <strong>{{ selectedRole.name }}</strong>
+              <span>{{ previewModeText }}</span>
+            </div>
+          </div>
+          </template>
+        </section>
+        <footer class="lobby-actions">
+          <button class="btn btn-primary start" :disabled="startDisabled" @click="onStart">
+            <AppIcon :name="profile.mode !== 'team' && !myRoom ? 'plus' : 'play'" :size="16" />
+            {{ startText }}
+          </button>
+        </footer>
+      </div>
+
+      <ShopDialog
+        v-if="shopOpen && account"
+        v-model:tab="shopTab"
+        :account="account"
+        :message="shopMessage"
+        :busy="shopBusy"
+        @buy="buy"
+        @close="shopOpen = false"
+      />
+      <BagDialog
+        v-if="bagOpen && account"
+        :account="account"
+        :message="shopMessage"
+        @set-loadout="setLoadout"
+        @equip-relic="equipRelic"
+        @open-shop="openShop"
+        @close="bagOpen = false"
+      />
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.lobby-page {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.shade {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 14, 40, 0.26), rgba(7, 14, 40, 0.56));
+  pointer-events: none;
+}
+
+.lobby {
+  position: relative;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100%;
+}
+
+/* 顶栏 */
+.lobby-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+  border: 1px solid rgba(234, 169, 68, 0.35);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: 3px;
+}
+
+.brand p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-faint);
+  letter-spacing: 2px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shop-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+
+.bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(236, 232, 220, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bar-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 8px;
+  min-width: 0;
+}
+
+.user-avatar {
+  flex-shrink: 0;
+}
+
+.user-name {
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  background: rgba(236, 232, 220, 0.08);
+  color: var(--text);
+}
+
+/* 主体两栏 */
+.lobby-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.card {
+  padding: 20px;
+  min-width: 0;
+  background: linear-gradient(145deg, #1b3051f5, #101b36f5);
+  box-shadow: inset 0 0 0 3px #0d1831, inset 0 0 0 4px #45587b, var(--shadow);
+}
+
+.sizes { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.siege-options { display:grid; margin-top:20px; gap:18px }
+.sizes .chosen { color:var(--accent); border-color:currentColor; background:#ffcb6614 }
+.sides .btn[aria-pressed=true] {
+  color: #78eed9;
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.sides .btn:last-child[aria-pressed=true] { color: #ffa087 }
+.seat-choice {
+  --side: #78eed9;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(60px, 22%));
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #0b193380;
+}
+.seat-choice + .seat-choice { margin-top: 6px }
+.seat-choice.offense { --side: #ffa087 }
+.seat-choice span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--side);
+}
+.seat-choice .btn { padding: 8px 0; color: var(--text-muted); background: transparent; font-size: 13px }
+.seat-choice .btn:hover { background: #ffffff0d }
+.seat-choice .btn[aria-pressed=true] {
+  color: var(--side);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--side) 12%, transparent);
+}
+.bot-tag {
+  padding: 2px 6px;
+  margin-right: 3px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5dfff;
+  background: #5fbaff20;
+  white-space: nowrap;
+}
+.add-bot { margin-left: auto; color: #a5dfff; gap: 4px }
+.swap:disabled { cursor: wait; opacity: .6 }
+.siege-avatar { width: 36px; flex: none }
+.siege-members .member-name > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-label { color: #78eed9; font-size: 12px; margin-top: 2px }
+.side-label.offense { color: #ffa087 }
+.swap { flex: none; padding: 8px; font-size: 12px }
+.party-map { flex: none; width: 60px; height: 48px; object-fit: cover; border-radius: 5px }
+.card h2::before { content:'◆'; font-size:11px; margin-right:8px; color:var(--accent) }
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+
+.card h2:not(:first-child) {
+  margin-top: 22px;
+}
+
+/* 模式卡片 */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mode {
+  width: 100%;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 12px 10px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: rgba(236, 232, 220, 0.03);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.mode:hover:not(.selected) {
+  background: rgba(236, 232, 220, 0.07);
+}
+
+.mode:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mode:nth-child(1) .mode-icon { color:#75ebce }
+.mode:nth-child(2) .mode-icon { color:#ffc77a }
+.mode:nth-child(3) .mode-icon { color:#9bc6ff }
+.mode.selected {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(234, 169, 68, 0.14), rgba(234, 169, 68, 0.03));
+}
+
+.mode-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--text-muted);
+  background: rgba(236, 232, 220, 0.06);
+  transition: color 0.15s, background 0.15s;
+}
+
+.mode.selected .mode-icon {
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+}
+
+.mode-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mode-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.mode-check {
+  color: var(--accent);
+}
+
+.mode-desc {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.room-stats {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+}
+
+.score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.score-team {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.score-team.red {
+  color: #ff9b8c;
+}
+
+.score-team.blue {
+  color: #8fbcff;
+}
+
+.score-num {
+  min-width: 32px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-sep {
+  color: var(--text-faint);
+  font-size: 20px;
+}
+
+.server-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.server-status.standalone {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+}
+
+.server-status .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.server-status.online .dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(130, 212, 108, 0.18);
+}
+
+.server-status.connecting .dot {
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.server-status.offline {
+  color: var(--danger);
+}
+
+.server-status.offline .dot {
+  background: var(--danger);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* 队伍选择 */
+.teams {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.team-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: rgba(236, 232, 220, 0.03);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.team-option:hover {
+  background: rgba(236, 232, 220, 0.07);
+}
+
+.team-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.team-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.team-option.red .team-dot {
+  background: #e5604f;
+}
+
+.team-option.blue .team-dot {
+  background: #4f8fe5;
+}
+
+.team-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.team-count {
+  font-size: 12px;
+  min-height: 1.2em;
+}
+
+.team-option.selected {
+  color: var(--text);
+}
+
+.team-option.red.selected {
+  border-color: #e5604f;
+  background: rgba(229, 96, 79, 0.14);
+}
+
+.team-option.blue.selected {
+  border-color: #4f8fe5;
+  background: rgba(79, 143, 229, 0.14);
+}
+
+.team-option.auto.selected {
+  border-color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+  color: var(--accent);
+}
+
+/* 闯关房间列表 */
+.room-input {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.room-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.hint.tight {
+  margin-top: 8px;
+}
+
+.room-error {
+  margin: 0 0 10px;
+}
+
+.parties {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.party-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: rgba(236, 232, 220, 0.03);
+}
+
+.party-option.off {
+  opacity: 0.55;
+}
+
+.party-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: #6fcf8f;
+  background: rgba(111, 207, 143, 0.12);
+}
+
+.party-icon.playing,
+.party-icon.complete {
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+}
+
+.party-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.party-name {
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.party-meta,
+.party-members {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.party-members {
+  color: var(--text-faint);
+}
+
+.join-btn {
+  flex-shrink: 0;
+  min-width: 76px;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-color: #6fcf8f;
+  color: #8fe0a8;
+  background: rgba(111, 207, 143, 0.1);
+}
+
+.join-btn.live {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(234, 169, 68, 0.1);
+}
+
+.join-btn:disabled {
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.hint.empty {
+  margin: 4px 0 0;
+  text-align: center;
+}
+
+/* 等待中的房间 */
+.room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, rgba(234, 169, 68, 0.14), rgba(234, 169, 68, 0.03));
+  border: 1.5px solid var(--accent);
+}
+
+.room-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.room-label {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.room-name {
+  font-size: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leave-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: rgba(236, 232, 220, 0.03);
+}
+
+.member-row.me {
+  border-color: rgba(111, 207, 143, 0.6);
+}
+
+.member-row.empty {
+  justify-content: center;
+  border-style: dashed;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.member-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #1a1408;
+  background: #f2c14e;
+}
+
+.member-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.icon-btn.kick {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.icon-btn.kick:hover {
+  color: var(--danger);
+}
+
+#member-title { display: flex; align-items: center; flex-wrap: wrap }
+.room-capacity {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: normal;
+  font-weight: 400;
+}
+.chapters {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 9px;
+  background: #0a122b88;
+  padding: 3px;
+  border-radius: 9px;
+}
+.chapters button {
+  flex: 1;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  padding: 6px 0;
+  font: 600 12px var(--mono);
+  cursor: pointer;
+}
+.chapters button:hover { color: white }
+.chapters button[aria-pressed="true"] {
+  background: #f2c14e1e;
+  color: #ffe09d;
+  border-color: #b39559;
+}
+.levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 6px;
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+.level-option {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 6px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: rgba(236, 232, 220, 0.03);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.level-option:hover:not(:disabled):not(.selected) {
+  background: rgba(236, 232, 220, 0.07);
+}
+
+.level-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.level-option.selected {
+  border-color: var(--accent);
+  background: rgba(234, 169, 68, 0.12);
+}
+
+.level-option.locked {
+  cursor: default;
+}
+
+.level-option.locked:not(.selected) {
+  opacity: 0.55;
+}
+
+.level-num {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: rgba(236, 232, 220, 0.08);
+}
+
+.level-option.selected .level-num {
+  color: #1a1408;
+  background: var(--accent);
+}
+
+.level-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid;
+}
+
+.level-tag.feature {
+  color: #8fd4ff;
+  border-color: rgba(143, 212, 255, 0.5);
+}
+
+.level-tag.boss {
+  color: #ff9b8c;
+  border-color: rgba(255, 155, 140, 0.5);
+}
+
+.level-desc {
+  margin: 10px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.level-desc strong {
+  color: var(--text);
+}
+
+/* 职业选择 */
+.roles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.role-option {
+  --role: var(--accent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 1px;
+  min-width: 0;
+  text-align: center;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: rgba(236, 232, 220, 0.03);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.role-option:hover:not(.selected) {
+  background: rgba(236, 232, 220, 0.07);
+}
+
+.role-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.role-option.locked .role-icon {
+  opacity: 0.84;
+}
+
+
+.lock {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--text);
+  background: #2a302a;
+  border: 1px solid var(--border-strong);
+}
+
+.role-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #8fd4ff;
+}
+
+.role-option.selected {
+  border-color: var(--role);
+  background: color-mix(in srgb, var(--role) 14%, transparent);
+  color: var(--text);
+}
+
+.role-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--role) 32%, transparent), transparent);
+}
+
+.role-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.role-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  font-size: 11px;
+}
+
+.role-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.role-desc {
+  margin: 10px 2px 0;
+  min-height: 2.8em;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+/* 角色形象 */
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+}
+
+.preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.preview-info strong {
+  font-size: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-info span {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.hint,
+.room-alert {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.room-alert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+}
+
+/* 底部操作 */
+.lobby-actions {
+  position:sticky;
+  bottom:14px;
+  z-index:3;
+  display: flex;
+  justify-content: center;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.start {
+  min-width: 240px;
+  padding: 14px 28px;
+  font-size: 16px;
+  letter-spacing: 3px;
+}
+
+@media (max-width: 760px) {
+  .lobby-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lobby-header {
+    flex-wrap: wrap;
+  }
+
+  .header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  /* 手机上开始按钮固定在底部，随时可点 */
+  .lobby-actions {
+    position: sticky;
+    bottom: 0;
+    margin: 0 -16px -24px;
+    padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, transparent, rgba(5, 9, 7, 0.92) 35%);
+  }
+
+  .start {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .user-name {
+    display: none;
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+
+  .levels {
+    grid-template-columns: 1fr;
+  }
+}
+.role-stats span:nth-child(3) { display:none }
+.header-right { flex-wrap:wrap }
+.preview-info span { color:#fff }
+.lobby-grid { grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) }
+@media(min-width:761px) {
+  .lobby-grid { grid-template-rows:auto 1fr }
+  .lobby-grid > section:nth-child(2) { grid-area:1/2/3/3 }
+  .lobby-actions { grid-area:2/1; margin:0; padding:0; position:static }
+  .start { width:100% }
+  .siege-draft .lobby-actions { position:sticky }
+  .siege-draft .card:first-child > h2:not(:first-child) { margin-top:16px }
+}
+@media(min-width:1021px) {
+  .siege-options { grid-template-columns: 1fr 1fr }
+  .siege-options .sizes { gap:6px }
+  .siege-options .btn { padding-inline:6px; gap:5px }
+}
+@media(min-width:1021px) and (max-height:755px) {
+  .siege-draft .card:first-child { padding-block:14px }
+  .siege-draft .mode { padding-block:7px }
+  .siege-draft .server-status.standalone { margin-top:8px; padding-block:6px }
+  .siege-options { margin-top:12px }
+}
+.mode {
+  isolation:isolate;
+  position:relative;
+  overflow:hidden;
+  background:#101c38;
+}
+.mode::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  background:linear-gradient(90deg,#122242 12%,#122242ee 42%,#12224211), url('/camp.png') 50% 41%/cover;
+}
+.mode:nth-child(2)::before { background-position:center, center 74%; filter:hue-rotate(-24deg) }
+.mode:nth-child(3)::before { background-position:center, center 56%; filter:hue-rotate(34deg) }
+.mode.siege::before {
+  background: linear-gradient(95deg,#102c46 8%, #0e2548db 60%, #0e254867), url('/siege/isles.png') center/cover;
+}
+.mode.siege .mode-icon { background: #7bf3ff20 }
+.mode.selected { box-shadow:0 0 0 1px var(--accent) }
+.mode.selected .mode-title { color:var(--accent) }
+.mode:hover::before { opacity:.82 }
+@media(max-width:760px){
+  .lobby-grid { grid-template-columns:minmax(0,1fr) }
+  .lobby-actions { margin-bottom:0; background:linear-gradient(transparent,#0d1b31ef 48%) }
+  .user-name { max-width:72px }
+  .lobby-header { position:relative }
+  .header-right .user { position:absolute; top:0; right:0 }
+  .shop-bar { width:100%; justify-content:space-between; flex-wrap:wrap }
+  .preview-info { overflow-wrap:anywhere }
+}
+@media(max-width:390px) { .role-name { font-size:12px } }
+@media(max-width:510px), (min-width:761px) and (max-width:1020px) {
+  .mode { flex-direction: column; align-items: start; gap: 6px }
+  .mode-icon { width: 34px; height: 34px }
+  .mode-body { gap: 3px }
+  .mode-desc { line-height: 1.35 }
+  .mode-title { font-size: 14px }
+  .party-map { display: none }
+  .party-option, .siege-members .member-row { gap: 6px; padding-inline: 6px }
+  .sizes .btn { padding-inline: 7px }
+}
+.role-stats { gap:3px }
+.role-price { font-size:10px; white-space:normal; overflow-wrap:anywhere }
+.preview { position:relative; isolation:isolate; padding:10px 18px; overflow:hidden; background:linear-gradient(90deg,#0e203552,#081630e8 77%),url(/camp.png) center 68%/cover }
+.preview::before { content:""; position:absolute; left:34px; bottom:20px; width:76px; height:15px; border:2px solid var(--glow); border-radius:50%; box-shadow:0 0 16px var(--glow),inset 0 0 10px var(--glow); z-index:-1 }
+.preview-info strong { font-size:22px; color:var(--glow) }
+@media(max-width:480px), (min-width:761px) and (max-width:940px) { .roles { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+</style>

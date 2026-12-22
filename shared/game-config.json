@@ -1,0 +1,759 @@
+{
+  "campaign": {
+    "goldStep": 6,
+    "shards": 6,
+    "shardStepLevels": 6,
+    "gearCost": 6,
+    "upgradeStep": 3,
+    "maxRank": 7,
+    "armorHp": 1,
+    "windHaste": 3,
+    "focusHaste": 4,
+    "runeCost": 12,
+    "pulseDamage": 2,
+    "bloomHeal": 1,
+    "tonicCost": 4,
+    "tonicHeal": 4,
+    "featherCost": 10,
+    "protectionMs": 2000,
+    "hpStepPct": 3,
+    "lateHpStepPct": 4,
+    "speedStepPct": 0.55,
+    "faustHpPct": 145,
+    "beaconHoldMs": 2000,
+    "beaconRadius": 70,
+    "beaconDamage": 4,
+    "bloodmoonKillMs": 1000,
+    "bloodmoonMaxSavedMs": 40000
+  },
+  "arena": {
+    "target": 5,
+    "bonusHp": 4,
+    "respawnMs": 2400,
+    "protectionMs": 1100,
+    "roundSeconds": 180,
+    "heartIntervalMs": 15000,
+    "heartHeal": 2
+  },
+  "siege": {
+    "core": {
+      "name": "守护水晶", "maxHp": 420, "durationMs": 180000,
+      "regenEnabled": 1, "regenDelayMs": 13000, "regenIntervalMs": 3000, "regenAmount": 6
+    },
+    "economy": {
+      "name": "生命源", "attackStart": 52, "defendStart": 100,
+      "incomeMs": 2000, "income": 10, "incomeGrowth": 2, "growthMs": 30000, "dualPercent": 180,
+      "harvestMs": 2500, "harvest": 22, "regrowMs": 22000, "respawnMs": 7000
+    },
+    "tactics": {
+      "name": "圣坛、指令和地形",
+      "captureMs": 3000, "cycleMs": 30000, "pointRadius": 85, "reward": 24, "boostMs": 14000, "boostPct": 30,
+      "orderCost": 14, "orderRadius": 155, "orderCooldownMs": 20000, "orderMs": 5500, "hastePct": 45, "chillPct": 45,
+      "waterSlowPct": 35, "lavaDamage": 9, "lavaTickMs": 650, "lavaPeriodMs": 12000, "lavaActiveMs": 4000, "lavaWarnMs": 2000
+    },
+    "spells": {
+      "name": "阵营法术",
+      "meteorCost": 28, "meteorRadius": 125, "meteorPower": 40, "meteorMs": 1600,
+      "veilCost": 18, "veilRadius": 135, "veilMs": 3200,
+      "wardCost": 14, "wardRadius": 155, "wardPower": 65, "wardMs": 4500,
+      "healCost": 18, "healRadius": 165, "healPower": 55
+    },
+    "bolt": {
+      "name": "星矢塔", "cost": 32, "maxHp": 75, "power": 7, "range": 185, "intervalMs": 900
+    },
+    "frost": {
+      "name": "寒霜塔", "cost": 35, "maxHp": 70, "power": 4, "range": 175, "intervalMs": 900,
+      "slowPct": 40, "slowMs": 1400
+    },
+    "flare": {
+      "name": "焰爆塔", "cost": 44, "maxHp": 72, "power": 13, "range": 190, "intervalMs": 1750, "radius": 70
+    },
+    "wall": {
+      "name": "坚木壁", "cost": 16, "maxHp": 180
+    },
+    "spring": {
+      "name": "回春泉", "cost": 39, "maxHp": 60, "power": 7, "range": 135, "intervalMs": 2400
+    },
+    "bloom": {
+      "name": "源花", "cost": 34, "maxHp": 55, "power": 4, "intervalMs": 4500
+    },
+    "imp": {
+      "name": "棘精", "cost": 12, "maxHp": 36, "power": 6, "range": 34, "intervalMs": 850,
+      "speed": 85, "sight": 135, "buildingsOnly": 0
+    },
+    "wolf": {
+      "name": "风狼", "cost": 20, "maxHp": 50, "power": 8, "range": 36, "intervalMs": 700,
+      "speed": 148, "sight": 165, "buildingsOnly": 0
+    },
+    "moth": {
+      "name": "夜蛾", "cost": 24, "maxHp": 38, "power": 8, "range": 155, "intervalMs": 1050,
+      "speed": 90, "sight": 205, "buildingsOnly": 0
+    },
+    "brute": {
+      "name": "撼地兽", "cost": 43, "maxHp": 148, "power": 15, "range": 45, "intervalMs": 1350,
+      "speed": 56, "sight": 160, "buildingsOnly": 1,
+      "skillCost": 11, "skillCooldownMs": 9000, "skillPower": 60, "skillRadius": 0, "skillDurationMs": 3500
+    },
+    "witch": {
+      "name": "雾巫", "cost": 32, "maxHp": 62, "power": 10, "range": 145, "intervalMs": 1150,
+      "speed": 77, "sight": 195, "buildingsOnly": 0,
+      "skillCost": 12, "skillCooldownMs": 8500, "skillPower": 28, "skillRadius": 185
+    },
+    "ram": {
+      "name": "破城甲虫", "cost": 28, "maxHp": 77, "power": 13, "range": 32, "intervalMs": 950,
+      "speed": 107, "sight": 135, "buildingsOnly": 1
+    },
+    "drake": {
+      "name": "烬翼龙", "cost": 45, "maxHp": 96, "power": 14, "range": 90, "intervalMs": 1100,
+      "speed": 86, "sight": 175, "buildingsOnly": 0,
+      "skillCost": 16, "skillCooldownMs": 10000, "skillPower": 46, "skillRadius": 120
+    },
+    "wisp": {
+      "name": "月灵", "cost": 22, "maxHp": 44, "power": 5, "range": 115, "intervalMs": 1100,
+      "speed": 90, "sight": 145, "buildingsOnly": 0,
+      "skillCost": 9, "skillCooldownMs": 7000, "skillPower": 25, "skillRadius": 145
+    }
+  },
+  "player": {
+    "radius": 14,
+    "speed": 180
+  },
+  "bullet": {
+    "radius": 4
+  },
+  "roles": {
+    "tank": {
+      "name": "坦克",
+      "description": "生命值最高，挥锤横扫面前一大片敌人，能同时打中好几个，还会把敌人击退。只能近战。",
+      "maxHp": 10,
+      "speed": 1,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 700,
+      "range": 34,
+      "arc": 160,
+      "knockback": 28,
+      "lunge": 0
+    },
+    "shooter": {
+      "campaignHp": 1, "campaignHaste": 0,
+      "name": "射手",
+      "description": "金羽箭可以飞越水面，遇树木和岩石会被挡住。保持距离，按住攻击可连续射击。",
+      "maxHp": 3,
+      "speed": 1,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 350,
+      "bulletSpeed": 520,
+      "bulletRange": 640
+    },
+    "assassin": {
+      "name": "刺客",
+      "description": "移动速度 1.5 倍，出手时向前突进一小段，攻击快、伤害高，适合绕到背后突袭。只能近战。",
+      "maxHp": 5,
+      "speed": 1.5,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 400,
+      "range": 26,
+      "arc": 100,
+      "knockback": 10,
+      "lunge": 26
+    },
+    "mage": {
+      "campaignHp": 1, "campaignHaste": 10,
+      "name": "法师",
+      "description": "发射奥术法球，打中敌人或撞到障碍物就会爆炸，伤害一整片敌人并把它们推开。出手慢、生命值低，专治扎堆的怪物。",
+      "maxHp": 4,
+      "speed": 0.95,
+      "attack": "ranged",
+      "damage": 2,
+      "cooldown": 950,
+      "bulletSpeed": 360,
+      "bulletRange": 420,
+      "blastRadius": 58,
+      "knockback": 16
+    },
+    "druid": {
+      "campaignHp": 0, "campaignHaste": 6,
+      "name": "森语者",
+      "description": "命中时为附近生命比例最低的友方恢复生命，也能治疗自己。适合跟队推进。",
+      "maxHp": 5,
+      "speed": 1.05,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 480,
+      "bulletSpeed": 430,
+      "bulletRange": 450,
+      "healRadius": 180,
+      "healAmount": 1,
+      "healCooldown": 3600
+    },
+    "fox": {
+      "name": "绯羽狐",
+      "description": "轻巧的短弓游侠。闯关时每第三箭额外射出两支绯羽箭，贴身时三箭可同时命中。",
+      "campaignHp": 2, "campaignHaste": 6,
+      "maxHp": 4, "speed": 1.18,
+      "attack": "ranged", "damage": 1, "cooldown": 440,
+      "bulletSpeed": 540, "bulletRange": 435
+    },
+    "smith": {
+      "name": "雷锻师",
+      "description": "挥动雷锤向前踏步横扫。闯关时每第三锤引雷，自动跳向身边最多四个敌人。",
+      "special": true, "price": { "gold": 1200 },
+      "campaignHp": 3, "campaignHaste": 8,
+      "maxHp": 9, "speed": 1.04,
+      "attack": "melee", "damage": 2, "cooldown": 625,
+      "range": 38, "arc": 148, "knockback": 14, "lunge": 12
+    },
+    "sol": {
+      "name": "逐日使",
+      "description": "用日轮发射光弹。闯关时每第三发变为贯穿整排敌人的光束，多造成 2 点伤害。树木和岩石能挡住光束。",
+      "special": true, "price": { "diamonds": 55 },
+      "campaignHp": 2, "campaignHaste": 10,
+      "maxHp": 5, "speed": 1,
+      "attack": "ranged", "damage": 2, "cooldown": 720,
+      "bulletSpeed": 650, "bulletRange": 600
+    },
+    "sniper": {
+      "campaignHp": 1, "campaignHaste": 12,
+      "name": "狙击手",
+      "description": "特殊角色。子弹飞得又快又远，一枪 3 点伤害，但两枪之间要隔很久，生命值也低。适合躲在远处点掉危险的目标。",
+      "special": true,
+      "price": { "diamonds": 60 },
+      "maxHp": 3,
+      "speed": 0.95,
+      "attack": "ranged",
+      "damage": 3,
+      "cooldown": 1100,
+      "bulletSpeed": 900,
+      "bulletRange": 900
+    },
+    "berserker": {
+      "campaignHp": 2, "campaignHaste": 4,
+      "name": "狂战士",
+      "description": "特殊角色。双斧旋风斩，几乎能打到身边一整圈，出手极快但每下只有 1 点伤害，越被包围越能打。",
+      "special": true,
+      "price": { "diamonds": 60 },
+      "maxHp": 7,
+      "speed": 1.15,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 260,
+      "range": 28,
+      "arc": 220,
+      "knockback": 6,
+      "lunge": 8
+    },
+    "paladin": {
+      "campaignHp": 2, "campaignHaste": 8,
+      "name": "圣骑士",
+      "description": "特殊角色。生命值全场最高，圣锤一击 3 点伤害并把敌人远远击退，但移动和出手都偏慢。",
+      "special": true,
+      "price": { "diamonds": 80 },
+      "maxHp": 12,
+      "speed": 0.9,
+      "attack": "melee",
+      "damage": 3,
+      "cooldown": 900,
+      "range": 38,
+      "arc": 140,
+      "knockback": 42,
+      "lunge": 0
+    },
+    "lancer": {
+      "campaignHp": 1, "campaignHaste": 6,
+      "name": "枪骑士",
+      "description": "特殊角色。长枪突刺：攻击距离最远的近战，出手时向前冲出一大步，但只打得到正前方一条窄线。",
+      "special": true,
+      "price": { "gold": 2000 },
+      "maxHp": 8,
+      "speed": 1.05,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 650,
+      "range": 58,
+      "arc": 50,
+      "knockback": 22,
+      "lunge": 36
+    },
+    "gunner": {
+      "campaignHp": 1, "campaignHaste": 15,
+      "name": "炮手",
+      "description": "特殊角色。发射飞得很慢的炮弹，落点爆炸范围比法师还大、伤害 3 点，但装填很慢，要预判敌人的走位。",
+      "special": true,
+      "price": { "diamonds": 80 },
+      "maxHp": 6,
+      "speed": 0.9,
+      "attack": "ranged",
+      "damage": 3,
+      "cooldown": 1500,
+      "bulletSpeed": 280,
+      "bulletRange": 480,
+      "blastRadius": 85,
+      "knockback": 30
+    }
+  },
+  "skills": {
+    "chain": {
+      "name": "连锁雷击",
+      "description": "自动锁定 260 像素内最近的敌人，再逐个跳向附近敌人，最多击中 6 个目标。每击伤害 2 点，闯关时为 4 点。",
+      "price": { "gold": 650 },
+      "cooldown": 10500, "damage": 2, "campaignBonus": 2,
+      "count": 6, "range": 260, "radius": 155
+    },
+    "beam": {
+      "name": "日蚀射线",
+      "description": "向瞄准方向瞬发一道光束，贯穿沿途敌人，遇树木或岩石停止。造成 2 点伤害，闯关时为 6 点。",
+      "price": { "gold": 950 },
+      "cooldown": 11500, "damage": 2, "campaignBonus": 4,
+      "range": 630, "radius": 22
+    },
+    "aegis": {
+      "name": "星幕结界",
+      "description": "瞬间清除身边 185 像素内的敌方弹幕，并为自己与圈内队友提供 1.2 秒无敌。",
+      "price": { "diamonds": 20 },
+      "cooldown": 17500, "duration": 1200, "radius": 185
+    },
+    "star": {
+      "name": "星芒",
+      "description": "朝瞄准方向扇形发射星光。贴身时能同时命中，适合抓住近身的机会。",
+      "price": { "gold": 250 },
+      "cooldown": 8000,
+      "damage": 1,
+      "count": 3,
+      "spread": 36,
+      "speed": 470,
+      "range": 330
+    },
+    "nova": {
+      "name": "流星环",
+      "description": "向四周射出一圈星光，适合清理围攻的小怪或封锁路口。",
+      "price": { "gold": 450 },
+      "cooldown": 10500,
+      "damage": 1,
+      "count": 14,
+      "speed": 330,
+      "range": 270
+    },
+    "vortex": {
+      "name": "引力涡旋",
+      "description": "向自身牵引附近敌人并造成伤害，接横扫或范围攻击效果更佳。",
+      "price": { "gold": 500 },
+      "cooldown": 12000,
+      "radius": 145,
+      "damage": 1,
+      "pull": 85
+    },
+    "dash": {
+      "name": "冲刺",
+      "description": "朝移动方向（没有移动时朝瞄准方向）快速冲出一段距离，躲技能、追残血都好用。",
+      "price": { "gold": 300 },
+      "cooldown": 5000,
+      "distance": 150
+    },
+    "heal": {
+      "name": "治疗之泉",
+      "description": "给自己和身边的队友各回复 3 点生命值。",
+      "price": { "gold": 500 },
+      "cooldown": 14000,
+      "amount": 3,
+      "radius": 130
+    },
+    "shockwave": {
+      "name": "冲击波",
+      "description": "以自己为中心爆发一圈冲击波，伤害并推开身边所有敌人。被包围时的救命技能。",
+      "price": { "gold": 800 },
+      "cooldown": 9000,
+      "radius": 95,
+      "damage": 2,
+      "knockback": 60
+    },
+    "shield": {
+      "name": "圣光护盾",
+      "description": "张开护盾，接下来的一小段时间里不受任何伤害。",
+      "price": { "diamonds": 30 },
+      "cooldown": 16000,
+      "duration": 1800
+    },
+    "frost": {
+      "name": "冰霜新星",
+      "description": "以自己为中心冻结一圈敌人：造成 1 点伤害，并让它们的移动速度减半几秒。用来甩开追兵或者留住猎物。",
+      "price": { "gold": 900 },
+      "cooldown": 11000,
+      "radius": 110,
+      "damage": 1,
+      "duration": 3000
+    },
+    "rage": {
+      "name": "狂热",
+      "description": "接下来的几秒里攻击间隔减半，出手快一倍。配合高伤害的职业爆发最猛。",
+      "price": { "diamonds": 25 },
+      "cooldown": 15000,
+      "duration": 3500
+    }
+  },
+  "items": {
+    "potion": {
+      "name": "生命药水",
+      "description": "立即回复 5 点生命值。用一次消耗一瓶。",
+      "price": { "gold": 60 },
+      "heal": 5
+    },
+    "bomb": {
+      "name": "炸弹",
+      "description": "朝瞄准的方向扔出去，落地爆炸，伤害并推开一片敌人。用一次消耗一个。",
+      "price": { "gold": 120 },
+      "range": 220,
+      "radius": 80,
+      "damage": 4,
+      "knockback": 40
+    },
+    "revive": {
+      "name": "复活十字",
+      "description": "倒下后使用，立即原地满血站起来，不用等复活。用一次消耗一个。",
+      "price": { "diamonds": 10 }
+    },
+    "haste": {
+      "name": "疾风药剂",
+      "description": "喝下后几秒内移动速度大幅提升，逃命、赶去救队友都用得上。用一次消耗一瓶。",
+      "price": { "gold": 80 },
+      "duration": 6000,
+      "speed": 1.6
+    },
+    "mine": {
+      "name": "地雷",
+      "description": "埋在脚下，敌人踩上去就爆炸。每人最多同时埋 3 颗，埋第 4 颗时最早的那颗消失。用一次消耗一个。",
+      "price": { "gold": 150 },
+      "radius": 70,
+      "damage": 3,
+      "knockback": 30
+    }
+  },
+  "bossLoot": {
+    "golem": { "chance": 16, "epic": 15, "legend": 2 },
+    "wolfking": { "chance": 28, "epic": 30, "legend": 6 },
+    "lich": { "chance": 42, "epic": 45, "legend": 15 },
+    "faust": { "chance": 68, "epic": 50, "legend": 35 },
+    "astrarch": { "chance": 90, "epic": 45, "legend": 50 }
+  },
+  "relics": [
+    {"id": "shell", "name": "潮汐护符", "tier": 1, "diamonds": 18, "hp": 3, "damage": 0, "haste": 0, "skillHaste": 0, "icon": "shield"},
+    {"id": "leaf", "name": "风行羽", "tier": 1, "diamonds": 20, "hp": 0, "damage": 0, "haste": 8, "skillHaste": 0, "icon": "wind"},
+    {"id": "ice", "name": "霜语石", "tier": 1, "diamonds": 20, "hp": 0, "damage": 0, "haste": 0, "skillHaste": 10, "icon": "snowflake"},
+    {"id": "dew", "name": "晨露瓶", "tier": 1, "diamonds": 22, "hp": 2, "damage": 0, "haste": 0, "skillHaste": 5, "icon": "flask"},
+    {"id": "heart", "name": "巨像之心", "tier": 2, "diamonds": 48, "hp": 6, "damage": 0, "haste": 0, "skillHaste": 0, "icon": "ankh"},
+    {"id": "fang", "name": "狼王獠牙", "tier": 2, "diamonds": 56, "hp": 0, "damage": 1, "haste": 0, "skillHaste": 0, "icon": "flame"},
+    {"id": "storm", "name": "雷鸣指环", "tier": 2, "diamonds": 52, "hp": 0, "damage": 0, "haste": 12, "skillHaste": 5, "icon": "zap"},
+    {"id": "moon", "name": "月蚀法印", "tier": 2, "diamonds": 50, "hp": 2, "damage": 0, "haste": 0, "skillHaste": 16, "icon": "waves"},
+    {"id": "sun", "name": "熔日王冠", "tier": 3, "diamonds": 100, "hp": 4, "damage": 1, "haste": 0, "skillHaste": 0, "icon": "flame"},
+    {"id": "abyss", "name": "深渊之眼", "tier": 3, "diamonds": 108, "hp": 0, "damage": 1, "haste": 0, "skillHaste": 14, "icon": "scope"},
+    {"id": "comet", "name": "追星刻印", "tier": 3, "diamonds": 110, "hp": 0, "damage": 1, "haste": 10, "skillHaste": 0, "icon": "sparkle"},
+    {"id": "oath", "name": "不灭誓约", "tier": 3, "diamonds": 96, "hp": 8, "damage": 0, "haste": 0, "skillHaste": 15, "icon": "shield"},
+    {"id": "plume", "name": "绯羽箭囊", "tier": 1, "diamonds": 20, "hp": 0, "damage": 0, "haste": 4, "skillHaste": 0, "thirdDamage": 1, "icon": "feather"},
+    {"id": "nectar", "name": "月华蜜盏", "tier": 2, "diamonds": 50, "hp": 2, "damage": 0, "haste": 0, "skillHaste": 8, "skillHeal": 1, "icon": "flask"},
+    {"id": "reaper", "name": "赤月钩镰", "tier": 3, "diamonds": 110, "hp": 2, "damage": 1, "haste": 0, "skillHaste": 0, "harvestHeal": 2, "icon": "sickle"},
+    {"id": "spark", "name": "惊雷腕甲", "tier": 3, "diamonds": 105, "hp": 3, "damage": 0, "haste": 18, "skillHaste": 0, "thirdDamage": 3, "icon": "thunder"}
+  ],
+  "rewards": {
+    "startingGold": 850,
+    "startingDiamonds": 20,
+    "monsterKill": 2,
+    "bossKill": 30,
+    "playerKill": 5,
+    "levelClear": 38,
+    "bossLevelDiamonds": 5,
+    "campaignCompleteDiamonds": 35,
+    "dailyFirstClearDiamonds": 5
+  },
+  "monsters": {
+    "slime": {
+      "name": "史莱姆",
+      "boss": false,
+      "maxHp": 3,
+      "speed": 70,
+      "radius": 13,
+      "bodyRadius": 13,
+      "knockbackTaken": 1,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 1000,
+      "range": 6,
+      "arc": 120,
+      "knockback": 0
+    },
+    "wolf": {
+      "name": "野狼",
+      "boss": false,
+      "maxHp": 2,
+      "speed": 150,
+      "radius": 12,
+      "bodyRadius": 12,
+      "knockbackTaken": 1.2,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 800,
+      "range": 6,
+      "arc": 120,
+      "knockback": 0
+    },
+    "archer": {
+      "name": "骷髅弓手",
+      "boss": false,
+      "maxHp": 3,
+      "speed": 80,
+      "radius": 13,
+      "bodyRadius": 13,
+      "knockbackTaken": 1,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 1800,
+      "shootRange": 340,
+      "keepDistance": 200,
+      "bulletSpeed": 300,
+      "bulletRange": 420
+    },
+    "golem": {
+      "name": "石巨人",
+      "boss": true,
+      "maxHp": 50,
+      "speed": 55,
+      "radius": 28,
+      "bodyRadius": 14,
+      "knockbackTaken": 0,
+      "attack": "melee",
+      "damage": 3,
+      "cooldown": 1400,
+      "range": 14,
+      "arc": 120,
+      "knockback": 36,
+      "burst": {
+        "interval": 4000,
+        "count": 12,
+        "damage": 1,
+        "speed": 210,
+        "range": 380
+      }
+    },
+    "bat": {
+      "name": "蝙蝠",
+      "boss": false,
+      "maxHp": 1,
+      "speed": 185,
+      "radius": 10,
+      "bodyRadius": 10,
+      "knockbackTaken": 1.5,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 900,
+      "range": 6,
+      "arc": 120,
+      "knockback": 0
+    },
+    "bomber": {
+      "name": "爆炸蘑菇",
+      "boss": false,
+      "maxHp": 2,
+      "speed": 95,
+      "radius": 13,
+      "bodyRadius": 13,
+      "knockbackTaken": 1.2,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 1000,
+      "range": 6,
+      "arc": 120,
+      "knockback": 0,
+      "explode": {
+        "fuse": 900,
+        "radius": 70,
+        "damage": 2,
+        "knockback": 40
+      }
+    },
+    "wolfking": {
+      "name": "狼王",
+      "boss": true,
+      "maxHp": 60,
+      "speed": 125,
+      "radius": 24,
+      "bodyRadius": 14,
+      "knockbackTaken": 0,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 900,
+      "range": 16,
+      "arc": 140,
+      "knockback": 40,
+      "summon": {
+        "interval": 9000,
+        "type": "wolf",
+        "count": 2,
+        "max": 4
+      }
+    },
+    "lich": {
+      "name": "巫妖",
+      "boss": true,
+      "maxHp": 70,
+      "speed": 60,
+      "radius": 24,
+      "bodyRadius": 14,
+      "knockbackTaken": 0,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 1100,
+      "shootRange": 380,
+      "keepDistance": 220,
+      "bulletSpeed": 320,
+      "bulletRange": 460,
+      "burst": {
+        "interval": 5000,
+        "count": 10,
+        "damage": 1,
+        "speed": 200,
+        "range": 360
+      },
+      "summon": {
+        "interval": 8000,
+        "type": "bat",
+        "count": 3,
+        "max": 6
+      }
+    },
+    "charger": {
+      "name": "琥珀角兽",
+      "boss": false,
+      "maxHp": 5,
+      "speed": 96,
+      "radius": 16,
+      "bodyRadius": 13,
+      "knockbackTaken": 0,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 1800,
+      "range": 220,
+      "arc": 360,
+      "knockback": 32,
+      "warningMs": 850,
+      "chargeSpeed": 530
+    },
+    "bloom": {
+      "name": "铃兰花灵",
+      "boss": false,
+      "maxHp": 4,
+      "speed": 94,
+      "radius": 13,
+      "bodyRadius": 12,
+      "knockbackTaken": 1,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 1400,
+      "range": 5,
+      "arc": 120,
+      "knockback": 0,
+      "mend": { "amount": 2, "radius": 190, "interval": 3000 }
+    },
+    "splitter": {
+      "name": "裂晶魔",
+      "boss": false,
+      "maxHp": 4,
+      "speed": 86,
+      "radius": 16,
+      "bodyRadius": 14,
+      "knockbackTaken": 0.5,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 1050,
+      "range": 9,
+      "arc": 140,
+      "knockback": 16,
+      "splitCount": 2
+    },
+    "prism": {
+      "name": "日轮哨塔",
+      "boss": false,
+      "maxHp": 5,
+      "speed": 65,
+      "radius": 15,
+      "bodyRadius": 13,
+      "knockbackTaken": 0,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 1750,
+      "shootRange": 300,
+      "keepDistance": 0,
+      "bulletSpeed": 225,
+      "bulletRange": 390,
+      "warningMs": 650
+    },
+    "moth": {
+      "name": "夜纱蛾",
+      "boss": false,
+      "maxHp": 4,
+      "speed": 95,
+      "radius": 16,
+      "bodyRadius": 12,
+      "knockbackTaken": 1,
+      "attack": "ranged",
+      "damage": 1,
+      "cooldown": 1450,
+      "shootRange": 305,
+      "keepDistance": 160,
+      "bulletSpeed": 260,
+      "bulletRange": 385,
+      "warningMs": 760
+    },
+    "bell": {
+      "name": "鸣钟甲",
+      "boss": false,
+      "maxHp": 7,
+      "speed": 88,
+      "radius": 18,
+      "bodyRadius": 14,
+      "knockbackTaken": 0.35,
+      "attack": "melee",
+      "damage": 2,
+      "cooldown": 1800,
+      "range": 175,
+      "innerRadius": 66,
+      "arc": 360,
+      "knockback": 0,
+      "warningMs": 1050
+    },
+    "astrarch": {
+      "name": "天穹之主",
+      "boss": true,
+      "maxHp": 120,
+      "speed": 85,
+      "radius": 34,
+      "bodyRadius": 14,
+      "knockbackTaken": 0,
+      "attack": "ranged",
+      "damage": 2,
+      "cooldown": 1020,
+      "shootRange": 268,
+      "innerRadius": 96,
+      "keepDistance": 90,
+      "bulletSpeed": 260,
+      "bulletRange": 430,
+      "warningMs": 1180
+    },
+    "ghost": {
+      "name": "幽灵",
+      "boss": false,
+      "maxHp": 3,
+      "speed": 100,
+      "radius": 13,
+      "bodyRadius": 12,
+      "knockbackTaken": 1,
+      "phasing": true,
+      "attack": "melee",
+      "damage": 1,
+      "cooldown": 1000,
+      "range": 8,
+      "arc": 120,
+      "knockback": 0
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# 便携版编译器等本地工具，由 scripts/setup-gcc.ps1 下载
+tools/
+# 服务端的账号存档（玩家的密码哈希、金币、背包），不进版本库
+server/data/
+# 部署打包产物（deploy/pack.ps1 生成）
+deploy/wilderness-deploy.tar.gz

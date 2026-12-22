@@ -1,0 +1,2802 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务端源码导读</title>
+<style>
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --surface-2: #f0eee8;
+  --text: #22231f;
+  --muted: #64675d;
+  --border: #dedbd1;
+  --accent: #2f7d4f;
+  --accent-soft: #e3f1e7;
+  --warn: #a8610f;
+  --warn-soft: #fbefdc;
+  --info: #2c69a8;
+  --info-soft: #e2edf8;
+  --code-bg: #f3f2ec;
+  --code-text: #2b2c27;
+  --c-kw: #8a3fb0;
+  --c-type: #1f6f8b;
+  --c-str: #2f7d3a;
+  --c-com: #8a8d82;
+  --c-num: #b5531a;
+  --c-pre: #b0405a;
+  --seg-1: #f4d9a6;
+  --seg-2: #c9e3f6;
+  --seg-3: #d9cdf2;
+  --seg-4: #cdebd3;
+  --seg-5: #f3c9cf;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161714;
+    --surface: #1e201c;
+    --surface-2: #262823;
+    --text: #e6e6df;
+    --muted: #a2a597;
+    --border: #353831;
+    --accent: #6cc28c;
+    --accent-soft: #1f3226;
+    --warn: #e0a85a;
+    --warn-soft: #362a19;
+    --info: #79adea;
+    --info-soft: #1b2a3b;
+    --code-bg: #191a17;
+    --code-text: #e1e1d9;
+    --c-kw: #d19bf0;
+    --c-type: #6dc3dc;
+    --c-str: #9ccf86;
+    --c-com: #7c8074;
+    --c-num: #f0a46e;
+    --c-pre: #f08ba3;
+    --seg-1: #5a4520;
+    --seg-2: #1f4560;
+    --seg-3: #3e3164;
+    --seg-4: #24502f;
+    --seg-5: #5c2a33;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161714;
+  --surface: #1e201c;
+  --surface-2: #262823;
+  --text: #e6e6df;
+  --muted: #a2a597;
+  --border: #353831;
+  --accent: #6cc28c;
+  --accent-soft: #1f3226;
+  --warn: #e0a85a;
+  --warn-soft: #362a19;
+  --info: #79adea;
+  --info-soft: #1b2a3b;
+  --code-bg: #191a17;
+  --code-text: #e1e1d9;
+  --c-kw: #d19bf0;
+  --c-type: #6dc3dc;
+  --c-str: #9ccf86;
+  --c-com: #7c8074;
+  --c-num: #f0a46e;
+  --c-pre: #f08ba3;
+  --seg-1: #5a4520;
+  --seg-2: #1f4560;
+  --seg-3: #3e3164;
+  --seg-4: #24502f;
+  --seg-5: #5c2a33;
+  --shadow: none;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.75 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre, .mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace; }
+
+.layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+nav.toc {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  padding: 28px 18px 40px 24px; border-right: 1px solid var(--border);
+  font-size: 14px;
+}
+.toc .brand { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+.toc .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 18px; }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc li { margin: 1px 0; }
+.toc a {
+  display: flex; gap: 8px; align-items: baseline;
+  padding: 5px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; line-height: 1.45;
+}
+.toc a:hover { background: var(--surface-2); color: var(--text); }
+.toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.toc .num { font-variant-numeric: tabular-nums; min-width: 1.6em; opacity: .75; }
+.toc .done::after { content: "✓"; margin-left: auto; color: var(--accent); font-weight: 700; }
+.toc-tools { margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap; }
+button.chip {
+  font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
+}
+button.chip:hover { color: var(--text); }
+
+main { padding: 40px 48px 120px; min-width: 0; }
+.mobile-toc { display: none; }
+
+header.hero { margin-bottom: 36px; }
+.hero h1 { font-size: 34px; line-height: 1.25; margin: 0 0 12px; letter-spacing: -.01em; }
+.hero p { color: var(--muted); margin: 0; max-width: 760px; }
+
+section.chapter { margin: 0 0 64px; max-width: 860px; }
+h2 { font-size: 26px; line-height: 1.3; margin: 0 0 6px; padding-top: 12px; }
+h2 .kicker { display: block; font-size: 13px; color: var(--accent); font-weight: 600; letter-spacing: .06em; margin-bottom: 4px; }
+.lead { color: var(--muted); margin: 0 0 22px; }
+h3 { font-size: 19px; margin: 34px 0 8px; }
+h4 { font-size: 16px; margin: 22px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--info); }
+ul, ol { padding-left: 1.4em; }
+li { margin: 4px 0; }
+:not(pre) > code {
+  background: var(--surface-2); padding: 1px 6px; border-radius: 4px; font-size: .9em;
+  overflow-wrap: anywhere;
+}
+strong { font-weight: 650; }
+hr { border: none; border-top: 1px solid var(--border); margin: 32px 0; }
+
+.callout {
+  border-radius: 10px; padding: 14px 18px; margin: 18px 0; border: 1px solid var(--border);
+  background: var(--surface);
+}
+.callout > :first-child { margin-top: 0; }
+.callout > :last-child { margin-bottom: 0; }
+.callout .tag { font-size: 12.5px; font-weight: 700; letter-spacing: .04em; display: block; margin-bottom: 4px; }
+.callout.icpc { background: var(--accent-soft); border-color: transparent; }
+.callout.icpc .tag { color: var(--accent); }
+.callout.warn { background: var(--warn-soft); border-color: transparent; }
+.callout.warn .tag { color: var(--warn); }
+.callout.info { background: var(--info-soft); border-color: transparent; }
+.callout.info .tag { color: var(--info); }
+
+figure.code {
+  margin: 16px 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--code-bg);
+}
+figure.code figcaption {
+  display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  padding: 6px 12px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+figure.code figcaption a { color: var(--info); text-decoration: none; white-space: nowrap; }
+figure.code figcaption a:hover { text-decoration: underline; }
+figure.code pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.6; color: var(--code-text); tab-size: 2; }
+.tok-kw { color: var(--c-kw); }
+.tok-type { color: var(--c-type); }
+.tok-str { color: var(--c-str); }
+.tok-com { color: var(--c-com); font-style: italic; }
+.tok-num { color: var(--c-num); }
+.tok-pre { color: var(--c-pre); }
+
+.table-wrap { overflow-x: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.compare > div { min-width: 0; }
+.compare h4 { margin: 0 0 -6px; font-size: 13.5px; color: var(--muted); }
+
+/* 架构图 */
+.arch { display: grid; gap: 10px; margin: 18px 0; }
+.arch .row { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.box {
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; background: var(--surface); box-shadow: var(--shadow);
+  min-width: 0;
+}
+.box b { display: block; font-size: 14.5px; }
+.box small { color: var(--muted); font-size: 12.5px; display: block; line-height: 1.5; }
+.box.l-game { border-left: 4px solid var(--accent); }
+.box.l-net { border-left: 4px solid var(--info); }
+.box.l-util { border-left: 4px solid var(--warn); }
+.box.l-main { border-left: 4px solid var(--c-kw); }
+.arrow { text-align: center; color: var(--muted); font-size: 13px; line-height: 1.4; }
+
+/* 状态机 / 流程 */
+.flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0; }
+.flow .node { padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+.flow .edge { color: var(--muted); font-size: 12.5px; }
+
+.steps { counter-reset: step; list-style: none; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding: 2px 0 14px 44px; margin: 0; border-left: 2px solid var(--border); margin-left: 14px; }
+.steps > li:last-child { border-left-color: transparent; }
+.steps > li::before {
+  content: counter(step); position: absolute; left: -15px; top: 0; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center;
+}
+:root[data-theme="dark"] .steps > li::before { color: #10140f; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .steps > li::before { color: #10140f; } }
+.steps .where { font-size: 12.5px; color: var(--muted); }
+
+/* 字节流示意 */
+.stream { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; font-size: 13px; }
+.stream span { padding: 4px 8px; border-radius: 4px; }
+.stream .cut { background: transparent; color: var(--muted); padding: 4px 2px; }
+
+/* 交互小工具 */
+.lab { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 16px 18px; margin: 20px 0; box-shadow: var(--shadow); }
+.lab h4 { margin: 0 0 10px; }
+.lab label { font-size: 13.5px; color: var(--muted); display: block; margin-bottom: 4px; }
+.lab input[type=text] {
+  width: 100%; font: 14px/1.4 "Cascadia Code", Consolas, monospace; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.lab .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0; font-size: 14px; }
+.lab .controls label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--text); }
+.lab .out { font: 13.5px/1.6 "Cascadia Code", Consolas, monospace; background: var(--code-bg); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.bytes { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.seg { border-radius: 8px; padding: 6px 8px; min-width: 0; max-width: 100%; }
+.seg .hex { font: 13px/1.5 "Cascadia Code", Consolas, monospace; word-break: break-all; }
+.seg .lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.seg.s1 { background: var(--seg-1); } .seg.s2 { background: var(--seg-2); } .seg.s3 { background: var(--seg-3); }
+.seg.s4 { background: var(--seg-4); } .seg.s5 { background: var(--seg-5); }
+.bitrow { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; margin: 8px 0 2px; max-width: 520px; }
+.bitrow div { text-align: center; font: 12px/1.3 "Cascadia Code", Consolas, monospace; padding: 5px 0; border-radius: 4px; }
+
+details.quiz { border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 12px 0; background: var(--surface); }
+details.quiz summary { cursor: pointer; font-weight: 600; }
+details.quiz[open] summary { margin-bottom: 6px; }
+
+.mark-done { margin-top: 20px; }
+.mark-done label { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); cursor: pointer; }
+
+.tree { font: 13.5px/1.65 "Cascadia Code", Consolas, "Microsoft YaHei", monospace; background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto; white-space: pre; }
+
+@media (max-width: 960px) {
+  .layout { display: block; }
+  nav.toc { display: none; }
+  main { padding: 20px 16px 80px; }
+  .mobile-toc { display: block; margin: 0 0 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px 14px; }
+  .mobile-toc summary { font-weight: 600; cursor: pointer; }
+  .mobile-toc ol { padding-left: 1.3em; margin: 8px 0 4px; }
+  .hero h1 { font-size: 27px; }
+  h2 { font-size: 22px; }
+  .compare { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="目录">
+    <div class="brand">服务端源码导读</div>
+    <div class="sub">荒野求生 · C++ 服务端 · 约 3400 行</div>
+    <ol id="toc-list"></ol>
+    <div class="toc-tools">
+      <button class="chip" id="theme-btn" type="button">切换深色/浅色</button>
+      <button class="chip" id="reset-btn" type="button">清除阅读进度</button>
+    </div>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>从竞赛 C++ 到读懂整个服务端</h1>
+      <p>写给会算法、会 STL，但没写过工程项目的你。这份导读不需要任何额外资料：凡是读服务端代码会卡住的知识点——多文件编译、类和接口、现代 C++ 语法、网络编程、WebSocket 协议——都会在这里讲到，并且每个知识点都配上项目里的真实代码。</p>
+    </header>
+
+    <details class="mobile-toc"><summary>目录</summary><ol id="toc-mobile"></ol></details>
+
+    <!-- ============================================================ 0 -->
+    <section class="chapter" id="start" data-title="开始之前">
+      <h2><span class="kicker">第 0 章</span>开始之前</h2>
+      <p class="lead">先讲清楚这份导读怎么用，以及你已经会的东西能帮上多少忙。</p>
+
+      <h3>你已经具备的能力</h3>
+      <p>好消息是：服务端里<strong>真正"难"的部分，你大多已经会了</strong>。</p>
+      <ul>
+        <li><strong>位运算</strong>：SHA-1、Base64、WebSocket 帧解析、随机数生成器，本质上全是移位、异或、掩码。</li>
+        <li><strong>递归下降</strong>：JSON 解析器就是一道"表达式求值"题。</li>
+        <li><strong>模拟</strong>：游戏逻辑（子弹飞行、命中判定、复活、关卡流程）就是一道按时间步推进的模拟题。</li>
+        <li><strong>BFS</strong>：闯关模式里怪物绕开障碍物找玩家，用的就是网格上的多源 BFS。</li>
+        <li><strong>STL</strong>：<code>vector</code>、<code>string</code>、<code>unordered_map</code>、<code>queue</code>、<code>find_if</code>、<code>count_if</code> 到处都是。</li>
+      </ul>
+      <p>你缺的主要是三类"工程常识"：</p>
+      <ol>
+        <li><strong>项目怎么组织</strong>：头文件和源文件、编译和链接、命名空间、类的封装（第 1–4 章）。</li>
+        <li><strong>网络怎么通信</strong>：socket、TCP、非阻塞 I/O、事件循环（第 5 章）。</li>
+        <li><strong>协议长什么样</strong>：HTTP 握手、WebSocket 帧格式（第 6–7 章）。</li>
+      </ol>
+
+      <h3>推荐阅读路线</h3>
+      <div class="table-wrap"><table>
+        <tr><th>阶段</th><th>读导读的哪几章</th><th>同时打开哪些源码</th><th>目标</th></tr>
+        <tr><td>第一遍</td><td>0 → 4</td><td><code>rules.hpp</code>、<code>main.cpp</code>、<code>game_server.hpp</code></td><td>看懂 C++ 语法，不再被语法卡住</td></tr>
+        <tr><td>第二遍</td><td>9 → 10</td><td><code>game_server.cpp</code>、<code>room.cpp</code>、<code>team_room.cpp</code>、<code>campaign_room.cpp</code>、<code>pathfinding.cpp</code></td><td>先把网络当黑盒，看懂游戏逻辑</td></tr>
+        <tr><td>第三遍</td><td>5 → 8</td><td><code>platform.cpp</code>、<code>websocket_server.cpp</code>、<code>json.cpp</code>、<code>crypto.cpp</code></td><td>打开黑盒，看懂底层网络和协议</td></tr>
+        <tr><td>动手</td><td>11</td><td>任意</td><td>改几处代码，编译运行，确认自己真的懂了</td></tr>
+      </table></div>
+      <p>这是"自顶向下"的读法：先看业务（你熟悉的模拟逻辑），再看基础设施（你不熟悉的网络）。工程代码几乎都适合这么读——就像拿到一道题先看主函数在干什么，再去看每个子函数。</p>
+
+      <h3>在 VS Code 里高效读代码</h3>
+      <p>上一步已经给 C/C++ 插件配好了编译器，下面这些跳转功能现在都能用了。读工程代码时它们比"从头到尾滚动"高效得多：</p>
+      <div class="table-wrap"><table>
+        <tr><th>快捷键</th><th>作用</th><th>什么时候用</th></tr>
+        <tr><td><code>F12</code></td><td>跳到定义</td><td>看到一个函数/类型，想知道它是怎么实现的</td></tr>
+        <tr><td><code>Alt + ←</code></td><td>跳回上一个位置</td><td>看完定义，回到原来读的地方</td></tr>
+        <tr><td><code>Shift + F12</code></td><td>查找所有引用</td><td>想知道一个函数在哪些地方被调用</td></tr>
+        <tr><td><code>Ctrl + P</code></td><td>按文件名打开文件</td><td>输入 <code>room.cpp</code> 回车</td></tr>
+        <tr><td><code>Ctrl + Shift + O</code></td><td>列出当前文件的所有函数</td><td>快速了解一个文件有哪些东西</td></tr>
+        <tr><td>鼠标悬停</td><td>显示类型和注释</td><td>看到 <code>auto</code> 不知道是什么类型时</td></tr>
+      </table></div>
+      <p>本页每段代码上方都标了文件和行号。<strong>如果你是直接双击打开这个 HTML 文件的</strong>，代码右上角会出现"在 VS Code 中打开"，点一下就跳到对应行。</p>
+      <p>为了讲解，部分代码片段省略了无关的行（用 <code>// ...</code> 表示），或者补充了源码里没有的注释。逻辑以源码为准。</p>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="start"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 全景 -->
+    <section class="chapter" id="overview" data-title="全景图：服务端在做什么">
+      <h2><span class="kicker">全景</span>服务端在做什么</h2>
+      <p class="lead">读任何项目之前，先搞清楚它的"输入"和"输出"是什么、分几层、每层负责什么。</p>
+
+      <h3>一句话概括</h3>
+      <p>服务端是一个一直运行的程序，它在 3000 端口等待浏览器连接；每个连上来的浏览器会发来"我要加入""我移动到了 (x, y)""我朝某方向攻击"这样的消息；服务端维护所有玩家、怪物和子弹的状态，每 50 毫秒推进一帧：移动子弹和怪物、判定命中和伤害、推进闯关进度，然后把结果广播给房间里的玩家。</p>
+      <p>游戏有两种模式：<strong>团队对战</strong>（红蓝两队互打，全服只有一个房间）和<strong>闯关模式</strong>（最多 4 人一起打怪物，房主在大厅创建房间，每个房间开始后各自是一局）。玩家可以选三种职业：坦克、射手、刺客。</p>
+
+      <h3>谁和谁通信</h3>
+      <div class="arch">
+        <div class="row">
+          <div class="box"><b>浏览器（Vue + Phaser）</b><small>画地图、读键盘、发消息、收消息后更新画面</small></div>
+          <div class="box"><b>Vite 开发服务器 :5173</b><small>提供网页文件；把 <code>/ws</code> 连接原样转发到 3000 端口</small></div>
+          <div class="box l-main"><b>C++ 服务端 :3000</b><small>本导读的主角：<code>server/</code> 目录</small></div>
+        </div>
+      </div>
+      <p>浏览器和服务端之间用的是 <strong>WebSocket</strong>：一条一直不断开的双向连接，双方都可以随时给对方发一条"消息"，每条消息是一段 JSON 文本，比如：</p>
+      <script type="text/x-code" data-lang="text">
+浏览器 → 服务端   {"type":"attack","dirX":1,"dirY":0}
+服务端 → 浏览器   {"type":"bulletFired","bullet":{"id":7,"ownerId":"3fa9...","x":120,"y":96,"vx":520,"vy":0}}
+服务端 → 浏览器   {"type":"damaged","id":"m12","hp":1,"amount":2,"by":"3fa9..."}
+</script>
+      <p>所有消息类型定义在 <code>shared/protocol.ts</code>（TypeScript 写的，C++ 这边按相同字段手动实现）。</p>
+
+      <h3>服务端内部分四层</h3>
+      <div class="arch">
+        <div class="box l-main"><b>main.cpp — 主循环</b><small>启动、读端口、无限循环：等网络事件 → 每 50ms 推进一帧游戏 → 每 30s 心跳</small></div>
+        <div class="arrow">↓ 调用</div>
+        <div class="row">
+          <div class="box l-game"><b>game/game_server — 调度中心</b><small>管理所有连接：谁在大厅、谁在哪个房间；闯关房间的创建、加入、选关和开始；解析消息并分发</small></div>
+          <div class="box l-game"><b>game/room — 房间基类</b><small>两种模式共用：血量、远程 / 近战攻击、子弹、伤害、复活</small></div>
+          <div class="box l-game"><b>game/team_room、campaign_room</b><small>两种模式各自的规则：分队计分；关卡、刷怪、怪物 AI</small></div>
+        </div>
+        <div class="row">
+          <div class="box l-game"><b>game/pathfinding</b><small>BFS 距离场、圆形碰撞、视线判断（给怪物用）</small></div>
+          <div class="box l-game"><b>game/levels、map、rules</b><small>关卡数据、地图生成（与前端逐格一致）、职业和怪物数值</small></div>
+        </div>
+        <div class="arrow">↓ 通过 send / 回调 通信</div>
+        <div class="row">
+          <div class="box l-net"><b>net/websocket_server — 协议层</b><small>HTTP 握手、WebSocket 帧的拆包和打包、关闭流程、心跳</small></div>
+          <div class="box l-net"><b>net/platform — 系统层</b><small>把 Windows 和 Linux 的 socket 接口差异包起来</small></div>
+        </div>
+        <div class="arrow">↑ 都会用到</div>
+        <div class="row">
+          <div class="box l-util"><b>util/json</b><small>解析收到的 JSON、生成要发的 JSON</small></div>
+          <div class="box l-util"><b>util/crypto</b><small>SHA-1 + Base64，只在握手时用一次</small></div>
+          <div class="box l-util"><b>util/log</b><small>带时间戳打印日志</small></div>
+        </div>
+      </div>
+      <div class="callout info">
+        <span class="tag">分层的意义</span>
+        <p><strong>下层不知道上层的存在。</strong> <code>websocket_server</code> 完全不知道"玩家""子弹"是什么，它只知道"连接 #5 收到了一段文本"；<code>room</code> 也不知道 socket 是什么，它只知道"给连接 #5 发一段文本"。这样每一层都可以单独读、单独改、单独测试。你读代码的时候，也可以一次只关心一层。</p>
+      </div>
+
+      <h3>目录结构</h3>
+      <div class="tree">server/
+├── build.bat                  编译脚本（第 1 章讲）
+└── src/
+    ├── main.cpp               程序入口：找配置文件 + 主循环（148 行）
+    ├── game/
+    │   ├── rules.hpp          模式规则：复活时间、房间人数、关卡节奏、关卡特色（107 行）
+    │   ├── config.hpp / .cpp  读取并校验 shared/game-config.json：职业和怪物的数值（102 + 266 行）
+    │   ├── map.hpp / .cpp     地图生成（44 + 129 行）
+    │   ├── pathfinding.hpp / .cpp   BFS 距离场、碰撞、视线（47 + 123 行）
+    │   ├── levels.hpp / .cpp  十一个关卡的数据（45 + 139 行）
+    │   ├── room.hpp / .cpp    房间基类：两种模式共用的战斗逻辑（247 + 545 行）
+    │   ├── team_room.hpp / .cpp     团队对战规则（33 + 61 行）
+    │   ├── campaign_room.hpp / .cpp 闯关：关卡流程、刷怪、怪物 AI、陨石和水晶（173 + 913 行）
+    │   └── game_server.hpp / .cpp   连接、大厅与闯关房间的调度（92 + 443 行）
+    ├── net/
+    │   ├── platform.hpp / .cpp      socket 跨平台封装（57 + 138 行）
+    │   └── websocket_server.hpp / .cpp   WebSocket 服务器（70 + 437 行）
+    └── util/
+        ├── json.hpp / .cpp    JSON 解析与生成（66 + 345 行）
+        ├── crypto.hpp / .cpp  SHA-1 与 Base64（15 + 91 行）
+        └── log.hpp            日志（23 行）</div>
+      <p>一共约 3900 行。和一道难题的代码量比，大概是二三十道题的量，完全读得完。其中网络和工具部分（net、util，约 1200 行）和游戏规则无关，可以先当黑盒。</p>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="overview"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 1 -->
+    <section class="chapter" id="ch1" data-title="从单文件到多文件">
+      <h2><span class="kicker">第 1 章</span>从单文件到多文件</h2>
+      <p class="lead">竞赛时你永远只有一个 <code>.cpp</code>。工程项目把代码拆到很多文件里，这一章讲清楚它们是怎么拼成一个程序的。</p>
+
+      <h3>1.1 为什么要拆文件</h3>
+      <p>如果把 3400 行全写进一个文件，你想找"子弹命中判定"就得在一大坨代码里翻。拆开以后，按职责分文件，文件名就是目录。另外，改了一个文件只需要重新编译这一个文件（本项目为了简单每次全量编译，但大项目非常依赖这一点）。</p>
+
+      <h3>1.2 头文件 .hpp 和源文件 .cpp</h3>
+      <p>每个模块通常有两个文件：</p>
+      <ul>
+        <li><strong>头文件（.hpp）= 声明</strong>：告诉别人"我有哪些函数、哪些类，参数和返回值是什么"。相当于一份目录或说明书。</li>
+        <li><strong>源文件（.cpp）= 定义</strong>：函数体的具体实现。</li>
+      </ul>
+      <p>看 <code>crypto</code> 这个最小的例子。头文件只有两行"签名"：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/util/crypto.hpp:1">
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace util {
+
+/** SHA-1 摘要，仅用于 WebSocket 握手（RFC 6455 规定），不用于安全场景 */
+std::array<uint8_t, 20> sha1(std::string_view data);
+
+std::string base64Encode(const uint8_t* data, size_t size);
+
+}  // namespace util
+</script>
+      <p>具体怎么算，写在 <code>crypto.cpp</code> 里。别的文件想用 SHA-1，只要 <code>#include "../util/crypto.hpp"</code>，就能调用 <code>util::sha1(...)</code>，完全不需要看它的实现。</p>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照</span>
+        <p>你在竞赛里写过"先声明后定义"吗？比如两个函数互相递归时，要在前面先写一行 <code>int g(int);</code>。头文件做的就是同一件事，只不过把这些"先声明"集中放到了一个单独的文件里，让所有 .cpp 都能 include。</p>
+      </div>
+
+      <h3>1.3 #include 到底做了什么</h3>
+      <p><code>#include "xxx.hpp"</code> 的效果就是<strong>把那个文件的内容原样复制粘贴到这里</strong>，没有任何魔法。</p>
+      <ul>
+        <li><code>#include &lt;vector&gt;</code>（尖括号）：去标准库/系统目录找。</li>
+        <li><code>#include "room.hpp"</code>（双引号）：先在当前文件所在目录找，路径是相对的，所以有 <code>"../util/json.hpp"</code> 这种写法。</li>
+      </ul>
+      <p>你习惯的 <code>#include &lt;bits/stdc++.h&gt;</code> 会一次性粘贴整个标准库，工程里不这么用：编译慢，而且只有 GCC 有。工程代码是<strong>用到什么 include 什么</strong>，所以每个文件开头都有一串 include，看一眼就知道这个文件依赖了哪些东西。</p>
+
+      <h4>#pragma once</h4>
+      <p>每个头文件第一行都是 <code>#pragma once</code>。因为 include 是复制粘贴，如果 <code>room.hpp</code> include 了 <code>map.hpp</code>，<code>game_server.hpp</code> 又 include 了 <code>room.hpp</code>，那 <code>map.hpp</code> 的内容就可能在同一个 .cpp 里出现两次，导致"重复定义"编译错误。<code>#pragma once</code> 的意思是"同一个文件里，这个头文件最多被粘贴一次"。</p>
+
+      <h3>1.4 编译和链接：程序是怎么生成的</h3>
+      <p>你在竞赛里敲 <code>g++ a.cpp -o a</code>，其实一步里做了两件事：</p>
+      <ol>
+        <li><strong>编译</strong>：每个 .cpp（连同它 include 进来的头文件）<em>单独</em>编译成一个目标文件（机器码，但里面对其他文件函数的调用还是"空着"的）。</li>
+        <li><strong>链接</strong>：把所有目标文件拼起来，把"空着的调用"填上真正的地址，生成 exe。</li>
+      </ol>
+      <p>举例：<code>websocket_server.cpp</code> 里调用了 <code>util::sha1</code>。编译它的时候，编译器只看到了 <code>crypto.hpp</code> 里的声明，知道这个函数存在、参数类型对，就先留个"空位"；链接时链接器在 <code>crypto.cpp</code> 编出来的目标文件里找到了 <code>sha1</code> 的机器码，把空位填上。</p>
+      <div class="callout warn">
+        <span class="tag">两种常见报错，分别来自哪一步</span>
+        <ul>
+          <li><code>'xxx' was not declared in this scope</code>：<strong>编译</strong>错误，忘了 include 对应的头文件。</li>
+          <li><code>undefined reference to 'xxx'</code>：<strong>链接</strong>错误，有声明但找不到定义，通常是 build.bat 里漏了某个 .cpp。</li>
+          <li><code>multiple definition of 'xxx'</code>：<strong>链接</strong>错误，同一个函数被定义了两次，通常是在头文件里写了函数体却没加 <code>inline</code>（见 1.6）。</li>
+        </ul>
+      </div>
+
+      <h3>1.5 逐项读懂 build.bat</h3>
+      <script type="text/x-code" data-lang="bat" data-src="server/build.bat:16">
+g++ -std=c++20 -O2 -Wall -Wextra -ffp-contract=off -D_WIN32_WINNT=0x0A00 -static ^
+  -o build\wilderness-server.exe ^
+  src\main.cpp src\net\platform.cpp src\net\websocket_server.cpp ^
+  src\util\json.cpp src\util\crypto.cpp ^
+  src\game\map.cpp src\game\pathfinding.cpp src\game\levels.cpp src\game\room.cpp src\game\team_room.cpp src\game\campaign_room.cpp src\game\game_server.cpp ^
+  -lws2_32 || exit /b 1
+</script>
+      <p>行尾的 <code>^</code> 是 Windows 批处理的"续行符"，整段其实是一条命令。逐个参数解释：</p>
+      <div class="table-wrap"><table>
+        <tr><th>参数</th><th>含义</th><th>为什么需要</th></tr>
+        <tr><td><code>-std=c++20</code></td><td>按 C++20 标准编译</td><td>用到了 <code>std::erase_if</code> 等 C++20 特性</td></tr>
+        <tr><td><code>-O2</code></td><td>开优化</td><td>和竞赛一样</td></tr>
+        <tr><td><code>-Wall -Wextra</code></td><td>打开几乎所有警告</td><td>工程习惯：让编译器帮你找"能编过但可疑"的代码，比如未使用的变量、有符号和无符号比较</td></tr>
+        <tr><td><code>-ffp-contract=off</code></td><td>禁止把 <code>a*b+c</code> 合并成一条 FMA 指令</td><td>FMA 少一次舍入，结果和 JavaScript 可能差最后一位，地图就可能不一致（第 9 章细讲）</td></tr>
+        <tr><td><code>-D_WIN32_WINNT=0x0A00</code></td><td>定义一个宏，值为 0x0A00（Windows 10）</td><td>Windows 头文件根据它决定开放哪些 API，<code>WSAPoll</code> 要求至少 Vista（0x0600）</td></tr>
+        <tr><td><code>-static</code></td><td>静态链接</td><td>把 C++ 运行库直接打包进 exe。否则 exe 可能依赖 GCC 自带的 dll（如 libstdc++-6.dll），拷到没装 GCC 的电脑上就运行不了</td></tr>
+        <tr><td><code>-o ...exe</code></td><td>输出文件名</td><td>和竞赛一样</td></tr>
+        <tr><td>12 个 .cpp</td><td>参与编译的源文件</td><td>头文件不用写：它们会被 include 进 .cpp。新增一个 .cpp 一定要加到这里，否则链接报 undefined reference（这次加闯关模式时就往这里加了 4 个文件）</td></tr>
+        <tr><td><code>-lws2_32</code></td><td>链接 Windows 的 socket 库 <code>ws2_32</code></td><td><code>socket</code>、<code>recv</code>、<code>send</code> 这些函数的实现在系统库里</td></tr>
+        <tr><td><code>|| exit /b 1</code></td><td>编译失败就以错误码退出</td><td>让 <code>start-server.bat</code> 知道失败了，不再去启动旧的 exe</td></tr>
+      </table></div>
+
+      <h3>1.6 头文件里能写什么、不能写什么</h3>
+      <p>一个头文件会被很多 .cpp include，相当于它的内容在很多个"编译单元"里各出现一次。所以：</p>
+      <ul>
+        <li><strong>声明</strong>可以重复，随便放头文件。</li>
+        <li><strong>普通函数的定义</strong>不能放头文件，否则每个 include 它的 .cpp 都有一份，链接时报 multiple definition。</li>
+        <li>非要在头文件里写函数体，就加 <code>inline</code>，意思是"允许出现多份，链接器保留一份就行"。<code>log.hpp</code> 就是这么做的：</li>
+      </ul>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/util/log.hpp:10">
+/** 输出一行带时间的日志，并立即刷新（输出被重定向到管道时也能实时看到） */
+inline void log(std::string_view text) {
+  // ...
+  std::printf("[%02d:%02d:%02d] %.*s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(text.size()), text.data());
+  std::fflush(stdout);
+}
+</script>
+      <ul>
+        <li><strong>写在类定义里的成员函数</strong>自动就是 inline 的，所以 <code>websocket_server.hpp</code> 里 <code>void setHandler(...) { handler_ = handler; }</code> 这种短函数可以直接写在头文件里。</li>
+        <li><strong>常量</strong>用 <code>inline constexpr</code>，见 <code>rules.hpp</code>：</li>
+      </ul>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/rules.hpp:18">
+namespace rules {                 // 外面还套着一层 namespace game
+
+/** 团队对战：被击败后多久复活（毫秒） */
+inline constexpr int kRespawnDelayMs = 3000;
+/** 自定义头像 data URL 的最大长度（字符） */
+inline constexpr size_t kAvatarMaxLength = 40'000;
+/** 攻击时客户端上报的出手位置，与服务端记录的位置最多相差多少像素 */
+inline constexpr double kMaxAttackOriginDrift = 80;
+// ...
+
+}  // namespace rules
+</script>
+      <p><code>constexpr</code> 表示"编译期就确定的常量"，比 <code>#define</code> 好在有类型、有作用域。<code>40'000</code> 里的单引号是 C++14 的数字分隔符，就是 40000，只是好读。</p>
+      <p>职业和怪物的数值（生命、伤害、攻击距离……）不在这里，而是放在两端共用的配置文件 <code>shared/game-config.json</code> 里，服务端启动时读进 <code>config.hpp</code> 里的结构体（第 8.6 节）。结构体的每个字段都写了<strong>默认成员初始化</strong>，这样 <code>RoleConfig cfg;</code> 声明出来的对象没有"随机值"，配置里没写的字段（比如射手没有 <code>range</code>）就是 0：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/config.hpp:22">
+struct RoleConfig {
+  /** 协议中的职业名：tank / shooter / assassin */
+  std::string key;
+  std::string name;
+  int maxHp = 1;
+  /** 移动速度倍率：移动由客户端计算，服务端只是读进来校验 */
+  double speed = 1;
+  bool ranged = false;
+  int damage = 1;
+  int cooldownMs = 500;
+  // 近战
+  double range = 0;
+  double arcDeg = 0;
+  double knockback = 0;
+  double lunge = 0;
+  // 远程
+  double bulletSpeed = 0;
+  double bulletRange = 0;
+};
+</script>
+      <p>竞赛里全局数组默认是 0，但<strong>局部变量和 new 出来的对象不会自动清零</strong>，读到的是内存里残留的垃圾值。给每个字段写上默认值是工程代码的好习惯，相当于自带了一次 <code>memset</code>。</p>
+
+      <h4>只在本文件用的辅助函数：匿名命名空间</h4>
+      <p>反过来，有些函数只给当前 .cpp 自己用，不想暴露出去，就放进<strong>匿名命名空间</strong> <code>namespace { ... }</code>：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:11">
+namespace {
+
+/** 握手请求头最大长度 */
+constexpr size_t kMaxHandshake = 8 * 1024;
+
+std::string toLower(std::string_view s) {
+  std::string out(s);
+  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::tolower(c); });
+  return out;
+}
+
+}  // namespace
+</script>
+      <p>放进匿名命名空间的东西只在这个 .cpp 内可见，别的 .cpp 就算也定义了一个 <code>toLower</code> 也不会冲突。效果等同于给函数加 <code>static</code>。</p>
+
+      <details class="quiz"><summary>自测：如果我新建了 src/game/chat.cpp，需要改哪里？</summary>
+        <p>两处：① 新建对应的 <code>chat.hpp</code> 放声明，让需要的文件 include；② 在 <code>build.bat</code> 的编译命令里加上 <code>src\game\chat.cpp</code>，否则链接时会报 <code>undefined reference</code>。</p>
+      </details>
+      <details class="quiz"><summary>自测：为什么 rules.hpp 里的常量可以放头文件，而 room.cpp 里的 Room::join 不行？</summary>
+        <p><code>inline constexpr</code> 变量允许在多个编译单元里出现，链接器只保留一份；<code>Room::join</code> 是普通函数定义，放进被多处 include 的头文件就会有多份定义，链接时冲突。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch1"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 2 -->
+    <section class="chapter" id="ch2" data-title="竞赛写法 vs 工程写法">
+      <h2><span class="kicker">第 2 章</span>竞赛写法 vs 工程写法</h2>
+      <p class="lead">同样是 C++，工程代码看起来"啰嗦"很多。这一章解释那些啰嗦背后的理由，看懂了就不会觉得陌生。</p>
+
+      <h3>2.1 一眼对比</h3>
+      <div class="compare">
+        <div>
+          <h4>竞赛风格</h4>
+          <script type="text/x-code" data-lang="cpp">
+#include <bits/stdc++.h>
+using namespace std;
+const int N = 1e5 + 5;
+int px[N], py[N], cnt;
+
+bool hit(int i, double bx, double by) {
+  double dx = px[i] - bx, dy = py[i] - by;
+  return dx*dx + dy*dy <= 18*18;
+}
+</script>
+        </div>
+        <div>
+          <h4>工程风格（本项目）</h4>
+          <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:699">
+Room::Player* Room::findPlayerHit(const Bullet& bullet) {
+  const double hitDist = gameConfig().playerRadius + gameConfig().bulletRadius;
+  for (Player& p : players_) {
+    // 同阵营（队友）、射击者本人和已被击败的玩家不会被击中
+    if (!p.alive || p.faction == bullet.owner.faction || p.id == bullet.owner.id) continue;
+    double dx = p.x - bullet.x, dy = p.y - bullet.y;
+    if (dx * dx + dy * dy <= hitDist * hitDist) return &p;
+  }
+  return nullptr;
+}
+</script>
+        </div>
+      </div>
+      <p>核心算法完全一样（圆和圆相交：距离的平方 ≤ 半径和的平方）。区别在于：数据装在结构体里而不是全局数组里；魔法数字 18 变成了从配置文件读出来的两个半径（<code>gameConfig()</code> 返回全局唯一的配置，第 8.6 节）；函数属于 <code>Room</code> 类；有注释。</p>
+      <p>"同阵营"在团队对战里就是同一队，在闯关模式里是所有玩家（他们和怪物不同阵营）。同一个判断在两种模式下都能用，这是第 9 章讲的设计。</p>
+
+      <h3>2.2 命名空间 namespace</h3>
+      <p>工程代码不写 <code>using namespace std;</code>，因为一个大项目会引入很多库，名字很容易撞（比如你自己也想写个 <code>log</code> 函数，而 <code>std</code> 里有数学函数 <code>log</code>）。本项目把代码分到三个命名空间里：</p>
+      <ul>
+        <li><code>net::</code>：网络层，如 <code>net::WebSocketServer</code></li>
+        <li><code>game::</code>：游戏逻辑，如 <code>game::Room</code>；还有嵌套的 <code>game::rules::</code></li>
+        <li><code>util::</code>、<code>json::</code>：工具，如 <code>util::log</code>、<code>json::parse</code></li>
+      </ul>
+      <p>在命名空间 <code>game</code> 内部写代码时，用 <code>game</code> 里的东西不用加前缀；用别的命名空间的东西要加前缀，或者用 <code>using</code> 单独引入一个名字：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.hpp:17">
+namespace game {
+
+using net::Clock;     // 之后在 game 里可以直接写 Clock，不用写 net::Clock
+using net::ConnId;
+</script>
+      <p>命名空间可以嵌套：<code>rules.hpp</code> 里先是 <code>namespace game {</code>，在里面定义 <code>Role</code>、<code>MonsterType</code> 两个枚举，再套一层 <code>namespace rules {</code> 放模式规则的常量，所以外面用的时候写 <code>game::rules::kRespawnDelayMs</code>，在 <code>game</code> 里面写 <code>rules::kRespawnDelayMs</code>。C++17 还允许把两层简写成一行：<code>namespace game::rules { }</code>。</p>
+
+      <h3>2.3 类：把数据和操作它的函数绑在一起</h3>
+      <p>你肯定用过 <code>struct</code> 存数据。<code>class</code> 和 <code>struct</code> 在 C++ 里几乎一样，唯一的区别是默认访问权限：<code>struct</code> 默认 public，<code>class</code> 默认 private。本项目的习惯是：</p>
+      <ul>
+        <li><strong>纯数据</strong>用 <code>struct</code>，字段全公开。比如 <code>WorldConfig</code>、<code>JoinRequest</code>、<code>Room::Bullet</code>。</li>
+        <li><strong>有"规矩"的对象</strong>用 <code>class</code>，数据藏起来，只能通过公开的函数操作。比如 <code>Room</code>：你不能直接改玩家的血量，只能通过 <code>attack</code> 让伤害逻辑去改。</li>
+      </ul>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.hpp:58">
+class Room {
+ public:                                   // 外部（GameServer）能调用的"接口"
+  using SendFn = std::function<void(ConnId, const std::string&)>;
+
+  Room(std::string mode, WorldConfig world, SendFn send);   // 构造函数
+  virtual ~Room() = default;
+
+  std::string join(ConnId conn, const JoinRequest& req);
+  void leave(const std::string& playerId);
+  void move(const std::string& playerId, double x, double y, std::optional<double> epoch);
+  void attack(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
+              std::optional<double> fromY, Clock::time_point now);
+  virtual void tick(double dt, Clock::time_point now);
+
+ protected:                                // 只有 Room 自己和它的子类能访问
+  struct Player { /* id、名字、职业、阵营、坐标、血量…… */ };
+  struct Monster { /* ... */ };
+  struct Bullet { /* ... */ };
+
+  virtual void placeNewPlayer(Player& p, const JoinRequest& req) = 0;   // 由子类实现（第 4 章）
+  // ...
+  void damagePlayer(Player& victim, int amount, const Attacker& by, Clock::time_point now, double kx = 0,
+                    double ky = 0);
+  // ...
+
+  std::string mode_;
+  WorldConfig world_;
+  TileMap map_;
+  SendFn send_;
+  std::vector<Player> players_;
+  std::vector<Monster> monsters_;
+  std::vector<Bullet> bullets_;
+  std::mt19937 rng_;
+
+ private:                                  // 只有 Room 自己能访问，子类也不行
+  void stepBullets(double dt, Clock::time_point now);
+  // ...
+};
+</script>
+      <p>读一个类时的技巧：<strong>先只看 public 部分</strong>，它告诉你这个类"能做什么"；其余部分是"怎么做"，需要时再看。<code>Room</code> 的 public 部分翻译成人话就是：可以加入、离开、移动、攻击、推进一帧。这就是房间对外的全部能力。</p>
+      <p>访问权限有三级：<code>public</code> 谁都能用；<code>private</code> 只有这个类自己能用；<code>protected</code> 介于两者之间，这个类和它的<strong>子类</strong>能用。<code>Room</code> 是一个"基类"，团队对战 <code>TeamRoom</code> 和闯关 <code>CampaignRoom</code> 都从它派生（第 4、9 章讲），所以子类要用到的成员都放在 protected 里。</p>
+
+      <h4>成员函数在 .cpp 里怎么写</h4>
+      <p>类里只写声明，函数体写在 .cpp 里时要加上 <code>类名::</code>，告诉编译器这是哪个类的函数：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:142">
+void Room::move(const std::string& playerId, double x, double y, std::optional<double> epoch) {
+  // 切换关卡前发出、切换之后才到达的移动消息，坐标属于旧地图，直接丢弃
+  if (epoch && *epoch != epoch_) return;
+  Player* p = findPlayer(playerId);
+  // 已被击败的玩家上报的位置一律忽略
+  if (!p || !p->alive) return;
+  // 移动与碰撞由客户端计算，服务端只做边界限制
+  p->x = std::clamp(x, 0.0, world_.width * world_.tileSize);
+  p->y = std::clamp(y, 0.0, world_.height * world_.tileSize);
+  p->moved = true;
+}
+</script>
+      <p>在成员函数里可以直接用成员变量（<code>world_</code>）和其他成员函数（<code>findPlayer</code>），它们隐含地指"当前这个对象的"，相当于 <code>this-&gt;world_</code>。返回类型如果是类内部定义的类型，也要加前缀：<code>Room::Player* Room::findPlayer(...)</code>。</p>
+
+      <h4>命名约定</h4>
+      <div class="table-wrap"><table>
+        <tr><th>写法</th><th>含义</th><th>例子</th></tr>
+        <tr><td>结尾下划线 <code>xxx_</code></td><td>类的私有成员变量</td><td><code>players_</code>、<code>ws_</code>、<code>handler_</code></td></tr>
+        <tr><td><code>k</code> 开头</td><td>常量</td><td><code>kRespawnDelayMs</code>、<code>kMaxMessage</code></td></tr>
+        <tr><td>大写开头</td><td>类型（类、结构体、枚举）</td><td><code>Room</code>、<code>Player</code>、<code>Tile</code></td></tr>
+        <tr><td>小写开头驼峰</td><td>函数、局部变量</td><td><code>findPlayerHit</code>、<code>spawnPoint</code></td></tr>
+      </table></div>
+      <p>知道这个约定后，看到 <code>c.out</code> 就知道是结构体字段，看到 <code>conns_</code> 就知道是当前类的成员，看到 <code>kTick</code> 就知道是常量，读代码会快很多。</p>
+
+      <h3>2.4 构造函数和初始化列表</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:29">
+Room::Room(std::string mode, WorldConfig world, SendFn send)
+    : mode_(std::move(mode)),
+      world_(std::move(world)),
+      map_(generateMap(world_.width, world_.height, world_.seed)),
+      send_(std::move(send)),
+      rng_(std::random_device{}()) {}
+</script>
+      <p>构造函数就是"创建对象时自动调用的函数"，名字和类名相同、没有返回值。冒号后面那一串叫<strong>初始化列表</strong>：在函数体执行之前，直接用括号里的值构造每个成员。这里函数体是空的 <code>{}</code>，所有工作都在初始化列表里做完了：生成地图、初始化随机数生成器。</p>
+      <p>注意 <code>map_</code> 用到了 <code>world_</code>：这是安全的，因为成员按<strong>在类里声明的顺序</strong>初始化，<code>world_</code> 声明在 <code>map_</code> 前面。（<code>std::move</code> 第 3 章讲。）</p>
+      <p>子类的构造函数要先构造基类部分，写法是在初始化列表里"调用"基类的构造函数：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/team_room.cpp:9">
+TeamRoom::TeamRoom(SendFn send) : Room("team", WorldConfig{}, std::move(send)) {}
+</script>
+      <p>成员变量后面直接写 <code>= 0</code>（如 <code>int scoreRed_ = 0;</code>）叫默认成员初始化，构造函数没管的成员就用这个值。<code>Player</code>、<code>Bullet</code> 这些结构体的每个字段都带默认值，所以 <code>Player p;</code> 之后所有字段都是确定的，不会出现竞赛里"局部变量没初始化是随机值"的问题。</p>
+
+      <h4>explicit</h4>
+      <p><code>explicit WebSocketServer(std::string path);</code> 里的 <code>explicit</code> 禁止隐式转换。没有它，<code>WebSocketServer s = "/ws";</code> 这种奇怪的写法也能编译通过。单参数构造函数习惯上都加 <code>explicit</code>，看到时可以直接忽略。</p>
+
+      <h3>2.5 const：承诺"不修改"</h3>
+      <p><code>const</code> 在工程代码里出现得非常频繁，有三种位置：</p>
+      <ul>
+        <li><strong>参数 <code>const T&amp;</code></strong>：传引用避免复制（字符串可能很长），加 const 承诺不改它。你在竞赛里写 <code>void dfs(const vector&lt;int&gt;&amp; g)</code> 也是这个道理。</li>
+        <li><strong>成员函数末尾的 const</strong>：<code>int teamSize(Faction team) const;</code> 表示这个函数不会修改对象的任何成员。看到它就知道这是个"只读查询"。</li>
+        <li><strong>返回 <code>const T*</code></strong>：<code>const json::Value* get(...) const;</code> 返回的指针只能读，不能通过它修改。</li>
+      </ul>
+      <p>读代码时，<code>const</code> 是很有用的信息：一个函数如果是 const 的，你就可以确定它没有副作用，跳过它不会漏掉状态变化。</p>
+
+      <h3>2.6 enum class：有作用域的枚举</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/map.hpp:12">
+enum class Tile : uint8_t { Grass = 0, Dirt = 1, Sand = 2, Water = 3, Tree = 4, Rock = 5 };
+</script>
+      <ul>
+        <li>使用时必须带前缀：<code>Tile::Water</code>，不会和别的 <code>Water</code> 冲突。</li>
+        <li>不能和 int 隐式互转：<code>Tile t = 3;</code> 编译不过，必须 <code>static_cast&lt;Tile&gt;(3)</code>，防止把整数误当枚举用。</li>
+        <li><code>: uint8_t</code> 指定底层类型占 1 字节，60×60 的地图只占 3.6KB。</li>
+      </ul>
+      <p>项目里其他的枚举：</p>
+      <ul>
+        <li><code>Role { Tank, Shooter, Assassin }</code> 职业、<code>MonsterType { Slime, Wolf, Archer, Golem }</code> 怪物种类（rules.hpp）。</li>
+        <li><code>Faction { Red, Blue, Heroes, Monsters }</code> 阵营：不同阵营之间才会互相伤害（room.hpp）。</li>
+        <li><code>Connection::State</code>（连接的状态机，第 6 章）和 <code>CampaignRoom::Phase</code>（闯关进度的状态机，第 9 章）。</li>
+      </ul>
+
+      <h3>2.7 四种类型转换</h3>
+      <p>竞赛里你可能写 <code>(int)x</code>。工程代码用更"显眼"的写法，方便搜索和审查：</p>
+      <div class="table-wrap"><table>
+        <tr><th>写法</th><th>用途</th><th>项目中的例子</th></tr>
+        <tr><td><code>static_cast&lt;T&gt;(x)</code></td><td>普通的数值/类型转换，最常见</td><td><code>static_cast&lt;int&gt;(text.size())</code></td></tr>
+        <tr><td><code>reinterpret_cast&lt;T&gt;(p)</code></td><td>把一块内存"当成另一种类型来看"，危险，只在处理原始字节时用</td><td>把 <code>char*</code> 当 <code>uint8_t*</code> 读字节；把 <code>sockaddr_in6*</code> 当 <code>sockaddr*</code> 传给系统函数</td></tr>
+        <tr><td><code>const_cast</code></td><td>去掉 const</td><td>本项目没用</td></tr>
+        <tr><td><code>dynamic_cast</code></td><td>运行时检查的多态转换</td><td>本项目没用</td></tr>
+      </table></div>
+      <div class="callout info">
+        <span class="tag">为什么老是转成 unsigned char</span>
+        <p>你会经常看到 <code>static_cast&lt;unsigned char&gt;(s[i])</code>。因为 <code>char</code> 在 x86 上是<strong>有符号</strong>的，中文的 UTF-8 字节（如 0xE4）存成 char 是负数 -28，拿去和 0x80 比较、做移位都会出错。先转成 <code>unsigned char</code> 就得到 0~255 的正常值。</p>
+      </div>
+
+      <details class="quiz"><summary>自测：players_ 是 protected 的，GameServer 想知道红队有几个人怎么办？</summary>
+        <p>调用 <code>TeamRoom</code> 的 public 函数 <code>team_-&gt;teamSize(Faction::Red)</code>（生成大厅消息时就是这么做的）。这正是封装的意义：外部只能通过类允许的方式访问内部数据。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch2"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 3 -->
+    <section class="chapter" id="ch3" data-title="现代 C++ 工具箱">
+      <h2><span class="kicker">第 3 章</span>现代 C++ 工具箱</h2>
+      <p class="lead">C++11 到 C++20 引入的一批语法和类型，在本项目里大量出现。每个都配上项目里的用法。</p>
+
+      <h3>3.1 std::string_view：只读的字符串"窗口"</h3>
+      <p><code>string_view</code> 只存两样东西：一个指针和一个长度，指向别人的字符串。它不拥有内存，复制它几乎没有代价，<code>substr</code> 也不会复制字符。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:186">
+std::string_view request(c.in.data(), end);              // 指向接收缓冲区里的请求头，不复制
+size_t lineEnd = request.find("\r\n");
+std::string_view requestLine = request.substr(0, lineEnd); // 第一行，依然不复制
+</script>
+      <p>解析 HTTP 请求头时要不停地切分字符串，用 <code>std::string</code> 每次 <code>substr</code> 都会分配内存复制；用 <code>string_view</code> 只是移动指针。规律：<strong>函数参数只需要读字符串时，用 <code>std::string_view</code></strong>，这样传 <code>std::string</code>、字符串字面量、<code>char*</code> 都可以。</p>
+      <div class="callout warn">
+        <span class="tag">唯一的坑</span>
+        <p><code>string_view</code> 不拥有数据。如果它指向的 string 被修改或销毁了，view 就变成悬空的。所以项目里只在"短时间内读一下"的场景用它，需要保存的数据一律存成 <code>std::string</code>。</p>
+      </div>
+
+      <h3>3.2 std::optional：可能"没有值"</h3>
+      <p>竞赛里表示"没找到"，你可能返回 -1。但如果 -1 本身也是合法值怎么办？<code>optional&lt;T&gt;</code> 要么装着一个 T，要么是空的（<code>std::nullopt</code>）。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/map.cpp:105">
+std::optional<Tile> tileAt(const TileMap& map, double x, double y, double tileSize) {
+  double tx = std::floor(x / tileSize);
+  double ty = std::floor(y / tileSize);
+  if (ty < 0 || tx < 0 || ty >= static_cast<double>(map.size())) return std::nullopt;  // 地图外：没有地块
+  const auto& row = map[static_cast<size_t>(ty)];
+  if (tx >= static_cast<double>(row.size())) return std::nullopt;
+  return row[static_cast<size_t>(tx)];
+}
+
+bool isWalkable(std::optional<Tile> tile) {
+  return tile && *tile != Tile::Water && *tile != Tile::Tree && *tile != Tile::Rock;
+  //     ↑ 有值吗   ↑ *tile 取出里面的值
+}
+</script>
+      <p>用法就两个：<code>if (opt)</code> 判断有没有值，<code>*opt</code> 取值。JSON 解析器 <code>json::parse</code> 返回 <code>optional&lt;Value&gt;</code>，格式错误就返回空；<code>Value::number()</code> 返回 <code>optional&lt;double&gt;</code>，不是数字就返回空。</p>
+      <p>另一种表示"没有"的方式是<strong>返回指针，没有就返回 <code>nullptr</code></strong>，比如 <code>findPlayer</code>、<code>findPlayerHit</code>、<code>Value::get</code>。当你需要拿到对象本身（以便修改它）时用指针，只需要一个值时用 optional。</p>
+
+      <h3>3.3 lambda：就地写的小函数</h3>
+      <p>你一定写过 <code>sort(a.begin(), a.end(), [](int x, int y){ return x &gt; y; });</code>。方括号 <code>[]</code> 叫<strong>捕获列表</strong>，决定 lambda 能用外面的哪些变量：</p>
+      <div class="table-wrap"><table>
+        <tr><th>写法</th><th>含义</th></tr>
+        <tr><td><code>[]</code></td><td>不用外部变量</td></tr>
+        <tr><td><code>[&amp;]</code></td><td>外部变量全部按引用使用（lambda 里改了，外面也变）</td></tr>
+        <tr><td><code>[this]</code></td><td>能访问当前对象的成员</td></tr>
+        <tr><td><code>[=]</code> / <code>[x]</code></td><td>按值复制一份</td></tr>
+      </table></div>
+      <p>项目里 lambda 主要有三种用途。<strong>用途一：配合 STL 算法</strong>（你最熟悉的）：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/team_room.cpp:11">
+int TeamRoom::teamSize(Faction team) const {
+  return static_cast<int>(std::count_if(players_.begin(), players_.end(), [&](const Player& p) { return p.faction == team; }));
+}
+</script>
+      <p><strong>用途二：函数内部的小工具</strong>，避免重复代码，又不值得单独写成函数：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:115">
+auto num = [&](const char* key) -> std::optional<double> {   // -> 后面是返回类型
+  const json::Value* v = msg->get(key);
+  return v ? v->number() : std::nullopt;
+};
+if (*type == "move") {
+  auto x = num("x"), y = num("y");
+  if (x && y) session.room->move(session.playerId, *x, *y, num("epoch"));
+}
+</script>
+      <p><strong>用途三：当作参数传给别人</strong>，在合适的时候被调用（回调），见 3.4。</p>
+      <p>还有一种<strong>泛型 lambda</strong>，参数写 <code>auto</code>，可以接受任意类型。地图生成里 <code>paintBlob</code> 的第 4 个参数 <code>auto paint</code> 本身也是一个 lambda，告诉 paintBlob "对每个格子做什么"：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/map.cpp:56">
+// 在 (ox, oy) 处绘制一个边缘带抖动的圆形区域
+auto paintBlob = [&](int ox, int oy, double radius, auto paint) {
+  int r = static_cast<int>(std::ceil(radius)) + 1;
+  for (int y = oy - r; y <= oy + r; y++) {
+    for (int x = ox - r; x <= ox + r; x++) {
+      if (!inBounds(x, y)) continue;
+      double d = dist(x - ox, y - oy) + rng.realInRange(-0.6, 0.6);
+      paint(x, y, d);                         // 具体怎么"画"由调用者决定
+    }
+  }
+};
+
+// 泥地：距离 < 2.5 的格子变成泥地
+paintBlob(ox, oy, radius, [&](int x, int y, double d) {
+  if (d < 2.5) map[y][x] = Tile::Dirt;
+});
+</script>
+
+      <h3>3.4 std::function：能装任何"可调用的东西"的盒子</h3>
+      <p>lambda 的类型是编译器生成的、写不出名字的。如果想把 lambda 存到成员变量里，需要一个能装它的类型：<code>std::function&lt;返回类型(参数类型...)&gt;</code>。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.hpp:60">
+using SendFn = std::function<void(ConnId, const std::string&)>;   // "接受 连接id 和 字符串，无返回值" 的函数
+</script>
+      <p><code>Room</code> 需要给玩家发消息，但它不应该依赖网络层。于是它要求创建者给它一个"发送函数"。<code>GameServer</code> 构造时准备好一个 lambda，存在成员 <code>send_</code> 里，之后每创建一个房间（团队对战房间，或者每个开始了的闯关房间）都把它传进去：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:77">
+GameServer::GameServer(net::WebSocketServer& ws)
+    : ws_(ws), send_([this](ConnId id, const std::string& msg) { ws_.send(id, msg); }) {
+  team_ = std::make_unique<TeamRoom>(send_);
+}
+
+// 房主开始游戏时创建这个房间的 CampaignRoom（handleJoin 里不带房间 id 直接新建时也一样，game_server.cpp:263）
+party.game = std::make_unique<CampaignRoom>(party.id, send_, Clock::now());
+</script>
+      <p>之后 Room 里调用 <code>send_(p.conn, message)</code>，实际执行的就是 <code>ws_.send(id, msg)</code>。Room 自始至终不知道 WebSocket 的存在。如果以后要写单元测试，传一个"把消息存到 vector 里"的 lambda 进去，就能在不联网的情况下测试房间逻辑。</p>
+
+      <h3>3.5 auto 和结构化绑定</h3>
+      <p><code>auto</code> 让编译器推导类型，你在竞赛里肯定用过。结构化绑定（C++17）可以把 pair、结构体、map 的元素直接拆成几个变量：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:425">
+for (auto& [id, c] : conns_) {          // conns_ 是 unordered_map<ConnId, unique_ptr<Connection>>
+  if (c->state != Connection::State::Open) continue;
+  // ...
+}
+</script>
+      <p>相当于竞赛里的 <code>for (auto&amp; p : mp) { auto&amp; id = p.first; auto&amp; c = p.second; }</code>。</p>
+      <p>和它相关的还有 <code>std::tie</code>，用来把 pair 赋值给<strong>已经存在</strong>的变量：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/team_room.cpp:22">
+std::tie(p.x, p.y) = spawnPoint(p.faction);   // spawnPoint 返回 pair<double, double>
+</script>
+      <p>以及 <code>from_chars</code> 返回的结构体也用结构化绑定接：<code>auto [ptr, ec] = std::from_chars(...);</code>。</p>
+
+      <h3>3.6 if 里带初始化</h3>
+      <p>两种写法，都是为了让变量的作用域只限于这个 if：</p>
+      <script type="text/x-code" data-lang="cpp">
+// 写法一：条件里直接声明变量，指针非空才进入（room.cpp:662）
+if (Player* victim = findPlayerHit(b)) {
+  damagePlayer(*victim, b.damage, b.owner, now);
+}
+
+// 写法二（C++17）：if (初始化; 条件)（game_server.cpp:219）
+if (const json::Value* avatar = msg.get("avatar"); avatar && avatar->isObject()) {
+  // ...
+}
+</script>
+
+      <h3>3.7 std::chrono：处理时间</h3>
+      <p>游戏服务器离不开时间：每 50ms 一帧、攻击冷却、3 秒后复活、关卡倒计时。<code>&lt;chrono&gt;</code> 把"时间点"和"时间段"做成了不同的类型，单位不会搞混。</p>
+      <div class="table-wrap"><table>
+        <tr><th>概念</th><th>类型</th><th>项目中的例子</th></tr>
+        <tr><td>时钟</td><td><code>std::chrono::steady_clock</code>（项目里起了别名 <code>net::Clock</code>）</td><td><code>Clock::now()</code> 取当前时间</td></tr>
+        <tr><td>时间点</td><td><code>Clock::time_point</code></td><td><code>Player::lastAttackAt</code>、<code>respawnAt</code>、闯关的 <code>phaseEndsAt_</code></td></tr>
+        <tr><td>时间段</td><td><code>std::chrono::milliseconds</code> 等</td><td><code>50ms</code>、<code>30s</code>、<code>std::chrono::milliseconds(350)</code></td></tr>
+      </table></div>
+      <p>运算规则很自然：时间点 − 时间点 = 时间段；时间点 + 时间段 = 时间点；时间段之间可以比较大小。</p>
+      <script type="text/x-code" data-lang="cpp">
+// 攻击冷却：距离上次攻击不到职业规定的间隔就忽略；狂热期间间隔减半（room.cpp:161）
+const double cooldownScale = now < p->rageUntil ? rules::kRageCooldownScale : 1.0;
+if (now - p->lastAttackAt < std::chrono::milliseconds(static_cast<long long>(role.cooldownMs * cooldownScale))) return;
+
+// 3 秒后复活（team_room.cpp:41）
+victim.respawnAt = now + std::chrono::milliseconds(rules::kRespawnDelayMs);
+
+// 字面量后缀需要先 using namespace std::chrono_literals;（main.cpp:17）
+constexpr auto kTick = 50ms;
+constexpr auto kHeartbeat = 30s;
+
+// 把时间段换算成具体数字（main.cpp:146）
+auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextTick - now).count();
+</script>
+      <div class="callout info">
+        <span class="tag">steady_clock 和 system_clock</span>
+        <p><code>steady_clock</code> 是"单调时钟"，只会往前走，不受用户改系统时间影响，所以计时都用它。<code>system_clock</code> 是墙上时间（几点几分），只在 <code>log.hpp</code> 里打印日志时间时用到。</p>
+      </div>
+
+      <h3>3.8 &lt;random&gt;：随机数</h3>
+      <p>如果你在竞赛里用过 <code>mt19937 rng(chrono::steady_clock::now().time_since_epoch().count());</code>，那这里没有新东西：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:41">
+std::string Room::newPlayerId() {
+  static const char* hex = "0123456789abcdef";
+  std::uniform_int_distribution<int> digit(0, 15);   // [0, 15] 均匀分布，比 rng() % 16 更规范
+  std::string id(16, '0');
+  for (char& c : id) c = hex[digit(rng_)];
+  return id;
+}
+</script>
+      <p><code>rng_</code> 在构造函数里用 <code>std::random_device{}()</code> 播种，<code>random_device</code> 会从操作系统取真随机数。注意：<strong>地图生成用的不是它</strong>，而是一个手写的确定性随机数生成器（第 9 章讲为什么）。</p>
+
+      <h3>3.9 unique_ptr 和 std::move：谁负责释放内存</h3>
+      <p>竞赛里你几乎不用 <code>new</code>，全局数组足够了。工程代码里对象数量是动态的（连接随时来、随时走），需要动态创建。现代 C++ 不直接写 <code>new/delete</code>，而是用<strong>智能指针</strong>：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:137">
+auto c = std::make_unique<Connection>();   // 在堆上创建一个 Connection，c 是它唯一的主人
+c->id = nextId_++;
+c->sock = s;
+conns_.emplace(c->id, std::move(c));        // 把"主人身份"转交给 conns_ 这个 map，之后 c 变成空的
+</script>
+      <ul>
+        <li><code>std::unique_ptr&lt;T&gt;</code>：独占所有权的指针。它被销毁时（比如从 map 里 erase），自动 delete 它指向的对象。<strong>永远不会忘记释放，也不会重复释放。</strong></li>
+        <li>它不能复制（否则就有两个主人了），只能用 <code>std::move</code> 转移。</li>
+        <li>用起来和普通指针一样：<code>c-&gt;id</code>、<code>*c</code>。需要普通指针时用 <code>.get()</code>，如 <code>room.get()</code>。</li>
+      </ul>
+      <p><strong><code>std::move</code> 是什么？</strong>它本身什么都不做，只是告诉编译器"这个变量我之后不用了，你可以把它的内容直接搬走，不必复制"。对 <code>unique_ptr</code> 来说是转移所有权；对 <code>std::string</code> 来说是把内部的字符数组指针直接交出去，省掉一次复制。被 move 过的变量处于"有效但内容未知"的状态，不要再读它。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:314">
+if (fin) {
+  uint8_t op = c.messageOpcode;
+  std::string text = std::move(c.message);  // 把可能几十 KB 的消息内容直接搬过来，不复制
+  c.message.clear();                         // move 之后内容不确定，显式清空再继续用
+  // ...
+}
+</script>
+      <div class="callout info">
+        <span class="tag">为什么 conns_ 里存 unique_ptr&lt;Connection&gt;，而不是直接存 Connection</span>
+        <p>因为在头文件里 <code>Connection</code> 只有一个前向声明（第 4 章讲），编译器不知道它长什么样，不能直接拿它当 map 的值类型；指针则不需要知道对象的大小，所以可以。</p>
+        <p>顺带记住两个容器的区别，后面会反复用到：<code>std::vector</code> 扩容或删除元素时会搬动元素，<strong>指向元素的指针和引用会失效</strong>；<code>std::unordered_map</code> 插入时元素本身不会搬家，但可能重新哈希，<strong>迭代器会失效</strong>。</p>
+      </div>
+
+      <h3>3.10 其他零碎语法</h3>
+      <div class="table-wrap"><table>
+        <tr><th>语法</th><th>含义</th><th>出处</th></tr>
+        <tr><td><code>std::erase_if(v, pred)</code></td><td>C++20：删除所有满足条件的元素，替代老写法 <code>v.erase(remove_if(...), v.end())</code></td><td>room.cpp:696、campaign_room.cpp:104</td></tr>
+        <tr><td><code>std::clamp(x, lo, hi)</code></td><td>把 x 限制在 [lo, hi]</td><td>room.cpp:149</td></tr>
+        <tr><td><code>(cond ? a : b)++</code></td><td>三目运算符的结果可以是变量本身，于是可以直接 ++。这里给命中方的队伍加分</td><td>team_room.cpp:42</td></tr>
+        <tr><td><code>&amp;*it</code></td><td>把迭代器转成指向元素的指针</td><td>room.cpp:38</td></tr>
+        <tr><td><code>auto f(...) -&gt; T</code></td><td>后置返回类型：返回类型写在参数列表后面。这样写时 <code>T</code> 在类的作用域里查找，可以直接写 <code>Player*</code> 而不用写 <code>CampaignRoom::Player*</code></td><td>campaign_room.cpp:656</td></tr>
+        <tr><td><code>std::tie(x, y) = f()</code></td><td>把返回的 pair 一次拆进两个<strong>已有</strong>的变量（结构化绑定 <code>auto [x, y]</code> 只能声明新变量）</td><td>room.cpp:176</td></tr>
+        <tr><td><code>std::filesystem::path</code></td><td>C++17：跨平台的路径，<code>/</code> 运算符拼接路径，自动用对系统的分隔符（第 8.6 节）</td><td>main.cpp</td></tr>
+        <tr><td><code>std::queue</code></td><td>队列，BFS 必备，和竞赛里一样</td><td>pathfinding.cpp</td></tr>
+        <tr><td><code>std::from_chars</code> / <code>std::to_chars</code></td><td>C++17：数字和字符串互转，比 <code>sscanf</code>/<code>sprintf</code> 快且不受系统语言设置影响</td><td>json.cpp</td></tr>
+        <tr><td><code>std::array&lt;uint8_t, 20&gt;</code></td><td>固定长度数组，可以像普通值一样返回</td><td>crypto.hpp</td></tr>
+        <tr><td><code>uint8_t</code> / <code>uint32_t</code> / <code>uint64_t</code></td><td>明确位宽的无符号整数（1/4/8 字节）。处理协议字节、哈希时必须用确定位宽的类型</td><td>到处</td></tr>
+        <tr><td><code>size_t</code></td><td>表示大小/下标的无符号整数，<code>.size()</code> 返回的就是它</td><td>到处</td></tr>
+        <tr><td><code>/** ... */</code></td><td>文档注释，VS Code 鼠标悬停时会显示</td><td>到处</td></tr>
+        <tr><td><code>Writer&amp; key(...) { ...; return *this; }</code></td><td>返回自身引用，于是可以链式调用 <code>w.key("a").string("b")</code></td><td>json.hpp</td></tr>
+      </table></div>
+
+      <details class="quiz"><summary>自测：下面这行做了什么？ <code>auto it = std::find_if(players_.begin(), players_.end(), [&amp;](const Player&amp; p) { return p.id == playerId; });</code></summary>
+        <p>在 <code>players_</code> 里找第一个 id 等于 <code>playerId</code> 的玩家，返回迭代器；找不到时 <code>it == players_.end()</code>。lambda 用 <code>[&amp;]</code> 捕获，所以能读到外面的 <code>playerId</code>。</p>
+      </details>
+      <details class="quiz"><summary>自测：<code>conns_.erase(id)</code> 之后，那个 Connection 对象怎么了？</summary>
+        <p>map 里存的 <code>unique_ptr&lt;Connection&gt;</code> 被销毁，它在析构时自动 delete 了 Connection 对象，内存被释放。不需要手动写 delete。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch3"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 4 -->
+    <section class="chapter" id="ch4" data-title="虚函数、接口与回调">
+      <h2><span class="kicker">第 4 章</span>虚函数、接口与回调</h2>
+      <p class="lead">网络层要在"收到消息"时通知游戏层，但网络层又不能依赖游戏层。解决办法就是接口。</p>
+
+      <h3>4.1 问题是什么</h3>
+      <p><code>WebSocketServer::poll()</code> 在底层读到一条完整消息时，需要把它交给 <code>GameServer</code> 处理。最直接的写法是在 websocket_server.cpp 里 <code>#include "game/game_server.hpp"</code> 然后调用 <code>game.onMessage(...)</code>。但这样网络层就和游戏绑死了：想用这个 WebSocket 服务器写个聊天室，就得改它的代码。</p>
+      <p>解决办法：网络层定义一份"合同"，写明"我会在这三个时刻通知你"；谁想接收通知，谁就去实现这份合同。</p>
+
+      <h3>4.2 抽象类 = 合同</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.hpp:17">
+/** 连接事件回调。onOpen/onClose 只针对握手成功的连接，且每个连接各调用一次 */
+class WebSocketHandler {
+ public:
+  virtual ~WebSocketHandler() = default;
+  virtual void onOpen(ConnId id) = 0;
+  virtual void onMessage(ConnId id, std::string_view text) = 0;
+  virtual void onClose(ConnId id) = 0;
+};
+</script>
+      <ul>
+        <li><code>virtual</code>：虚函数。通过基类指针调用时，实际执行的是<strong>对象真实类型</strong>的版本。</li>
+        <li><code>= 0</code>：纯虚函数，基类不提供实现，子类必须实现。有纯虚函数的类叫抽象类，不能直接创建对象。</li>
+        <li><code>virtual ~WebSocketHandler() = default;</code>：虚析构函数。凡是要被继承的基类都要写这一行，否则通过基类指针删除子类对象时，子类的析构函数不会被调用。这是固定套路，看到直接跳过。</li>
+      </ul>
+
+      <h3>4.3 GameServer 实现这份合同</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.hpp:23">
+class GameServer : public net::WebSocketHandler {     // 继承：GameServer "是一个" WebSocketHandler
+ public:
+  explicit GameServer(net::WebSocketServer& ws);
+
+  void onOpen(ConnId id) override;                     // override：明确表示"我在实现基类的虚函数"
+  void onMessage(ConnId id, std::string_view text) override;
+  void onClose(ConnId id) override;
+  // ...
+};
+</script>
+      <p><code>override</code> 是给编译器的检查：如果你把函数名或参数写错了，导致其实没有覆盖到基类的函数，编译器会报错。</p>
+
+      <h3>4.4 在 main 里把它们接起来</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/main.cpp:130">
+net::WebSocketServer ws("/ws");
+// ...
+game::GameServer game(ws);    // GameServer 持有 ws 的引用，用来发消息
+ws.setHandler(&game);         // ws 持有 GameServer 的指针（类型是 WebSocketHandler*），用来通知事件
+</script>
+      <p>之后 <code>WebSocketServer</code> 内部这样调用：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:320">
+if (op == kText && handler_) handler_->onMessage(c.id, text);
+</script>
+      <p><code>handler_</code> 的类型是 <code>WebSocketHandler*</code>，网络层只认识这个基类；但因为 <code>onMessage</code> 是虚函数，实际执行的是 <code>GameServer::onMessage</code>。这样两个方向的调用都打通了：</p>
+      <div class="flow">
+        <span class="node">GameServer</span><span class="edge">—— ws_.send(id, text) ——→</span><span class="node">WebSocketServer</span>
+      </div>
+      <div class="flow">
+        <span class="node">WebSocketServer</span><span class="edge">—— handler_->onMessage(id, text) ——→</span><span class="node">GameServer</span>
+      </div>
+      <div class="callout icpc">
+        <span class="tag">一个关键认知：谁调用谁</span>
+        <p>竞赛代码是"从上往下"执行的：main 调用函数，函数返回。事件驱动的代码则是<strong>"别人调用你"</strong>：你实现了 <code>onMessage</code>，但你的代码里找不到任何地方直接调用它，它是在 <code>ws.poll()</code> 内部、读到消息时被调用的。读这种代码时，问自己"这个函数是被谁、在什么时候调用的"，用 <code>Shift+F12</code> 查找引用就能找到答案。</p>
+      </div>
+      <p>注意一个细节：<strong>所有回调都发生在 <code>ws.poll()</code> 内部</strong>，而 poll 只在 main 的主循环里被调用。整个程序只有一个线程，不存在"两段代码同时运行"的情况，所以项目里没有任何锁。</p>
+
+      <h3>4.5 前向声明和"不完整类型"</h3>
+      <p><code>websocket_server.hpp</code> 里有一行奇怪的代码：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.hpp:30">
+class WebSocketServer {
+ public:
+  // 构造和析构定义在 .cpp 中：Connection 只在那里是完整类型
+  explicit WebSocketServer(std::string path);
+  ~WebSocketServer();
+  // ...
+ private:
+  struct Connection;        // 只说"有这么个结构体"，不说里面有什么
+  // ...
+  std::unordered_map<ConnId, std::unique_ptr<Connection>> conns_;
+};
+</script>
+      <p><code>struct Connection;</code> 叫<strong>前向声明</strong>：只告诉编译器这个类型存在，具体字段写在 .cpp 里。这样做的好处是，<code>Connection</code> 内部有缓冲区、状态、各种标志位，这些都是 WebSocket 实现细节，include 这个头文件的 <code>game_server.cpp</code> 完全看不到，也就不可能误用它们。这种手法叫 <strong>pimpl</strong>（pointer to implementation）。</p>
+      <p>代价是：在只有前向声明的地方，编译器不知道 Connection 有多大、怎么析构，这叫"不完整类型"。<code>unique_ptr</code> 销毁时要调用 Connection 的析构函数，所以 <code>WebSocketServer</code> 的析构函数必须写在 .cpp 里（那里 Connection 是完整的）。这也是注释里那句话的意思。开发这个项目时就踩过这个坑：析构函数原本写在头文件里，编译报 "invalid application of 'sizeof' to incomplete type"。</p>
+
+      <h3>4.6 再看一次虚函数：一个房间基类，两种玩法</h3>
+      <p>团队对战和闯关模式有大量相同的逻辑：玩家加入离开、移动、射击和近战、扣血、复活。也有不同的地方：团队对战要分红蓝两队、计分；闯关要刷怪、推进关卡。项目的做法是：相同的部分写在基类 <code>Room</code> 里，不同的部分做成<strong>纯虚函数</strong>，留给两个子类各自实现：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.hpp:198">
+  // ---------------------------------------------------------------- 由子类实现的模式规则（room.hpp）
+
+  /** 日志中显示的房间名 */
+  virtual std::string label() const = 0;
+  /** 新玩家加入：决定阵营和出生位置 */
+  virtual void placeNewPlayer(Player& p, const JoinRequest& req) = 0;
+  /** 复活位置 */
+  virtual std::pair<double, double> respawnPoint(const Player& p) = 0;
+  /** 往 welcome 消息里写入模式特有的字段 */
+  virtual void writeWelcomeExtras(json::Writer& w) const = 0;
+  /** 玩家生命值归零之后：计分、安排复活时间、广播 playerKilled */
+  virtual void onPlayerDown(Player& victim, const Attacker& by, Clock::time_point now) = 0;
+  /** 当前是否允许复活 */
+  virtual bool canRespawn() const { return true; }      // 不是纯虚函数：有默认实现，子类可以不改
+</script>
+      <p>基类的公共流程在合适的地方调用这些虚函数。以"扣血"为例，扣血、广播 <code>damaged</code> 这些两种模式都一样，写在基类里；"倒下之后怎么办"交给子类：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:572">
+void Room::damagePlayer(Player& victim, int amount, const Attacker& by, Clock::time_point now, double kx, double ky) {
+  if (!victim.alive || amount <= 0) return;
+  victim.hp = std::max(0, victim.hp - amount);
+  // ... 广播 damaged 消息（近战命中时带上击退位移 kx、ky）
+  if (victim.hp > 0) return;
+  victim.alive = false;
+  victim.moved = false;
+  onPlayerDown(victim, by, now);       // 虚函数：TeamRoom 给对方队伍加分；CampaignRoom 安排 6 秒后复活
+}
+</script>
+      <p>两个子类的实现：</p>
+      <div class="compare">
+        <div>
+          <h4>团队对战</h4>
+          <script type="text/x-code" data-lang="cpp" data-src="server/src/game/team_room.cpp:40">
+void TeamRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_point now) {
+  victim.respawnAt = now + std::chrono::milliseconds(rules::kRespawnDelayMs);
+  (by.faction == Faction::Red ? scoreRed_ : scoreBlue_)++;
+  Player* killer = findPlayer(by.id);
+  if (killer) killer->kills++;
+  // ... 广播 playerKilled（带比分）
+}
+</script>
+        </div>
+        <div>
+          <h4>闯关模式</h4>
+          <script type="text/x-code" data-lang="cpp" data-src="server/src/game/campaign_room.cpp:735">
+void CampaignRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_point now) {
+  // 复活时间随房间人数变化：2 人 10 秒、3 人 12 秒、4 人 14 秒；人数变了由 updateRespawnTimers 重新计算
+  const int delay = rules::campaignRespawnDelayMs(players_.size());
+  victim.downAt = now;
+  victim.respawnAt = now + std::chrono::milliseconds(delay);
+  // ... 广播 playerKilled（没有比分）
+  // 全队倒下的判断放在这一帧结束时统一做（第 9 章）
+}
+</script>
+        </div>
+      </div>
+      <p>这种"基类写好流程骨架、子类填具体步骤"的写法叫<strong>模板方法模式</strong>。它的好处体现在 <code>GameServer</code> 里：会话只存一个 <code>Room*</code> 指针，收到 <code>attack</code> 消息就调用 <code>session.room-&gt;attack(...)</code>，完全不用关心这个玩家在团队对战还是在闯关。以后想加第三种模式，只要再写一个 <code>Room</code> 的子类。</p>
+      <div class="callout info">
+        <span class="tag">两个接口，两种用途</span>
+        <p><code>WebSocketHandler</code> 是"网络层通知游戏层"（下层回调上层）；<code>Room</code> 的虚函数是"通用规则调用具体规则"（基类调用子类）。机制完全一样：基类里只有声明，通过基类指针调用时，执行的是对象真实类型的版本。</p>
+      </div>
+
+      <details class="quiz"><summary>自测：如果我想在每个玩家连上来时打印一行日志，应该加在哪里？</summary>
+        <p><code>GameServer::onOpen</code>（game_server.cpp:82）。它由 <code>WebSocketServer</code> 在握手成功时回调，每个连接调用一次。</p>
+      </details>
+      <details class="quiz"><summary>自测：CampaignRoom 没有写 canRespawn 会怎样？TeamRoom 呢？</summary>
+        <p><code>canRespawn</code> 有默认实现（返回 true），子类不写就用默认的。<code>TeamRoom</code> 没有覆盖它，任何时候都能复活；<code>CampaignRoom</code> 覆盖成"全队倒下、等待重开本关的阶段不允许复活"。纯虚函数（<code>= 0</code>）则不同，子类不实现就无法创建对象，编译直接报错。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch4"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 5 -->
+    <section class="chapter" id="ch5" data-title="网络基础：socket 与事件循环">
+      <h2><span class="kicker">第 5 章</span>网络基础：socket 与事件循环</h2>
+      <p class="lead">这是你最陌生的部分，但概念并不多：TCP 是一根"字节水管"，socket 是水管的接口，poll 让一个线程同时看守很多根水管。</p>
+
+      <h3>5.1 IP、端口、TCP</h3>
+      <ul>
+        <li><strong>IP 地址</strong>：一台电脑在网络上的地址，如 <code>192.168.1.2</code>。<code>127.0.0.1</code>（或 IPv6 的 <code>::1</code>）永远指本机，名字叫 localhost。</li>
+        <li><strong>端口</strong>：一台电脑上可以跑很多网络程序，端口号（0~65535）区分它们。服务端占用 3000，Vite 占用 5173。"端口被占用"就是有别的程序已经在用这个号了。</li>
+        <li><strong>TCP</strong>：在两台电脑之间建立一条可靠的连接。你往一端写入字节，另一端<strong>按顺序、不丢失、不重复</strong>地读到这些字节。</li>
+      </ul>
+
+      <h3>5.2 最重要的一点：TCP 是字节流，没有"消息"的概念</h3>
+      <p>你发送了三次，每次 10 字节，对方不一定是"收到三次、每次 10 字节"。可能一次收到 30 字节，也可能先收到 7 字节，再收到 23 字节。TCP 只保证字节的顺序，<strong>不保证你每次 send 的边界</strong>。</p>
+      <p>假设浏览器连续发了三条 WebSocket 消息（帧 A、B、C），服务端每次 <code>recv</code> 可能读到这样的片段：</p>
+      <div class="stream mono">
+        <span class="cut">第 1 次 recv：</span><span class="seg s1">A A A A</span>
+        <span class="cut">｜第 2 次：</span><span class="seg s1">A A</span><span class="seg s2">B B B B B</span><span class="seg s3">C</span>
+        <span class="cut">｜第 3 次：</span><span class="seg s3">C C C</span>
+      </div>
+      <p>所以接收方必须：① 把读到的字节先追加到一个<strong>缓冲区</strong>里；② 按协议规定的格式从缓冲区开头尝试解析一条完整消息；③ 数据不够就等下次再来。这就是 <code>Connection::in</code> 这个字符串的作用，<code>handleFrames</code> 里大量的 <code>if (avail &lt; ...) break;</code> 就是在判断"数据还不够一条完整消息"。</p>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照</span>
+        <p>这和你读输入是一回事：<code>scanf</code> 读的是标准输入的字节流，题目规定了"第一行是 n，接下来 n 个数"，你按格式去解析。TCP 上的协议就是在规定这个"输入格式"。WebSocket 的规定是：每条消息前面有几个字节的"帧头"，帧头里写着这条消息有多长（第 6 章）。</p>
+      </div>
+
+      <h3>5.3 socket 的生命周期</h3>
+      <p>socket 是操作系统给程序的"网络连接句柄"，用法类似文件：</p>
+      <ol>
+        <li><code>socket()</code>：创建一个 socket。</li>
+        <li><code>bind()</code>：绑定到端口 3000。</li>
+        <li><code>listen()</code>：开始接受连接请求。这个 socket 叫<strong>监听 socket</strong>，它自己不收发数据，只负责"迎宾"。</li>
+        <li><code>accept()</code>：从监听 socket 取出一个已经连上的客户端，返回一个<strong>新的 socket</strong>，用来和这个客户端通信。每个客户端对应一个这样的 socket。</li>
+        <li><code>recv()</code> / <code>send()</code>：收发字节。</li>
+        <li><code>close()</code>：关闭。</li>
+      </ol>
+      <p>步骤 1~3 在 <code>listenTcp</code> 里：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/platform.cpp:90">
+socket_t listenTcp(uint16_t port, std::string& error) {
+  // 先尝试 IPv6 双栈，这样 localhost 无论解析成 ::1 还是 127.0.0.1 都能连上
+  socket_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+  bool ipv6 = s != kInvalidSocket;
+  if (ipv6) {
+    int off = 0;
+    setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&off), sizeof off);
+  } else {
+    // ... 系统不支持 IPv6 时退回 IPv4
+  }
+  // ...
+  int rc;
+  if (ipv6) {
+    sockaddr_in6 addr{};
+    addr.sin6_family = AF_INET6;
+    addr.sin6_addr = in6addr_any;        // 监听本机所有网卡（局域网其他设备也能连）
+    addr.sin6_port = htons(port);        // 端口号转成网络字节序
+    rc = bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr);
+  }
+  // ...
+  if (rc != 0) {
+    error = "端口 " + std::to_string(port) + " 绑定失败（可能已被占用）：" + lastErrorText();
+    closeSocket(s);
+    return kInvalidSocket;
+  }
+  if (listen(s, SOMAXCONN) != 0 || !setNonBlocking(s)) { /* ... */ }
+  return s;
+}
+</script>
+      <p>这段代码是标准套路，几乎所有 TCP 服务器都长这样，不必记细节。几个点值得知道：</p>
+      <ul>
+        <li><strong>IPv6 双栈</strong>：创建 IPv6 socket 并关掉 <code>IPV6_V6ONLY</code>，这样同一个 socket 也能接受 IPv4 连接。</li>
+        <li><strong><code>htons</code></strong>（host to network short）：多字节整数在网络上一律按<strong>大端序</strong>（高位字节在前）传输，而 x86 CPU 是小端序。3000 = 0x0BB8，内存里是 <code>B8 0B</code>，网络上要求 <code>0B B8</code>。<code>htons</code> 负责翻转。WebSocket 帧头里的长度字段也是大端序，后面会看到手动拼字节的代码。</li>
+        <li><strong>错误通过返回值和输出参数报告</strong>：失败返回 <code>kInvalidSocket</code>，原因写进 <code>std::string&amp; error</code>，由 main 打印出来。这个项目不用 C++ 异常。</li>
+      </ul>
+
+      <h3>5.4 阻塞和非阻塞</h3>
+      <p>默认情况下 socket 是<strong>阻塞</strong>的：调用 <code>recv</code> 时如果对方还没发数据，程序就停在这一行等着，什么都干不了。服务器有几十个连接，不可能为了等其中一个而卡住。</p>
+      <p>两种解决思路：</p>
+      <ul>
+        <li><strong>多线程</strong>：每个连接开一个线程，各自阻塞地等。简单，但线程之间共享游戏状态就要加锁，非常容易出 bug。</li>
+        <li><strong>非阻塞 + 事件循环</strong>（本项目）：把 socket 设为非阻塞，<code>recv</code> 没数据时立刻返回一个"会阻塞"错误（<code>EWOULDBLOCK</code>）而不是等待。再用 <code>poll</code> 一次性询问操作系统："这一堆 socket 里，哪些现在有数据可读、哪些可以写？"</li>
+      </ul>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/platform.hpp:50">
+/** 返回读取的字节数；0 表示对方关闭；-1 表示出错或暂无数据（用 lastErrorWouldBlock 区分） */
+long recvSome(socket_t s, char* buf, size_t size);
+</script>
+      <p>记住 <code>recv</code> 返回值的三种情况，读网络代码时到处都是：<strong>&gt; 0 读到了数据；= 0 对方关闭了连接；&lt; 0 出错，或者（非阻塞时）暂时没数据</strong>。</p>
+
+      <h3>5.5 poll：一个线程看守所有连接</h3>
+      <p><code>poll(fds, count, timeoutMs)</code> 的意思是：给你一个数组，每个元素是"一个 socket + 我关心的事件"；你帮我等着，直到其中至少一个 socket 发生了我关心的事件，或者超时了，就返回。返回后每个元素的 <code>revents</code> 字段会写明实际发生了什么。</p>
+      <div class="table-wrap"><table>
+        <tr><th>事件</th><th>含义</th></tr>
+        <tr><td><code>POLLIN</code></td><td>有数据可读（对监听 socket 来说：有新连接可以 accept）</td></tr>
+        <tr><td><code>POLLOUT</code></td><td>可以写了（之前发送缓冲区满，现在有空位了）</td></tr>
+        <tr><td><code>POLLHUP</code></td><td>对方挂断</td></tr>
+        <tr><td><code>POLLERR</code> / <code>POLLNVAL</code></td><td>出错 / socket 无效</td></tr>
+      </table></div>
+      <p>主循环（<code>main.cpp</code>）把它和游戏帧结合起来：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/main.cpp:140">
+auto nextTick = net::Clock::now() + kTick;
+auto nextHeartbeat = net::Clock::now() + kHeartbeat;
+const double dt = std::chrono::duration<double>(kTick).count();   // 0.05 秒
+
+while (true) {
+  auto now = net::Clock::now();
+  auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextTick - now).count();
+  ws.poll(static_cast<int>(std::max<long long>(0, wait)));   // ① 等网络事件，最多等到下一帧的时间
+
+  now = net::Clock::now();
+  if (now >= nextTick) {                                       // ② 到时间了就推进一帧游戏
+    game.tick(dt, now);
+    nextTick += kTick;
+    // 机器卡顿导致落后太多时不追帧，直接从现在重新计时
+    if (nextTick < now) nextTick = now + kTick;
+  }
+  if (now >= nextHeartbeat) {                                  // ③ 每 30 秒心跳一次
+    ws.heartbeat();
+    nextHeartbeat = now + kHeartbeat;
+  }
+}
+</script>
+      <p>这就是整个服务器的"心脏"。巧妙之处在于 poll 的超时时间：<strong>离下一帧还有多久，就最多等多久</strong>。等待期间如果有消息到达，poll 立刻返回去处理消息（玩家的操作能被及时处理）；如果一直没消息，到点了 poll 超时返回，正好去推进游戏帧。CPU 在等待时完全空闲，不会空转。</p>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照</span>
+        <p>这很像离散事件模拟：维护"下一个事件的时间"，跳到那个时间点处理事件。区别只是这里的事件有两种来源：定时事件（tick、心跳）和外部事件（网络消息）。</p>
+      </div>
+
+      <h3>5.6 platform 层：屏蔽 Windows 和 Linux 的差异</h3>
+      <p>Windows 的 socket 接口（叫 Winsock）和 Linux/macOS 的（POSIX）大同小异，但名字和细节不同。<code>platform.hpp/.cpp</code> 用<strong>条件编译</strong>把差异包起来，其他文件只调用统一的函数：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/platform.hpp:30">
+#ifdef _WIN32                       // 编译器在 Windows 上会自动定义 _WIN32 这个宏
+using socket_t = SOCKET;
+using pollfd_t = WSAPOLLFD;
+inline constexpr socket_t kInvalidSocket = INVALID_SOCKET;
+#else                               // Linux / macOS
+using socket_t = int;
+using pollfd_t = pollfd;
+inline constexpr socket_t kInvalidSocket = -1;
+#endif
+</script>
+      <p><code>#ifdef</code> 在编译之前由<strong>预处理器</strong>处理，条件不成立的那一段代码直接被删掉，根本不参与编译。所以在 Windows 上编译时，<code>#else</code> 里的 Linux 代码就算调用了 Windows 没有的函数也没关系。</p>
+      <div class="table-wrap"><table>
+        <tr><th>统一的函数</th><th>Windows 实现</th><th>Linux 实现</th></tr>
+        <tr><td><code>initSockets()</code></td><td><code>WSAStartup</code>（Windows 要求先初始化）</td><td>什么都不做</td></tr>
+        <tr><td><code>closeSocket()</code></td><td><code>closesocket</code></td><td><code>close</code></td></tr>
+        <tr><td><code>setNonBlocking()</code></td><td><code>ioctlsocket(FIONBIO)</code></td><td><code>fcntl(O_NONBLOCK)</code></td></tr>
+        <tr><td><code>pollSockets()</code></td><td><code>WSAPoll</code></td><td><code>poll</code></td></tr>
+        <tr><td><code>lastErrorWouldBlock()</code></td><td><code>WSAGetLastError() == WSAEWOULDBLOCK</code></td><td><code>errno == EAGAIN</code></td></tr>
+      </table></div>
+      <p>头文件开头的 <code>WIN32_LEAN_AND_MEAN</code> 和 <code>NOMINMAX</code> 也是 Windows 的固定套路：前者让 <code>windows.h</code> 少引入一堆用不上的东西；后者阻止 Windows 定义名为 <code>min</code>/<code>max</code> 的宏，否则 <code>std::max</code> 会被宏替换搞坏。</p>
+
+      <details class="quiz"><summary>自测：如果 poll 的超时参数一直传 0，会发生什么？</summary>
+        <p>poll 立即返回，主循环变成"忙等"：CPU 占用 100%，一直在空转检查时间。项目里传的是"距离下一帧的毫秒数"，等待时不占 CPU。</p>
+      </details>
+      <details class="quiz"><summary>自测：recv 返回 0 是什么意思？服务器该怎么处理？</summary>
+        <p>对方已经关闭了连接（发了 FIN）。服务器应该关闭这个 socket 并清理连接，<code>handleReadable</code> 里就是这么做的（调用 <code>drop</code>）。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch5"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 6 -->
+    <section class="chapter" id="ch6" data-title="WebSocket 协议">
+      <h2><span class="kicker">第 6 章</span>WebSocket 协议</h2>
+      <p class="lead">TCP 只给了一根字节水管。WebSocket 规定了两件事：连接开始时怎么"打招呼"（握手），之后的字节怎么切成一条条消息（帧）。标准文档编号是 RFC 6455。</p>
+
+      <h3>6.1 握手：从 HTTP "升级"成 WebSocket</h3>
+      <p>浏览器执行 <code>new WebSocket("ws://localhost:3000/ws")</code> 时，先建立 TCP 连接，然后发一段<strong>纯文本</strong>的 HTTP 请求：</p>
+      <script type="text/x-code" data-lang="http">
+GET /ws HTTP/1.1
+Host: localhost:3000
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+
+</script>
+      <p>HTTP 请求的格式：第一行是"请求行"（方法、路径、版本），之后每行一个 <code>名字: 值</code>，<strong>每行以 <code>\r\n</code> 结尾，最后用一个空行（即 <code>\r\n\r\n</code>）表示请求头结束</strong>。</p>
+      <p>服务端检查无误后回复：</p>
+      <script type="text/x-code" data-lang="http">
+HTTP/1.1 101 Switching Protocols
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+
+</script>
+      <p>101 表示"同意切换协议"。从这之后，这条 TCP 连接上就不再是 HTTP 文本，而是 WebSocket 的二进制帧了。</p>
+      <p><strong>Sec-WebSocket-Accept 怎么算</strong>：把客户端发来的 Key 拼上一个协议规定的固定字符串 <code>258EAFA5-E914-47DA-95CA-C5AB0DC85B11</code>，算 SHA-1，再 Base64 编码。浏览器会验证这个值，以此确认对面真的是一个 WebSocket 服务器，而不是一个碰巧回了 101 的普通 HTTP 服务器。它<strong>不是加密，也不是身份验证</strong>，只是一个"暗号"。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:229">
+auto digest = util::sha1(key + kWebSocketGuid);
+c.out += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
+c.out += util::base64Encode(digest.data(), digest.size());
+c.out += "\r\n\r\n";
+</script>
+
+      <div class="lab" id="lab-accept">
+        <h4>动手：握手暗号计算器</h4>
+        <p style="margin-top:0;font-size:14px;color:var(--muted)">下面用 JavaScript 实现了和 <code>crypto.cpp</code> 一样的 SHA-1 + Base64。默认值是 RFC 6455 文档里的例子，输出应该是 <code>s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>。打开浏览器开发者工具（F12）→ Network → 点开 <code>ws</code> 请求，可以看到游戏里真实的 Key 和 Accept，贴进来验证一下。</p>
+        <label for="accept-key">Sec-WebSocket-Key</label>
+        <input type="text" id="accept-key" value="dGhlIHNhbXBsZSBub25jZQ==" spellcheck="false">
+        <div class="out" id="accept-out" style="margin-top:10px"></div>
+      </div>
+
+      <h3>6.2 帧格式：每条消息前面的"头"</h3>
+      <p>握手之后，每条消息被包装成一个<strong>帧</strong>。帧头只有 2~14 个字节，用位来编码信息：</p>
+      <p style="margin-bottom:0"><strong>第 1 个字节</strong></p>
+      <div class="bitrow">
+        <div class="seg s1">FIN</div><div class="seg s5">RSV1</div><div class="seg s5">RSV2</div><div class="seg s5">RSV3</div>
+        <div class="seg s2">op</div><div class="seg s2">op</div><div class="seg s2">op</div><div class="seg s2">op</div>
+      </div>
+      <p style="margin-bottom:0"><strong>第 2 个字节</strong></p>
+      <div class="bitrow">
+        <div class="seg s3">MASK</div><div class="seg s4">len</div><div class="seg s4">len</div><div class="seg s4">len</div>
+        <div class="seg s4">len</div><div class="seg s4">len</div><div class="seg s4">len</div><div class="seg s4">len</div>
+      </div>
+      <div class="table-wrap"><table>
+        <tr><th>字段</th><th>位</th><th>含义</th></tr>
+        <tr><td>FIN</td><td>字节 0 的最高位</td><td>1 = 这是消息的最后一片（一条消息可以拆成多帧发送，见 6.4）</td></tr>
+        <tr><td>RSV1–3</td><td>接下来 3 位</td><td>留给扩展用，本项目不支持扩展，必须为 0</td></tr>
+        <tr><td>opcode</td><td>字节 0 的低 4 位</td><td>帧类型：<code>0x1</code> 文本、<code>0x2</code> 二进制、<code>0x0</code> 续传、<code>0x8</code> 关闭、<code>0x9</code> ping、<code>0xA</code> pong</td></tr>
+        <tr><td>MASK</td><td>字节 1 的最高位</td><td>1 = 负载经过了掩码处理。<strong>浏览器发的帧必须为 1，服务端发的帧必须为 0</strong></td></tr>
+        <tr><td>len</td><td>字节 1 的低 7 位</td><td>0~125：这就是负载长度；126：真实长度在后面 2 字节；127：真实长度在后面 8 字节</td></tr>
+        <tr><td>掩码</td><td>4 字节（仅当 MASK=1）</td><td>随机的 4 个字节</td></tr>
+        <tr><td>负载</td><td>len 个字节</td><td>消息内容（本项目里就是 JSON 文本的 UTF-8 字节）</td></tr>
+      </table></div>
+      <p>解析代码就是一堆位运算，你应该很熟悉：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:246">
+const auto* p = reinterpret_cast<const uint8_t*>(c.in.data() + pos);
+bool fin = p[0] & 0x80;             // 1000 0000
+uint8_t rsv = p[0] & 0x70;          // 0111 0000
+uint8_t opcode = p[0] & 0x0F;       // 0000 1111
+bool masked = p[1] & 0x80;
+uint64_t len = p[1] & 0x7F;         // 0111 1111
+size_t header = 2;
+if (len == 126) {
+  if (avail < 4) break;                                   // 数据还不够，等下次
+  len = (uint64_t(p[2]) << 8) | p[3];                     // 2 字节大端序
+  header = 4;
+} else if (len == 127) {
+  if (avail < 10) break;
+  len = 0;
+  for (int i = 0; i < 8; i++) len = (len << 8) | p[2 + i]; // 8 字节大端序
+  header = 10;
+}
+</script>
+
+      <h3>6.3 掩码：为什么要异或一下</h3>
+      <p>浏览器发出的每一帧，负载的第 i 个字节都要和 <code>掩码[i % 4]</code> 异或。服务端收到后再异或一次就还原了（因为 <code>x ^ k ^ k = x</code>）：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:274">
+const uint8_t* mask = p + header;
+std::string payload(reinterpret_cast<const char*>(p + header + 4), static_cast<size_t>(len));
+for (size_t i = 0; i < payload.size(); i++) payload[i] = static_cast<char>(payload[i] ^ mask[i % 4]);
+</script>
+      <p>这不是加密（掩码就明文写在帧里）。它是为了防御一种针对老旧代理服务器的攻击：如果允许网页脚本控制发出去的原始字节，攻击者可以构造出看起来像 HTTP 请求的字节，骗中间的缓存代理。随机掩码让脚本无法控制线路上的实际字节。服务端→浏览器方向没有这个问题，所以不加掩码。</p>
+
+      <div class="lab" id="lab-frame">
+        <h4>动手：帧拆解器</h4>
+        <p style="margin-top:0;font-size:14px;color:var(--muted)">输入一条消息，看看浏览器实际发到 TCP 上的字节长什么样。试试输入一段超过 125 字节的文本，观察长度字段的变化。</p>
+        <label for="frame-text">消息内容</label>
+        <input type="text" id="frame-text" value='{"type":"attack","dirX":1,"dirY":0}' spellcheck="false">
+        <div class="controls">
+          <label><input type="radio" name="frame-dir" value="c2s" checked> 浏览器 → 服务端（带掩码）</label>
+          <label><input type="radio" name="frame-dir" value="s2c"> 服务端 → 浏览器（不带掩码）</label>
+          <button class="chip" type="button" id="frame-remask">换一个随机掩码</button>
+        </div>
+        <div class="bytes" id="frame-bytes"></div>
+        <div class="out" id="frame-out" style="margin-top:12px"></div>
+      </div>
+
+      <h3>6.4 分片、控制帧</h3>
+      <ul>
+        <li><strong>分片</strong>：一条长消息可以拆成多帧：第一帧 opcode=文本、FIN=0；中间帧 opcode=0（续传）、FIN=0；最后一帧 opcode=0、FIN=1。服务端用 <code>Connection::message</code> 把片段拼起来，FIN=1 时交给上层。浏览器一般不分片，但协议允许，所以必须支持。</li>
+        <li><strong>控制帧</strong>（opcode ≥ 8）：不能分片、负载不超过 125 字节，可以插在一条分片消息的中间。
+          <ul>
+            <li><strong>ping / pong</strong>：心跳。收到 ping 必须回 pong（负载原样带回）。服务端每 30 秒给每个连接发 ping，如果到下一次心跳还没收到 pong，就认为连接已经断了（比如手机突然断网，TCP 层可能很久都察觉不到）。浏览器会自动回 pong，不需要前端写代码。</li>
+            <li><strong>close</strong>：关闭帧，负载的前 2 字节是关闭码。</li>
+          </ul>
+        </li>
+      </ul>
+      <div class="table-wrap"><table>
+        <tr><th>关闭码</th><th>含义</th><th>本项目什么时候发</th></tr>
+        <tr><td>1000</td><td>正常关闭</td><td>浏览器主动发来关闭帧时回复</td></tr>
+        <tr><td>1002</td><td>协议错误</td><td>帧格式不对：没加掩码、RSV 不为 0、未知 opcode、分片顺序错误</td></tr>
+        <tr><td>1009</td><td>消息太大</td><td>单条消息超过 64KB</td></tr>
+        <tr><td>1006</td><td>异常断开</td><td>不会发送。这是浏览器那边的说法：连接断了但没收到关闭帧</td></tr>
+      </table></div>
+
+      <h3>6.5 连接的状态机</h3>
+      <p>每个连接在服务端都处于四种状态之一（<code>Connection::State</code>）：</p>
+      <div class="flow">
+        <span class="node">Handshake</span><span class="edge">—握手成功→</span>
+        <span class="node">Open</span><span class="edge">—startClose()→</span>
+        <span class="node">Closing</span><span class="edge">—对方断开 / 5 秒超时→</span>
+        <span class="node">Dropped</span>
+      </div>
+      <ul>
+        <li><strong>Handshake</strong>：TCP 连上了，正在等 HTTP 握手请求。10 秒内没完成握手就断开（防止有人连上了什么都不发，白占资源）。</li>
+        <li><strong>Open</strong>：正常收发消息。只有这个状态才会把消息交给游戏层。</li>
+        <li><strong>Closing</strong>：已经发出关闭帧（或 HTTP 错误响应），等数据发完、等对方断开。这个阶段收到的数据一律丢弃。</li>
+        <li><strong>Dropped</strong>：socket 已经关闭，等下一轮 <code>removeDropped</code> 把它从 map 里删掉。</li>
+      </ul>
+      <p>任何状态遇到 socket 错误都可以直接跳到 Dropped。</p>
+
+      <h3>6.6 优雅关闭：为什么不能直接 close</h3>
+      <p>这是开发时真实踩过的坑。服务端发现消息太大，发了一个 1009 关闭帧，然后立刻 <code>closesocket</code>，结果浏览器那边看到的是 1006（异常断开），根本没收到 1009。</p>
+      <p>原因：浏览器还在源源不断地发那条超大消息，服务端的接收缓冲区里有<strong>还没读的数据</strong>。在这种情况下关闭 socket，操作系统会发一个 <strong>RST</strong>（强制重置）而不是正常的 FIN。对方收到 RST 后，可能直接丢掉还没交给浏览器的数据——包括那个关闭帧。</p>
+      <p>正确做法分两步：</p>
+      <ol>
+        <li>发完关闭帧后，调用 <code>shutdown(SD_SEND)</code>：只关闭"发送方向"，发一个 FIN 告诉对方"我说完了"，但还继续接收。</li>
+        <li>等对方读完关闭帧后自己断开（我们的 <code>recv</code> 返回 0），或者等 5 秒超时，再真正关闭 socket。</li>
+      </ol>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:359">
+void WebSocketServer::flush(Connection& c) {
+  while (!c.out.empty()) {
+    long n = sendSome(c.sock, c.out.data(), c.out.size());
+    if (n > 0) {
+      c.out.erase(0, static_cast<size_t>(n));
+      continue;
+    }
+    if (n < 0 && lastErrorWouldBlock()) return;  // 等 POLLOUT 后继续发送
+    drop(c);
+    return;
+  }
+  // 不直接 close：对方可能还有数据在路上，此时关闭会触发 RST，导致对方读不到最后的关闭帧/响应
+  if (c.closeAfterFlush && !c.sendShutdown) {
+    shutdownSend(c.sock);
+    c.sendShutdown = true;
+  }
+}
+</script>
+
+      <details class="quiz"><summary>自测：一条 300 字节的文本消息，浏览器发出的帧头有几个字节？</summary>
+        <p>8 个：2 字节基本头（len 字段填 126）+ 2 字节真实长度 + 4 字节掩码。用上面的帧拆解器输入一段 300 字节左右的文本验证一下。</p>
+      </details>
+      <details class="quiz"><summary>自测：服务端收到一个 MASK=0 的帧，会怎么做？</summary>
+        <p>按协议这是错误，<code>handleFrames</code> 调用 <code>startClose(c, 1002)</code>：发送协议错误的关闭帧，进入 Closing 状态。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch6"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 7 -->
+    <section class="chapter" id="ch7" data-title="逐函数读 websocket_server.cpp">
+      <h2><span class="kicker">第 7 章</span>逐函数读 websocket_server.cpp</h2>
+      <p class="lead">有了第 5、6 章的背景，这个 437 行的文件（项目里最长的）就只是把协议规则翻译成代码。建议左边开着这页，右边开着源码对照读。</p>
+
+      <h3>7.1 Connection：每个连接的全部状态</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:50">
+struct WebSocketServer::Connection {
+  enum class State { Handshake, Open, Closing, Dropped };
+
+  ConnId id = 0;                // 连接编号，从 1 开始递增，给上层用来指代"哪个连接"
+  socket_t sock = kInvalidSocket;
+  State state = State::Handshake;
+  bool opened = false;          // 是否完成过握手（决定断开时是否通知 onClose）
+  bool closeNotified = false;   // 是否已经通知过 onClose（保证只通知一次）
+  bool closeAfterFlush = false; // 数据发完后关闭发送方向
+  bool sendShutdown = false;    // 是否已经 shutdown 过
+  bool awaitingPong = false;    // 发了 ping 还没收到 pong
+  Clock::time_point since = Clock::now();   // 进入当前状态的时间，用于超时判断
+
+  std::string in;               // 接收缓冲区：收到但还没解析的字节
+  std::string out;              // 发送缓冲区：要发但还没发出去的字节
+  std::string message;          // 分片消息的拼接缓冲区
+  uint8_t messageOpcode = 0;    // 正在拼接的消息类型（0 = 没有在拼接）
+};
+</script>
+      <p>注意 <code>in</code> 和 <code>out</code> 都用 <code>std::string</code> 存二进制字节。<code>std::string</code> 本质上就是一个 char 数组，可以装任意字节（包括 0），用它当字节缓冲区在 C++ 里很常见。</p>
+      <p><strong>为什么需要 out 缓冲区？</strong>非阻塞的 <code>send</code> 不保证一次发完：如果操作系统的发送缓冲区满了（对方网速慢），它可能只发出去一部分，甚至一个字节都发不出去。没发完的部分留在 <code>out</code> 里，下次 poll 时关心 <code>POLLOUT</code>，等可写了再继续发。</p>
+
+      <h3>7.2 poll()：每一轮做什么</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:86">
+void WebSocketServer::poll(int timeoutMs) {
+  std::vector<pollfd_t> fds;
+  std::vector<ConnId> ids;
+  fds.reserve(conns_.size() + 1);
+
+  pollfd_t lp{};
+  lp.fd = listener_;                 // fds[0] 永远是监听 socket
+  lp.events = POLLIN;
+  fds.push_back(lp);
+  for (auto& [id, c] : conns_) {
+    pollfd_t p{};
+    p.fd = c->sock;
+    // 总是关心"可读"；只有发送缓冲区里有东西时才关心"可写"
+    p.events = static_cast<short>(POLLIN | (c->out.empty() ? 0 : POLLOUT));
+    fds.push_back(p);
+    ids.push_back(id);               // 记下第 i 个 fd 对应哪个连接
+  }
+
+  if (pollSockets(fds.data(), fds.size(), timeoutMs) <= 0) {   // 超时或出错
+    sweepTimeouts();
+    removeDropped();
+    return;
+  }
+
+  if (fds[0].revents & POLLIN) acceptAll();     // 有新连接
+
+  for (size_t i = 1; i < fds.size(); i++) {
+    auto it = conns_.find(ids[i - 1]);
+    if (it == conns_.end()) continue;
+    Connection& c = *it->second;
+    short re = fds[i].revents;
+    // 先读：对方正常关闭时可能同时带有最后的数据和 POLLHUP
+    if (re & (POLLIN | POLLHUP)) handleReadable(c);
+    if (c.state != Connection::State::Dropped && (re & (POLLERR | POLLNVAL))) drop(c);
+    if (c.state != Connection::State::Dropped && (re & POLLOUT)) flush(c);
+  }
+  sweepTimeouts();
+  removeDropped();
+}
+</script>
+      <p>几个值得琢磨的细节：</p>
+      <ul>
+        <li><strong>为什么只在有数据要发时才关心 POLLOUT？</strong>socket 绝大多数时候都是"可写"的。如果总是关心 POLLOUT，poll 每次都会立即返回，变成忙等。</li>
+        <li><strong>为什么先把 id 存到 <code>ids</code> 里，而不是边遍历 conns_ 边处理？</strong>因为 <code>acceptAll()</code> 会往 <code>conns_</code> 里插入新连接。<code>unordered_map</code> 插入元素时可能扩容重新哈希，导致所有迭代器失效。先存一份 id 列表，处理时再按 id 去查，就安全了。</li>
+        <li><strong>为什么删除连接要集中到最后的 <code>removeDropped()</code>？</strong>处理过程中各种函数都可能决定断开某个连接（<code>drop</code>），如果当场从 map 里删，别处还拿着这个连接的引用就会访问已释放的内存。所以 <code>drop</code> 只是把状态标记成 Dropped，等这一轮全部处理完再统一删除。这是工程代码里非常常见的"延迟删除"手法。</li>
+      </ul>
+
+      <h3>7.3 handleReadable()：读完所有能读的数据</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:144">
+void WebSocketServer::handleReadable(Connection& c) {
+  char buf[16 * 1024];
+  while (true) {
+    long n = recvSome(c.sock, buf, sizeof buf);
+    if (n > 0) {
+      c.in.append(buf, static_cast<size_t>(n));
+      if (c.in.size() > kMaxInBuffer) {   // 堆积了 256KB 还解析不出来，肯定有问题
+        drop(c);
+        return;
+      }
+      continue;
+    }
+    if (n < 0 && lastErrorWouldBlock()) break;   // 读空了，正常退出循环
+    drop(c);  // n == 0：对方关闭；其他错误同样断开
+    return;
+  }
+
+  if (c.state == Connection::State::Handshake) handleHandshake(c);
+  if (c.state == Connection::State::Open) handleFrames(c);
+  if (c.state == Connection::State::Closing) c.in.clear();  // 关闭中不再处理新数据
+}
+</script>
+      <p>最后三个 <code>if</code> 是<strong>依次判断</strong>而不是 <code>else if</code>，这是故意的：浏览器可能把握手请求和第一条消息一起发过来，它们在同一次 recv 里被读到。<code>handleHandshake</code> 处理完握手后状态变成 Open，紧接着下一个 if 就能处理缓冲区里剩下的帧。</p>
+
+      <h3>7.4 handleHandshake()：解析 HTTP 请求</h3>
+      <p>逻辑就是第 6 章讲的握手，代码按这个顺序：</p>
+      <ol>
+        <li>在缓冲区里找 <code>"\r\n\r\n"</code>，找不到说明请求头还没收全，返回等下次（超过 8KB 还没收全就拒绝）。</li>
+        <li>拆出请求行，解析出方法（GET）和路径（/ws，去掉 <code>?</code> 后面的参数）。</li>
+        <li>逐行解析请求头，名字统一转小写（HTTP 头名不区分大小写），只关心 Upgrade、Sec-WebSocket-Key、Sec-WebSocket-Version 三个。</li>
+        <li>不符合要求就返回对应的 HTTP 错误码（404、426、400），带一段中文说明，然后进入 Closing。用浏览器直接访问 <code>http://localhost:3000/ws</code> 就能看到 426 的提示。</li>
+        <li>都没问题就计算 Accept，回复 101，从缓冲区删掉请求头，状态改成 Open，回调 <code>onOpen</code>。</li>
+      </ol>
+      <p>其中 <code>reject</code> 是一个捕获了 <code>c</code> 的 lambda，把"拼 HTTP 错误响应 + 进入关闭状态"这几行重复代码收拢在一起。</p>
+
+      <h3>7.5 handleFrames()：拆帧循环</h3>
+      <p>结构是一个 while 循环，每次从 <code>pos</code> 位置尝试解析一帧：</p>
+      <ol>
+        <li>解析帧头（6.2 节的代码），数据不够就 <code>break</code>。</li>
+        <li>校验：RSV 不为 0 或没有掩码 → 1002；长度超过 64KB → 1009。</li>
+        <li>整帧数据不够就 <code>break</code>，否则去掩码、<code>pos</code> 前进。</li>
+        <li>控制帧：close → 回复关闭；ping → 回 pong；pong → 清除 <code>awaitingPong</code>。</li>
+        <li>数据帧：处理分片拼接，FIN=1 时把完整的文本消息交给 <code>handler_-&gt;onMessage</code>。</li>
+      </ol>
+      <p>循环结束后统一 <code>c.in.erase(0, pos)</code>，删掉已经处理的字节。为什么不每处理一帧就 erase 一次？因为 <code>erase(0, n)</code> 要把后面所有字节往前挪，如果缓冲区里有很多小帧，每帧 erase 一次总代价是 O(n²)；最后统一删一次是 O(n)。</p>
+
+      <h3>7.6 发送：sendFrame() 和 flush()</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:337">
+void WebSocketServer::sendFrame(Connection& c, uint8_t opcode, std::string_view payload) {
+  if (c.state == Connection::State::Dropped) return;
+  size_t n = payload.size();
+  c.out += static_cast<char>(0x80 | opcode);  // FIN + 操作码，服务端发出的帧不加掩码
+  if (n < 126) {
+    c.out += static_cast<char>(n);
+  } else if (n <= 0xFFFF) {
+    c.out += static_cast<char>(126);
+    c.out += static_cast<char>((n >> 8) & 0xFF);
+    c.out += static_cast<char>(n & 0xFF);
+  } else {
+    c.out += static_cast<char>(127);
+    for (int i = 7; i >= 0; i--) c.out += static_cast<char>((uint64_t(n) >> (i * 8)) & 0xFF);
+  }
+  c.out += payload;
+  if (c.out.size() > kMaxOutBuffer) {   // 积压了 8MB 都没发出去，对方基本是死了
+    drop(c);
+    return;
+  }
+  flush(c);
+}
+</script>
+      <p>就是解析的逆过程：拼帧头，追加负载，放进 <code>out</code>，然后 <code>flush</code> 尽量发出去。<code>flush</code> 发不完的部分留着，下一轮 poll 收到 POLLOUT 再继续。</p>
+
+      <h3>7.7 断开连接：drop()、removeDropped()、sweepTimeouts()、heartbeat()</h3>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/net/websocket_server.cpp:395">
+void WebSocketServer::removeDropped() {
+  // 连接一离开 Open 状态（开始关闭或已断开）就通知上层，不必等 socket 真正释放；
+  // onClose 回调里可能向其他连接发送消息并导致新的断开，因此循环到没有新的通知为止
+  while (true) {
+    std::vector<ConnId> closed;
+    std::vector<ConnId> dropped;
+    for (auto& [id, c] : conns_) {
+      if (c->opened && !c->closeNotified && c->state != Connection::State::Open) {
+        c->closeNotified = true;
+        closed.push_back(id);
+      }
+      if (c->state == Connection::State::Dropped) dropped.push_back(id);
+    }
+    for (ConnId id : dropped) conns_.erase(id);
+    if (closed.empty()) return;
+    if (handler_) {
+      for (ConnId id : closed) handler_->onClose(id);
+    }
+  }
+}
+</script>
+      <p>这个函数做两件事：通知上层"这些连接断了"，以及从 map 里删除已经 Dropped 的连接。为什么要 <code>while (true)</code> 循环？因为 <code>onClose</code> 会让 GameServer 把玩家移出房间，房间会给其他玩家广播"某某离开了"；广播时如果某个连接的发送缓冲区爆了，它也会被 drop，这又产生了一个需要通知的新断开。所以要反复检查，直到没有新的断开为止。</p>
+      <p>另外两个清理函数：</p>
+      <ul>
+        <li><code>sweepTimeouts()</code>：握手超过 10 秒、关闭流程超过 5 秒的连接，直接 drop。每次 poll 都会调用。</li>
+        <li><code>heartbeat()</code>：main 每 30 秒调用一次。对每个 Open 的连接：如果上次的 ping 还没收到 pong，drop；否则发一个新的 ping。</li>
+      </ul>
+
+      <details class="quiz"><summary>自测：如果浏览器在握手后立刻发了一条消息，而且和握手请求在同一次 recv 中被读到，服务端能正确处理吗？</summary>
+        <p>能。<code>handleHandshake</code> 只删掉请求头部分（<code>c.in.erase(0, end + 4)</code>），剩下的字节留在 <code>in</code> 里；状态变为 Open 后，<code>handleReadable</code> 的下一个 if 立即调用 <code>handleFrames</code> 处理它们。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch7"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 8 -->
+    <section class="chapter" id="ch8" data-title="工具库：SHA-1、Base64、JSON、UTF-8">
+      <h2><span class="kicker">第 8 章</span>工具库：SHA-1、Base64、JSON、UTF-8</h2>
+      <p class="lead">这几个文件和网络、游戏都没关系，是纯粹的算法代码，最接近你熟悉的竞赛题。</p>
+
+      <h3>8.1 SHA-1：只需要把它当黑盒</h3>
+      <p>SHA-1 是一个哈希函数：输入任意长度的字节，输出固定 20 字节。在本项目里它只在握手时用一次。实现（<code>crypto.cpp</code>）完全照着标准写：</p>
+      <ol>
+        <li><strong>填充</strong>：在消息后面追加一个 0x80 字节，补 0 直到长度 mod 64 = 56，最后 8 字节写入原始消息的比特长度（大端序）。这样总长度是 64 的倍数。</li>
+        <li><strong>分块</strong>：每 64 字节（512 位）一块，拆成 16 个 32 位整数，再扩展成 80 个。</li>
+        <li><strong>80 轮混合</strong>：五个 32 位状态变量 a~e，每轮做循环左移、与或非、加法，分四个阶段使用不同的函数和常数。</li>
+        <li>五个状态变量拼起来就是 20 字节的结果。</li>
+      </ol>
+      <p>所有运算都是 <code>uint32_t</code> 上的位运算和加法，加法溢出自动对 2³² 取模（这是无符号整数的规定行为）。<code>rotl</code> 是循环左移：<code>(v &lt;&lt; n) | (v &gt;&gt; (32 - n))</code>。如果你写过字符串哈希，会觉得这就是一个更复杂的"多项式哈希"。</p>
+
+      <h3>8.2 Base64：3 个字节变 4 个字符</h3>
+      <p>把二进制数据变成只含可打印字符的文本。3 个字节 = 24 位，切成 4 段 6 位，每段 0~63，查表得到一个字符：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/util/crypto.cpp:86">
+std::string base64Encode(const uint8_t* data, size_t size) {
+  static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((size + 2) / 3 * 4);
+  for (size_t i = 0; i < size; i += 3) {
+    uint32_t n = uint32_t(data[i]) << 16;                 // 三个字节拼成一个 24 位整数
+    if (i + 1 < size) n |= uint32_t(data[i + 1]) << 8;
+    if (i + 2 < size) n |= uint32_t(data[i + 2]);
+    out += table[(n >> 18) & 63];                         // 每次取 6 位
+    out += table[(n >> 12) & 63];
+    out += i + 1 < size ? table[(n >> 6) & 63] : '=';     // 不足 3 字节时用 = 补齐
+    out += i + 2 < size ? table[n & 63] : '=';
+  }
+  return out;
+}
+</script>
+      <p>项目里 Base64 还有另一处出现：用户上传的自定义头像，前端把图片编码成 <code>data:image/webp;base64,UklGR...</code> 这样的字符串放进 JSON。服务端 <code>isValidImageDataUrl</code> 检查它的前缀，并确认后面只有 Base64 字符。</p>
+
+      <h3>8.3 UTF-8：中文在字节层面长什么样</h3>
+      <p>网络上传输的都是字节，中文需要编码。UTF-8 用 1~4 个字节表示一个字符，第一个字节的开头几位说明这个字符一共占几个字节：</p>
+      <div class="table-wrap"><table>
+        <tr><th>首字节的二进制</th><th>字节数</th><th>能表示的字符</th></tr>
+        <tr><td><code>0xxxxxxx</code></td><td>1</td><td>ASCII（英文、数字）</td></tr>
+        <tr><td><code>110xxxxx</code></td><td>2</td><td>拉丁扩展、希腊文等</td></tr>
+        <tr><td><code>1110xxxx</code></td><td>3</td><td><strong>绝大多数中文</strong></td></tr>
+        <tr><td><code>11110xxx</code></td><td>4</td><td>emoji 等</td></tr>
+      </table></div>
+      <p>后续字节都是 <code>10xxxxxx</code>。所以 <code>std::string</code> 的 <code>.size()</code> 是<strong>字节数</strong>，不是字符数，"玩家" 的 size() 是 6。</p>
+      <p>这就是 <code>sanitizeText</code> 要逐字符处理的原因：账号名、房间名都限制 16 个字符，如果简单地 <code>substr(0, 16)</code>，可能正好把一个中文字符的 3 个字节切成两半，产生乱码。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:18">
+std::string sanitizeText(const std::string& raw, size_t maxChars) {   // 注册的账号名和房间名共用
+  std::string out;
+  size_t chars = 0;
+  for (size_t i = 0; i < raw.size() && chars < maxChars;) {
+    unsigned char c = static_cast<unsigned char>(raw[i]);
+    // 看首字节的高几位，判断这个字符占几个字节
+    size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+    if (c >= 0x20 && c != 0x7F) {     // 去掉换行、制表符等控制字符
+      out.append(raw, i, len);
+      chars++;
+    }
+    i += len;
+  }
+  size_t start = out.find_first_not_of(' ');
+  size_t end = out.find_last_not_of(' ');
+  return start == std::string::npos ? std::string() : out.substr(start, end - start + 1);   // 全是空白就是空字符串
+}
+</script>
+      <p><code>(c &gt;&gt; 5) == 0x6</code>：右移 5 位后剩下最高 3 位，等于 <code>110</code>（二进制）就是 2 字节字符。其余同理。</p>
+      <div class="callout warn">
+        <span class="tag">源代码文件本身也是 UTF-8</span>
+        <p>代码里的 <code>"玩家"</code>、日志里的中文，在 .cpp 文件里是按 UTF-8 存储的，GCC 原样编译进 exe。Windows 控制台默认不是 UTF-8，所以 <code>main</code> 开头调用了 <code>SetConsoleOutputCP(CP_UTF8)</code>，否则日志会是乱码。</p>
+      </div>
+      <div class="callout icpc">
+        <span class="tag">一个编码引发的坑：地图种子只能用 ASCII</span>
+        <p>JavaScript 的字符串是 <strong>UTF-16</strong>：<code>"长".length</code> 是 1，<code>charCodeAt</code> 取出的是 16 位的编码单元；C++ 的 <code>std::string</code> 是 <strong>UTF-8 字节</strong>：同一个字 size() 是 3，逐个取出的是字节。两端的地图生成器都用"遍历种子字符串做哈希"来初始化随机数，于是种子里只要有中文，两边哈希的输入就不同，地图也就不一样了。开发闯关模式时用逐格比对测出了这个问题（中文种子不一致，英文种子全部一致），最后的处理是规定关卡种子只用 ASCII 字符（ASCII 在两种编码里是同一个数），并在 <code>levels.hpp</code> 里写明。</p>
+      </div>
+
+      <h3>8.4 JSON 解析器：一道递归下降题</h3>
+      <p>JSON 的语法本身就是递归定义的：一个值是对象、数组、字符串、数字、true/false/null 之一；对象里装着"键: 值"，数组里装着值。递归下降解析器的结构和语法一一对应：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/util/json.cpp:92">
+bool parseValue(Value& v, int depth) {
+  if (depth > kMaxDepth || i_ >= s_.size()) return false;
+  switch (s_[i_]) {                 // 看第一个字符就能决定是哪种值
+    case '{':
+      return parseObject(v, depth);
+    case '[':
+      return parseArray(v, depth);
+    case '"':
+      v.type_ = Value::Type::String;
+      return parseString(v.string_);
+    case 't':
+      v.type_ = Value::Type::Bool;
+      v.bool_ = true;
+      return literal("true");
+    case 'f':
+      v.type_ = Value::Type::Bool;
+      return literal("false");
+    case 'n':
+      return literal("null");
+    default:
+      return parseNumber(v);
+  }
+}
+</script>
+      <p><code>parseObject</code> 里循环读"字符串、冒号、值（递归调用 parseValue）、逗号或右括号"。整个解析器就是一个 <code>Parser</code> 类，<code>s_</code> 是输入，<code>i_</code> 是当前读到的位置，和你写表达式求值时的全局下标指针一模一样。</p>
+      <div class="callout icpc">
+        <span class="tag">深度限制 kMaxDepth = 32 是干什么的</span>
+        <p>递归深度和输入的嵌套层数成正比。如果有人恶意发送 <code>[[[[[[...]]]]]]</code> 嵌套十万层，递归就会爆栈，整个服务器崩溃。竞赛里输入是可信的，<strong>服务器的输入则完全不可信</strong>，任何会随输入增长的资源（递归深度、内存、循环次数）都要设上限。<code>kMaxMessage</code>、<code>kMaxInBuffer</code>、<code>kAvatarMaxLength</code> 也都是同样的道理。</p>
+      </div>
+      <p><strong>Value 的设计</strong>：一个 Value 可能是六种类型之一，代码用 <code>type_</code> 字段标明类型，其他字段（<code>number_</code>、<code>string_</code>、<code>array_</code>、<code>object_</code>）只有对应类型的那个有意义。对象用 <code>vector&lt;pair&lt;string, Value&gt;&gt;</code> 存，查找是线性扫描：消息里就几个字段，线性扫描比哈希表还快。</p>
+      <p><code>friend class Parser;</code>：Value 的字段都是 private 的，外部只能通过 <code>get</code>、<code>number</code>、<code>string</code> 读取。但 Parser 需要直接写这些字段，<code>friend</code> 声明给了它特权。</p>
+      <p>使用方式（在 <code>GameServer::onMessage</code> 里）：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:101">
+auto msg = json::parse(text);                       // optional<Value>
+if (!msg || !msg->isObject()) return;               // 解析失败或不是对象，直接忽略
+const json::Value* typeValue = msg->get("type");    // 没有这个字段时返回 nullptr
+const std::string* type = typeValue ? typeValue->string() : nullptr;   // 不是字符串时返回 nullptr
+if (!type) return;
+</script>
+      <p>每一步都检查。客户端发来什么都有可能，任何一步对不上就安静地忽略，绝不能崩溃。</p>
+      <p>字符串里的 <code>\uXXXX</code> 转义需要转换成 UTF-8（<code>appendUtf8</code> 就是 8.3 节表格的逆过程）。emoji 这类超过 0xFFFF 的字符在 JSON 里写成两个 <code>\u</code>（UTF-16 代理对），代码会把它们合并成一个码点。这部分是边界情况，第一遍可以跳过。</p>
+
+      <h3>8.5 JSON 生成器：Writer</h3>
+      <p>生成 JSON 用的是另一个思路：按顺序往字符串后面追加，自动处理逗号和转义。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:136">
+json::Writer w;
+w.beginObject().key("type").string("playerLeft").key("id").string(playerId).endObject();
+broadcast(w.str());
+// 生成：{"type":"playerLeft","id":"3fa94c0e1b2d7a85"}
+</script>
+      <p>每个方法都返回 <code>*this</code>，所以能一直点下去。难点只有一个：<strong>什么时候加逗号</strong>。Writer 用一个栈 <code>empty_</code> 记录"每一层容器目前是否还是空的"：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/util/json.cpp:253">
+void Writer::beforeValue() {
+  if (afterKey_) {           // 刚写完 "key": ，紧跟着的值前面不加逗号
+    afterKey_ = false;
+    return;
+  }
+  if (!empty_.empty()) {
+    if (!empty_.back()) out_ += ',';   // 这一层已经有元素了，先补逗号
+    empty_.back() = false;
+  }
+}
+// beginObject/beginArray：先 beforeValue()，再写 { 或 [，然后 empty_.push_back(true)
+// endObject/endArray：写 } 或 ]，然后 empty_.pop_back()
+</script>
+      <p>这是一个典型的"用栈处理嵌套结构"，和括号匹配是一个思路。</p>
+
+      <h3>8.6 读配置文件：把 JSON 解析器用起来</h3>
+      <p>职业和怪物的数值放在 <code>shared/game-config.json</code>，客户端打包时读、服务端启动时读，<strong>同一个文件</strong>，改数值只改一处。服务端这边分三步：找文件、读字段并校验、出错就拒绝启动。</p>
+
+      <h4>第一步：找到文件</h4>
+      <p>双击 <code>start-server.bat</code> 时，"当前目录"不一定是你以为的那个目录，所以不能只写一个相对路径。<code>main.cpp</code> 按顺序试几个位置，第一个存在的就用：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/main.cpp:68">
+fs::path findConfig(int argc, char** argv, std::string& tried) {
+  for (int i = 1; i + 1 < argc; i++) {                     // ① 命令行 --config 路径，优先
+    if (std::string_view(argv[i]) == "--config") return fs::path(argv[i + 1]);
+  }
+  const std::vector<fs::path> candidates = {
+      exeDir(argv[0]) / ".." / ".." / "shared" / "game-config.json",   // ② exe 在 server/build/ 里
+      fs::path("..") / "shared" / "game-config.json",                    // ③ 在 server/ 里启动
+      fs::path("shared") / "game-config.json",                           // ④ 在项目根目录启动
+  };
+  for (const fs::path& p : candidates) {
+    std::error_code ec;
+    if (fs::exists(p, ec)) return fs::weakly_canonical(p, ec);
+    tried += "\n  " + pathText(fs::absolute(p, ec));        // 记下试过的路径，找不到时打印出来
+  }
+  return {};
+}
+</script>
+      <ul>
+        <li><code>std::filesystem::path</code> 的 <code>/</code> 运算符拼接路径，Windows 上自动用 <code>\</code>。比手写字符串拼接少很多"少一个斜杠"的 bug。</li>
+        <li><code>exeDir</code> 在 Windows 上用 <code>GetModuleFileNameW</code> 取 exe 自己的完整路径，不管从哪个目录启动都准。<code>argv[0]</code> 不可靠：从命令行启动时它可能只是 <code>wilderness-server.exe</code>，没有目录。</li>
+        <li>带 <code>std::error_code</code> 参数的重载出错时不抛异常，而是把错误写进 <code>ec</code>。本项目整体不用异常，所以都用这种写法。</li>
+      </ul>
+
+      <h4>第二步：读字段，顺便校验</h4>
+      <p>配置文件是人手改的，一定会写错：漏字段、写成字符串、数值离谱。如果每个字段都写一遍"存在吗？是数字吗？在范围内吗？"，代码会很长。<code>config.cpp</code> 用一个小类 <code>Reader</code> 把这些检查包起来，读一个字段只要一行：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/config.cpp:47">
+double number(const json::Value& obj, const char* key, const std::string& path, double min, double max) {
+  const json::Value* v = obj.get(key);
+  std::optional<double> n = v ? v->number() : std::nullopt;
+  if (!n) {
+    fail(join(path, key) + " 缺失或不是数字");
+    return min;                            // 出错也返回一个合法的值，让后面的代码照常跑完
+  }
+  if (*n < min || *n > max) {
+    fail(join(path, key) + " 应在 " + fmt(min) + " 到 " + fmt(max) + " 之间（现在是 " + fmt(*n) + "）");
+    return min;
+  }
+  return *n;
+}
+
+// 用的时候：
+out.maxHp = r.integer(*v, "maxHp", path, 1, 1000);      // path 是 "roles.tank"
+</script>
+      <p>两个小设计：</p>
+      <ul>
+        <li><strong>出错时带上字段路径</strong>：错误信息是 <code>roles.tank.maxHp 应在 1 到 1000 之间（现在是 -3）</code>，而不是"配置有误"。改配置的人一眼就知道改哪里。<code>path</code> 参数一层层往下传（<code>"roles"</code> → <code>"roles.tank"</code> → <code>"roles.tank.burst"</code>），和 DFS 时把当前路径作为参数往下传一样。</li>
+        <li><strong>只记第一个错误，但不中途 return</strong>：<code>fail</code> 只在 <code>error_</code> 为空时写入。读取函数出错后仍返回一个合法值，调用方不用每读一个字段就判断一次，全部读完后看一次 <code>r.ok()</code> 就行。</li>
+      </ul>
+      <p>读之前还去掉了 UTF-8 BOM（文件开头的 <code>EF BB BF</code> 三个字节）：Windows 记事本保存时可能会加上它，而 JSON 不认识它。</p>
+
+      <h4>第三步：出错就拒绝启动</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/main.cpp:106">
+if (!game::loadGameConfig(configPath, error)) {
+  util::log("启动失败：配置文件 " + pathText(configPath) + " 有误：" + error);
+  return 1;
+}
+</script>
+      <p>为什么不"出错就用默认值继续跑"？因为那样的错误很难发现：你把坦克血量改成了 20，进游戏发现还是 10，却不知道是因为多打了一个逗号。启动时立刻失败、指出哪个字段，是最省排查时间的做法（fail fast）。</p>
+      <p>读取成功后，配置存在 <code>config.cpp</code> 的一个全局变量里，其他代码通过 <code>gameConfig()</code>、<code>roleConfig(role)</code>、<code>monsterConfig(type)</code> 取用。启动后它不再被修改，所以返回的引用一直有效，也不用担心多线程（本来就是单线程）。</p>
+      <div class="callout warn">
+        <span class="tag">两端共用一个文件的代价</span>
+        <p>客户端是在打包（或 Vite 开发服务器热更新）时把 JSON 读进去的，服务端是启动时读的。改了配置之后两边都要"重新读"：重启服务端、刷新页面。只做一边，客户端显示的攻击范围就会和服务端判定的不一样。</p>
+      </div>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch8"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 9 -->
+    <section class="chapter" id="ch9" data-title="游戏逻辑：两种模式与怪物 AI">
+      <h2><span class="kicker">第 9 章</span>游戏逻辑：两种模式与怪物 AI</h2>
+      <p class="lead">回到你最熟悉的领域：这是一道"实时模拟题"，只不过输入不是一次性读进来的，而是在模拟过程中陆续到达的。闯关模式的怪物寻路，则是一道标准的网格 BFS。</p>
+
+      <h3>9.1 GameServer：连接、大厅和闯关房间的调度</h3>
+      <p><code>GameServer</code> 用一张表记录每个连接的会话状态，再持有所有房间：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.hpp:35">
+struct Session {
+  Room* room = nullptr;      // nullptr = 还在大厅；否则指向团队对战房间或某个闯关房间的游戏
+  std::string playerId;      // 在房间里的玩家 id
+  std::string waitingRoom;   // 在大厅里加入的、还没开始的闯关房间 id
+};
+
+struct Party {                               // 一个闯关房间
+  std::string id, name;
+  std::vector<Member> waiting;               // 等待开始的成员（连接 + 名字职业形象），第一个是房主
+  size_t startLevel = 0;                     // 房主选的起始关卡
+  std::unique_ptr<CampaignRoom> game;        // 开始之后才有
+  Clock::time_point lastOccupied;            // 游戏里最近一次有人的时刻
+};
+
+std::unordered_map<ConnId, Session> sessions_;
+std::unique_ptr<TeamRoom> team_;                          // 团队对战：全服只有一个房间
+std::vector<std::unique_ptr<Party>> parties_;            // 闯关房间：大厅里创建，没人一段时间后删除
+int nextPartyId_ = 0;
+std::string lastLobby_;                                   // 上一次推送的大厅信息
+</script>
+      <p>一个连接的一生：</p>
+      <div class="flow">
+        <span class="node">onOpen</span><span class="edge">→ 加入 sessions_，推送大厅信息 →</span>
+        <span class="node">大厅</span><span class="edge">→（可能先在闯关房间里等待）收到 join →</span>
+        <span class="node">房间中</span><span class="edge">→ 断开 →</span>
+        <span class="node">onClose</span><span class="edge">→ 离开房间，从 sessions_ 删除</span>
+      </div>
+      <p><code>onMessage</code> 根据当前状态和消息的 <code>type</code> 字段分发：在大厅接受 <code>join</code> 和闯关房间的操作（<code>createRoom</code>、<code>joinRoom</code>、<code>setRoomLevel</code>、<code>startRoom</code> 等，见 <code>handleRoomMessage</code>）；在房间里接受 <code>move</code>、<code>attack</code> 和 <code>restart</code>，交给 <code>session.room</code> 指向的房间处理。注意这里只有一个 <code>Room*</code>，不管玩家在哪种模式，调用方式都一样（第 4.6 节）。</p>
+
+      <h4>handleJoin：不信任客户端的任何输入</h4>
+      <p>加入时客户端会发来登录令牌、模式、职业、头像，以及团队对战的队伍或闯关要进入的房间。每一项都要检查（<code>readProfile</code> 检查职业和头像，在大厅里创建、加入房间时也用它）：</p>
+      <ul>
+        <li><strong>令牌</strong>：在账号库里找不到就回复 <code>joinFailed</code>"登录已失效"。名字不再由客户端发来，直接用账号名（注册时已经用 <code>sanitizeText</code> 清理过）。</li>
+        <li><strong>模式</strong>：只认 <code>"team"</code> 和 <code>"campaign"</code>，其他值回复 <code>joinFailed</code>"未知的游戏模式"。</li>
+        <li><strong>职业</strong>：用 <code>roleByKey</code> 按键名查找，不认识的当成射手；特殊角色（狙击手等）要账号里买过，否则回复 <code>joinFailed</code>。</li>
+        <li><strong>头像</strong>：预设 id 只允许小写字母、数字和横线；自定义图片必须是 png/jpeg/webp 的 base64 data URL，不超过 40000 字符，否则回复 <code>joinFailed</code>。</li>
+        <li><strong>队伍</strong>（团队对战）：只认 <code>"red"</code> 和 <code>"blue"</code>，其他值都当成"自动分配"。</li>
+        <li><strong>房间</strong>（闯关）：不填就新建一个并立即开始；填了就检查这个房间还在不在、是否已经开始、是否已经通关、是否已满 4 人，任何一条不满足都回复 <code>joinFailed</code> 并说明原因。</li>
+      </ul>
+      <p>为什么这么严格？因为这些数据会原样广播给其他所有玩家。如果不限制，有人可以发一个 10MB 的"头像"拖垮所有人，或者在名字里塞入奇怪的字符。</p>
+
+      <h4>房间什么时候删除</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:87">
+void GameServer::onClose(ConnId id) {
+  auto it = sessions_.find(id);
+  if (it == sessions_.end()) return;
+  if (it->second.room) it->second.room->leave(it->second.playerId);
+  leaveWaitingRoom(id, it->second);       // 在等待中的房间里就退出（房主走了由下一个人接替）
+  sessions_.erase(it);
+  // 没人的房间在 tick 里统一删除：开始游戏后大家会断开大厅的连接、重新连进游戏，房间要多留一会儿
+}
+</script>
+      <p>房主点开始后，每个成员要从大厅页跳到游戏页、换一个新连接进入游戏，中间有一小段时间房间里一个人都没有。如果像"最后一个人离开就删"那样处理，房间会在大家进来之前就没了。所以删除放到了 <code>removeEmptyParties</code>（每帧在 <code>tick</code> 里调用）：等待中的房间没有成员就删；开始了的房间，游戏里没人超过 20 秒（<code>kRoomEmptyGraceMs</code>）才删。从 <code>parties_</code> 里删掉 <code>unique_ptr</code>，房间和它的 <code>CampaignRoom</code> 就自动释放了（第 3.9 节）；游戏里没人，也就没有任何 <code>Session</code> 还指向它。</p>
+
+      <h4>大厅推送：用字符串比较做"变化检测"</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/game_server.cpp:505">
+void GameServer::broadcastLobbyIfChanged() {
+  std::string lobby = lobbyMessage();          // 生成当前的大厅信息 JSON：团队对战人数比分 + 所有闯关房间
+  if (lobby == lastLobby_) return;             // 和上次一样就不发
+  lastLobby_ = lobby;
+  for (const auto& [id, session] : sessions_) {
+    if (!session.room) ws_.send(id, lobby);    // 只发给还在大厅的连接
+  }
+}
+</script>
+      <p>每帧（50ms）都调用一次。直接比较生成的 JSON 字符串，人数、比分、房间列表或房间进度一变就推送，没变就什么都不做。简单粗暴但完全够用。</p>
+
+      <h3>9.2 Room：两种模式共用的战斗逻辑</h3>
+      <p><code>Room</code> 维护三个 vector：<code>players_</code>、<code>monsters_</code>（团队对战里一直是空的）、<code>bullets_</code>。所有的"查找"都是线性扫描：一个房间最多几十个单位，O(n) 完全没问题。</p>
+
+      <h4>权威划分：谁说了算</h4>
+      <div class="table-wrap"><table>
+        <tr><th>数据</th><th>谁说了算</th><th>原因</th></tr>
+        <tr><td>自己的位置</td><td><strong>客户端</strong>：本地计算移动和碰撞，每 50ms 上报一次，攻击时也附带当时的位置；服务端只限制在地图范围内</td><td>操作手感好，按下按键立刻就动，不用等服务器确认</td></tr>
+        <tr><td>攻击结算、伤害、倒下、复活、比分、怪物、关卡进度</td><td><strong>服务端</strong></td><td>不能让客户端自己说"我打中了"，否则改一下前端就能无敌</td></tr>
+      </table></div>
+      <p>这是一个取舍：信任客户端位置意味着改过的客户端可以穿墙、加速。README 的"已知限制"里写了这一点。</p>
+
+      <h4>attack()：射手开枪，近战职业挥砍</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:154">
+void Room::attack(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
+                  std::optional<double> fromY, Clock::time_point now) {
+  Player* p = findPlayer(playerId);
+  if (!p || !p->alive) return;
+  const RoleConfig& role = roleConfig(p->role);
+  // 冷却中就忽略；狂热技能期间间隔减半
+  const double cooldownScale = now < p->rageUntil ? rules::kRageCooldownScale : 1.0;
+  if (now - p->lastAttackAt < std::chrono::milliseconds(static_cast<long long>(role.cooldownMs * cooldownScale))) return;
+  double len = std::sqrt(dirX * dirX + dirY * dirY);
+  if (len < 1e-6) return;
+  p->lastAttackAt = now;
+
+  // 出手位置：客户端附带的实时位置更准，但离服务端记录的位置太远就不采信（技能、道具也用它）
+  auto [x, y] = actionOrigin(*p, fromX, fromY);
+  const Attacker self{p->id, p->faction};
+  const double dx = dirX / len, dy = dirY / len;                                      // 归一化成单位向量
+  const double radius = gameConfig().playerRadius;
+  if (role.ranged) {
+    fireBullet(self, x, y, dx, dy, role.bulletSpeed, role.bulletRange, role.damage, radius, role.blastRadius,
+               role.knockback);   // 法师的法球多两个参数：爆炸半径和击退
+    return;
+  }
+  // 刺客出手时向前突进：判定位置跟着前移，遇到障碍物就停下
+  if (role.lunge > 0) std::tie(x, y) = slide(x, y, radius, dx * role.lunge, dy * role.lunge);
+  meleeAttack(self, x, y, radius, dx, dy, role.range, role.arcDeg, role.damage, role.knockback, now);
+}
+</script>
+      <p>客户端只说"我在这里、朝这个方向攻击"，冷却、职业、伤害全由服务端按配置文件决定。方向向量先归一化：客户端发来 <code>(3, 4)</code> 和 <code>(0.6, 0.8)</code> 是同一个方向。</p>
+      <p><strong>为什么要客户端附带位置？</strong>服务端记录的位置来自每 50ms 一次的 <code>move</code>，最多落后 50ms。玩家边跑边砍时，按下攻击的那一刻自己已经往前走了几个像素，用旧位置判定就会出现"明明贴着怪砍却没打中"。所以攻击消息带上客户端当时的实时位置。但不能无条件相信：和服务端记录的位置相差超过 80 像素（正常 50ms 最多走 13.5 像素，留足余量）就不采信，防止改过的客户端"隔空出手"。</p>
+
+      <h4>近战：一道计算几何小题</h4>
+      <p>坦克和刺客的攻击范围是朝向前方的一个<strong>扇形</strong>：坦克 160°、距离 34，刺客 100°、距离 26（都在配置文件里）。问题是：目标不是一个点，而是一个半径 14 的圆。"圆和扇形有没有重叠"怎么判断？</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:518">
+const double halfArc = arcDeg / 2 * std::numbers::pi / 180;
+auto inSector = [&](double tx, double ty, double targetRadius) {
+  const double dx = tx - x, dy = ty - y;
+  const double dist = std::sqrt(dx * dx + dy * dy);
+  if (dist > radius + range + targetRadius) return false;      // ① 太远
+  if (dist <= radius + targetRadius) return true;              // ② 贴身：两个圆已经重叠，朝哪都算
+  // ③ 目标方向和瞄准方向的夹角
+  const double angle = std::acos(std::clamp((dx * dirX + dy * dirY) / dist, -1.0, 1.0));
+  return angle <= halfArc + std::asin(std::min(1.0, targetRadius / dist));
+};
+</script>
+      <p>第 ③ 步是关键。如果只看目标<strong>圆心</strong>在不在扇形里，目标身体有一半露在扇形里、圆心刚好在外面时就打不中，玩家会觉得"明明砍到了"。正确的做法是把目标的宽度算进去：</p>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照：圆对视角张开的角度</span>
+        <p>从攻击者的位置看过去，半径 r、距离 d 的圆向两边各张开 <code>asin(r / d)</code> 的角度（过圆心的视线和切线的夹角，直角三角形里对边 r、斜边 d）。所以"圆和扇形的角度范围有重叠"等价于"圆心方向和瞄准方向的夹角 ≤ 扇形半角 + asin(r / d)"。</p>
+        <p>夹角用点积求：两个单位向量的点积就是夹角的余弦，再 <code>acos</code>。<code>clamp</code> 到 [-1, 1] 是因为浮点误差可能算出 1.0000001，<code>acos</code> 会返回 NaN。<code>min(1.0, r / d)</code> 同理（第 ② 步已经保证 d &gt; r，这里是双保险）。</p>
+        <p>严格来说这仍然是近似（扇形的两条边附近、离得很近时会稍微放宽），但游戏里"擦边也算"正是想要的手感。</p>
+      </div>
+      <p>遍历所有玩家和怪物，扇形里的敌方单位<strong>全部</strong>受到伤害（所以坦克能一次打中好几个）。怪物发起的近战（<code>attacker.faction == Monsters</code>）不会伤到其他怪物。</p>
+      <p>函数分成"先收集、再广播、最后结算"三段：先把命中的目标收集到 <code>hitPlayers</code> / <code>hitMonsters</code>，再广播一条带命中列表的 <code>melee</code> 消息（客户端据此播放挥砍动画，打中了才有火花、顿帧和震屏），最后才逐个扣血和击退。如果边找边结算，就没法在挥砍消息里告诉客户端"打中了谁"。</p>
+      <p><strong>击退</strong>的方向是从攻击者指向目标。怪物的位置由服务端说了算，所以服务端直接用 <code>slide</code> 把它推开（每步不超过 8 像素、遇到树和石头停下，和 <code>stepBullets</code> 分小步是同一个道理）；玩家的位置由客户端说了算，服务端只在 <code>damaged</code> 里附上击退位移 <code>kx, ky</code>，由被打的玩家自己的客户端把自己推开。</p>
+
+      <h4>伤害和阵营</h4>
+      <p>伤害统一走 <code>damagePlayer</code> / <code>damageMonster</code>：扣血、广播 <code>damaged</code>、血量归零时处理倒下。攻击者用一个小结构体 <code>Attacker{id, faction}</code> 表示，子弹里也存一份。为什么还要存阵营？因为子弹飞行期间开枪的人可能已经退出了，找不到这个玩家，但子弹仍然要按阵营结算：团队对战里给他的队伍加分，闯关模式里照样能打中怪物。</p>
+      <p>子弹里存的是攻击者的 <strong>id</strong> 而不是 <code>Player*</code> 指针：玩家退出时 <code>players_.erase</code> 会让指向它的指针悬空，甚至让别的 Player 的指针因为元素搬动而失效（第 3.9 节）。存 id，每次用的时候再去查，查不到就知道人已经走了，永远安全。</p>
+      <p>怪物被击败时 <code>damageMonster</code> 只把 <code>alive</code> 设为 false，并不立刻从 <code>monsters_</code> 里删掉——伤害可能发生在任何地方，包括正在遍历怪物列表的时候。真正的删除放到这一帧的最后统一做，和 7.2 节 <code>removeDropped</code> 是同一个"延迟删除"思路。</p>
+
+      <h4>tick()：每 50ms 一帧</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:640">
+void Room::tick(double dt, Clock::time_point now) {
+  stepBullets(dt, now);       // ① 推进所有子弹，判定命中
+  processRespawns(now);       // ② 复活到时间的玩家（位置由子类的 respawnPoint 决定）
+  broadcastPositions();       // ③ 把本轮移动过的玩家和怪物打包成一条 positions 消息
+}
+</script>
+      <p>位置广播的优化：<code>move</code> 消息到达时只是更新坐标并设置 <code>moved = true</code>，不立刻转发。每帧把所有移动过的玩家和怪物打包成一条消息发出去。这样 10 个人、20 只怪物同时在动，每帧也只发一条消息。</p>
+
+      <h4>stepBullets()：防止子弹"穿过"目标</h4>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/room.cpp:647">
+void Room::stepBullets(double dt, Clock::time_point now) {
+  // 分段推进，每段不超过 8 像素，避免高速子弹直接穿过角色
+  constexpr double kSubstep = 8;
+
+  std::vector<int> removed;
+  for (Bullet& b : bullets_) {
+    const double distance = std::sqrt(b.vx * b.vx + b.vy * b.vy) * dt;           // 射手子弹：520 × 0.05 = 26 像素
+    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kSubstep)));  // ceil(26/8) = 4 步
+    for (int i = 0; i < steps; i++) {
+      b.x += b.vx * dt / steps;
+      b.y += b.vy * dt / steps;
+      b.traveled += distance / steps;
+
+      if (Player* victim = findPlayerHit(b)) {      // 打中敌方玩家
+        removed.push_back(b.id);
+        damagePlayer(*victim, b.damage, b.owner, now);
+        break;
+      }
+      if (Monster* victim = findMonsterHit(b)) {    // 打中怪物
+        removed.push_back(b.id);
+        damageMonster(*victim, b.damage, b.owner);
+        break;
+      }
+      if (blocksBullet(map_, b.x, b.y, world_.tileSize) || b.traveled >= b.range) {
+        removed.push_back(b.id);                    // 撞到树/石头/出界，或飞够了射程
+        break;
+      }
+    }
+  }
+  // ... 广播 bulletRemoved，然后 std::erase_if 删掉这些子弹
+}
+</script>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照：离散模拟的步长问题</span>
+        <p>子弹每帧飞 26 像素，而命中判定的距离是 14 + 4 = 18 像素。如果每帧只在终点检查一次，子弹可能上一帧在玩家前面 20 像素，下一帧就到了玩家后面 6 像素，两次检查都没命中，子弹"穿过"了玩家（游戏开发里叫 tunneling）。把一帧拆成 4 小步，每步 6.5 像素，就不会漏掉了。每颗子弹按自己的速度算步数：弓手的箭和首领的石弹慢一些，步数也少。</p>
+      </div>
+      <p>为什么不在循环里直接 erase 子弹？因为正在用范围 for 遍历 <code>bullets_</code>，遍历中删除元素会让迭代器失效。先把 id 收集到 <code>removed</code>，遍历完再统一删。</p>
+
+      <h3>9.3 TeamRoom：团队对战</h3>
+      <p>团队对战的子类只有 60 行，实现第 4.6 节那几个虚函数：</p>
+      <ul>
+        <li><code>placeNewPlayer</code>：玩家选了队伍就用选的，选"自动"就分到人少的一队（一样多时随机）。</li>
+        <li><code>spawnPoint</code> / <code>respawnPoint</code>：在本队那半边地图（红左蓝右）随机找一块空地。用的是基类的 <code>clearSpot</code>：随机选一个格子，要求它和周围 8 格都能走（3×3 全是空地，免得一出生就卡在树缝里），最多试 300 次，都失败就用地图中心。这就是一个简单的<strong>拒绝采样</strong>。</li>
+        <li><code>onPlayerDown</code>：给攻击者的队伍加 1 分、攻击者击败数 +1、3 秒后复活，广播 <code>playerKilled</code>（附带最新比分）。</li>
+        <li><code>writeWelcomeExtras</code>：在 welcome 消息里写入比分。</li>
+      </ul>
+
+      <h3>9.4 CampaignRoom：关卡流程是一个状态机</h3>
+      <p>闯关房间的进度用一个枚举 <code>Phase</code> 表示，阶段之间的转换就是一个状态机（和第 6 章连接的状态机是同一种思路）：</p>
+      <div class="flow">
+        <span class="node">Intro 开场 3 秒</span><span class="edge">→ 刷第 1 波 →</span>
+        <span class="node">Fighting</span><span class="edge">→ 清完一波 →</span>
+        <span class="node">Break 间隔 2.5 秒</span><span class="edge">→ 刷下一波 →</span>
+        <span class="node">Fighting</span><span class="edge">→ 清完最后一波 →</span>
+        <span class="node">Cleared</span><span class="edge">→ 4 秒后下一关的</span>
+        <span class="node">Intro</span>
+      </div>
+      <div class="flow">
+        <span class="node">Fighting</span><span class="edge">→ 全队同时倒下 →</span>
+        <span class="node">Failed</span><span class="edge">→ 4 秒后重开本关的</span>
+        <span class="node">Intro</span>
+        <span class="edge">　　最后一关 Cleared →</span>
+        <span class="node">Complete</span><span class="edge">→ 有人点「再闯一次」→ 第 1 关</span>
+      </div>
+      <p>每一帧按固定的顺序做事：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/campaign_room.cpp:65">
+void CampaignRoom::tick(double dt, Clock::time_point now) {
+  if (players_.empty()) return;
+  updatePhase(now);                 // ① 倒计时到了就切换阶段：刷下一波、进下一关、重开本关
+
+  if (phase_ == Phase::Fighting) {
+    // ② 距离场以所有活着的玩家为起点，怪物顺着它走向最近的玩家（9.5 节）
+    std::vector<std::pair<int, int>> sources;
+    for (const Player& p : players_) {
+      if (p.alive) sources.push_back({tileOf(p.x), tileOf(p.y)});
+    }
+    flow_.compute(map_, sources);
+    for (Monster& m : monsters_) {
+      if (m.alive) updateMonster(m, dt, now);
+    }
+    separateMonsters();
+  }
+
+  Room::tick(dt, now);              // ③ 基类：子弹、复活、位置广播
+  // ④ 这一帧被击败的怪物统一在这里删除
+  std::erase_if(monsters_, [](const Monster& m) { return !m.alive; });
+  checkOutcome(now);                // ⑤ 怪物清完了吗？玩家全倒下了吗？
+  broadcastCampaignIfChanged();     // ⑥ 进度有变化就推送 campaign 消息
+}
+</script>
+      <p><code>Room::tick(dt, now)</code> 是在子类里调用基类版本的写法：子类覆盖了 <code>tick</code>，但还想执行基类的那部分逻辑。</p>
+      <div class="callout warn">
+        <span class="tag">为什么"全队倒下"不在 onPlayerDown 里直接判断</span>
+        <p>玩家倒下可能发生在第 ② 步：某只怪物在 <code>updateMonster</code> 里挥爪，打死了最后一名玩家。这时正在用范围 for 遍历 <code>monsters_</code>。如果在 <code>onPlayerDown</code> 里立刻重开本关，<code>startLevel</code> 会 <code>monsters_.clear()</code>，循环的迭代器就失效了，程序会崩溃。所以 <code>onPlayerDown</code> 只安排复活时间，"是否全灭"留到第 ⑤ 步、所有遍历都结束之后再判断。这又是一次"延迟处理"。</p>
+      </div>
+      <p>阶段切换写成一个 switch，倒计时没到就直接返回：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/campaign_room.cpp:174">
+void CampaignRoom::updatePhase(Clock::time_point now) {
+  if (now < phaseEndsAt_) return;
+  switch (phase_) {
+    case Phase::Intro:
+    case Phase::Break:
+      wave_++;
+      spawnWave(now);
+      setPhase(Phase::Fighting, now);
+      break;
+    case Phase::Cleared:
+      if (levelIndex_ + 1 < campaignLevels().size()) {
+        startLevel(levelIndex_ + 1, now);
+      } else {
+        setPhase(Phase::Complete, now);
+        finishedAt_ = now;
+      }
+      break;
+    case Phase::Failed:
+      startLevel(levelIndex_, now);
+      break;
+    case Phase::Fighting:
+    case Phase::Complete:
+      break;
+  }
+}
+</script>
+
+      <h4>刷怪：选点和按人数加难度</h4>
+      <p><code>spawnWave</code> 先算出所有"候选刷怪格"：玩家走得到（用 BFS 距离场判断，避免怪物刷在湖心岛上过不来），并且离所有活着的玩家至少 9 格。地图太挤找不到时放宽到 6 格，再找不到就不限距离。候选格打乱顺序后依次分给这一波的怪物。</p>
+      <p>难度随人数增加：房间每多 1 人，普通怪数量 ×1.5（4 只史莱姆，2 人时 6 只，4 人时 10 只），首领只有一只但生命值 ×1.5。每关的怪物配置写在 <code>levels.cpp</code>，纯数据，改起来很方便。</p>
+
+      <h4>换关：用 epoch 丢弃"过期消息"</h4>
+      <p>换关时服务端换了地图，把所有玩家放回新地图的中心，并广播 <code>levelStart</code>。但网络是有延迟的：在客户端收到 <code>levelStart</code> 之前，它还在按<strong>旧地图</strong>上报位置，这些 <code>move</code> 消息会在服务端换完地图之后才到达。如果照单全收，玩家在新地图上就会被"传送"到旧坐标，可能正好在一棵树里。</p>
+      <p>解决办法是给每一关编号（<code>epoch_</code>，每次 <code>startLevel</code> 加 1）。<code>levelStart</code> 带上这个编号，客户端之后的每条 <code>move</code> 都附带它；服务端在 <code>Room::move</code> 开头比较一下，不一致就说明是上一关发出的过期消息，直接丢弃（第 2.3 节的代码）。这是网络编程里处理"旧消息晚到"的常用手法。</p>
+
+      <h4>进度推送</h4>
+      <p>关卡、波次、阶段、剩余怪物数拼成一个字符串（<code>campaignKey</code>），和上次推送的比较，变了才广播 <code>campaign</code> 消息。这和大厅推送是同一个技巧。客户端据此显示"第 2/3 波 · 剩余 5"、开场倒计时、"队伍全灭"之类的横幅。</p>
+
+      <h3>9.5 怪物 AI：多源 BFS 距离场</h3>
+      <p>问题：几十只怪物要绕开树、石头和湖水，各自走向离自己最近的玩家。地图是网格，"绕开障碍找最短路"就是 BFS。</p>
+      <p>最直接的想法是每只怪物各做一次 BFS 找玩家，每帧的代价是 O(怪物数 × 格子数)。反过来想：<strong>从所有玩家所在的格子同时出发做一次 BFS</strong>，得到每个格子到"最近的那个玩家"的步数。之后每只怪物只要看看身边 8 个格子，往步数更小的那个走就行。不管有多少只怪物，每帧只做一次 BFS，O(格子数)。</p>
+      <div class="callout icpc">
+        <span class="tag">竞赛对照：多源 BFS</span>
+        <p>就是"矩阵中每个格子到最近的 0 的距离"那类题的做法：所有起点一开始就以距离 0 入队，之后和普通 BFS 完全一样。一张 44×44 的地图不到 2000 个格子，每帧（50ms）算一次绰绰有余。</p>
+      </div>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/pathfinding.cpp:29">
+void FlowField::compute(const TileMap& map, const std::vector<std::pair<int, int>>& sources) {
+  // ... 初始化 walkable_（每个格子能不能走）和 dist_（全部 -1）
+  std::queue<std::pair<int, int>> queue;
+  for (auto [x, y] : sources) {
+    if (x < 0 || y < 0 || x >= width_ || y >= height_ || dist_[y * width_ + x] != -1) continue;
+    dist_[y * width_ + x] = 0;           // 所有玩家所在的格子一起作为起点
+    queue.push({x, y});
+  }
+  while (!queue.empty()) {
+    auto [x, y] = queue.front();
+    queue.pop();
+    for (const auto& [dx, dy] : kDirs) {           // 8 个方向
+      if (!canStep(x, y, dx, dy)) continue;
+      int& d = dist_[(y + dy) * width_ + (x + dx)];
+      if (d != -1) continue;
+      d = dist_[y * width_ + x] + 1;
+      queue.push({x + dx, y + dy});
+    }
+  }
+}
+</script>
+      <p>二维坐标压成一维下标 <code>y * width_ + x</code>，用一个 <code>vector&lt;int&gt;</code> 存整张图，和竞赛里的写法一样。允许斜着走，但不能"切角"：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/pathfinding.cpp:23">
+bool FlowField::canStep(int tx, int ty, int dx, int dy) const {
+  if (!walkable(tx + dx, ty + dy)) return false;
+  // 斜走时两侧都要能走，避免从两棵树之间的缝隙"挤"过去
+  return dx == 0 || dy == 0 || (walkable(tx + dx, ty) && walkable(tx, ty + dy));
+}
+</script>
+      <p>有了距离场，"下一步往哪走"就是在 8 个邻居里找距离最小的那个（<code>FlowField::next</code>，pathfinding.cpp:63）。</p>
+
+      <h4>从格子到像素：chase()</h4>
+      <p>距离场是按格子算的，怪物的坐标却是连续的像素。<code>chase</code> 把两者接起来：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/campaign_room.cpp:555">
+void CampaignRoom::chase(Monster& m, const Target& target, double dt) {   // 目标是玩家或水晶
+  const MonsterConfig& st = *m.stats;
+  const double ts = world_.tileSize;
+  const double step = speedOf(m) * dt;                   // 这一帧能走多少像素（狂暴的首领更快）
+  const double dx = target.x - m.x, dy = target.y - m.y;
+  const double dist = std::sqrt(dx * dx + dy * dy);
+  // 停在刚好够得着的位置，不和目标重叠
+  const double stopAt = st.ranged ? 0 : st.radius + target.radius + st.range * 0.5;
+
+  // 会穿墙的怪物（幽灵）、或者离得近又没有障碍：直接冲过去
+  if (st.phasing ||
+      (dist < kDirectChaseTiles * ts && clearPath(map_, m.x, m.y, target.x, target.y, st.bodyRadius, ts))) {
+    stepToward(m, target.x, target.y, std::min(step, dist - stopAt));
+    return;
+  }
+  // 否则沿距离场走向下一格的中心：追玩家用玩家的距离场，冲向水晶用水晶的
+  const FlowField& flow = target.player ? flow_ : crystalFlow_;
+  if (auto next = flow.next(tileOf(m.x), tileOf(m.y))) {
+    auto [gx, gy] = tileCenter(next->first, next->second);
+    stepToward(m, gx, gy, step);
+  } else {
+    stepToward(m, target.x, target.y, step);
+  }
+}
+</script>
+      <p>远处沿着格子走（不会撞墙），近处直线冲刺（看起来自然）。<code>stepToward</code> 负责真正的移动和碰撞。</p>
+
+      <h4>圆和格子的碰撞</h4>
+      <p>怪物是一个圆，障碍物是一个个正方形格子。判断圆和一个矩形是否重叠，是一道经典的计算几何题：<strong>求矩形上离圆心最近的点</strong>（把圆心坐标分别 clamp 到矩形的 x、y 范围里），这个点到圆心的距离小于半径就是重叠。</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/pathfinding.cpp:78">
+bool circleBlocked(const TileMap& map, double x, double y, double r, double tileSize) {
+  // 只需要检查圆的外接正方形覆盖到的那几个格子
+  int x0 = static_cast<int>(std::floor((x - r) / tileSize));
+  int x1 = static_cast<int>(std::floor((x + r) / tileSize));
+  int y0 = static_cast<int>(std::floor((y - r) / tileSize));
+  int y1 = static_cast<int>(std::floor((y + r) / tileSize));
+  for (int ty = y0; ty <= y1; ty++) {
+    for (int tx = x0; tx <= x1; tx++) {
+      if (isWalkableTile(map, tx, ty)) continue;
+      // 圆心到这个格子（一个矩形）的最近点，距离小于半径就是重叠
+      double nx = std::clamp(x, tx * tileSize, (tx + 1) * tileSize);
+      double ny = std::clamp(y, ty * tileSize, (ty + 1) * tileSize);
+      double dx = x - nx, dy = y - ny;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+  }
+  return false;
+}
+</script>
+      <p>移动时先沿 x 轴试，再沿 y 轴试，哪个方向被挡住就不动哪个（<code>moveWithCollision</code>）。于是斜着撞上一面"墙"时，怪物会贴着墙滑过去，而不是整个卡住。万一在拐角处两个方向都几乎动不了，<code>stepToward</code> 会先把怪物拉回所在格子的中心，下一帧再沿距离场走。</p>
+      <p>还有一个细节：石巨人看起来很大（受击半径 28），但如果碰撞也用 28，它就挤不过一格宽（32 像素）的通道，会卡在树林里。所以怪物有两个半径：<code>radius</code> 用来判定被打中、决定显示大小；<code>bodyRadius</code> 用来和地形碰撞，最大 14。</p>
+
+      <h4>三种行为</h4>
+      <div class="table-wrap"><table>
+        <tr><th>怪物</th><th>行为（updateMonster）</th></tr>
+        <tr><td>史莱姆、野狼</td><td>近战：够得着就停下挥爪（冷却到了才出手），够不着就 <code>chase</code>。野狼速度 150，比玩家的 180 慢一点，跑得掉</td></tr>
+        <tr><td>骷髅弓手</td><td>远程：看得见又太近（&lt; 200）就后退；看不见或太远（&gt; 340）就靠近；在射程内且看得见就放箭。"看得见"用 <code>lineOfSight</code>：沿两点连线每 8 像素采样一次，碰到树或石头就是被挡住</td></tr>
+        <tr><td>石巨人（首领）</td><td>近战重击 3 点伤害；另外每 4 秒向四周均匀发射 12 颗石弹，每次的角度错开半格，躲弹的位置不会一直相同</td></tr>
+      </table></div>
+      <p>最后 <code>separateMonsters</code> 把重叠的怪物两两推开（O(n²)，几十只怪物完全没问题），不然它们沿着同一条最短路走，很快就会叠成一团。</p>
+
+      <h3>9.6 地图生成：为什么两端要"逐格一致"</h3>
+      <p>团队对战的地图有 60×60 = 3600 格，闯关的三关分别是 36×36、44×44、40×40。服务端不把整张地图发给客户端，只发一个种子字符串和尺寸，客户端（TypeScript）和服务端（C++）各自用同样的算法生成。这要求两边<strong>对同一个种子生成完全相同的地图</strong>，否则客户端看到子弹打中了树，服务端却认为那里是草地，子弹还在飞；怪物也会在客户端看起来"穿树而过"。</p>
+      <p>这件事比想象中难，因为 C++ 和 JavaScript 的数字运算规则不同：</p>
+      <h4>难点一：随机数生成器</h4>
+      <p>不能用 <code>std::mt19937</code>，因为 JavaScript 没有它。于是两边都手写了同一个简单的生成器 mulberry32：</p>
+      <script type="text/x-code" data-lang="cpp" data-src="server/src/game/map.cpp:25">
+double frac() {
+  state_ += 0x6d2b79f5u;
+  uint32_t t = (state_ ^ (state_ >> 15)) * (1u | state_);
+  t = (t + ((t ^ (t >> 7)) * (61u | t))) ^ t;
+  return static_cast<double>(t ^ (t >> 14)) / 4294967296.0;   // 除以 2^32，得到 [0, 1)
+}
+</script>
+      <p>JavaScript 里对应的代码用 <code>Math.imul</code>（32 位整数乘法）和 <code>&gt;&gt;&gt;</code>（无符号右移）。C++ 这边全部用 <code>uint32_t</code>：<strong>无符号整数溢出是规定好的行为（自动对 2³² 取模）</strong>，正好和 <code>Math.imul</code> 的结果一致。</p>
+      <div class="callout warn">
+        <span class="tag">一个竞赛里也会踩的坑</span>
+        <p>如果这里用 <code>int</code>（有符号），乘法溢出是<strong>未定义行为</strong>。编译器开了 O2 之后可能做出意想不到的优化，结果完全不可预测。所以涉及"故意溢出"的哈希、随机数，一律用无符号类型。</p>
+      </div>
+      <h4>难点二：浮点数</h4>
+      <p>地图生成要算距离 <code>sqrt(dx*dx + dy*dy)</code>。两个细节保证两边结果相同：</p>
+      <ul>
+        <li><strong>用 <code>sqrt</code> 而不用 <code>hypot</code></strong>：IEEE 754 标准要求 <code>sqrt</code> 的结果必须是精确舍入的，所以任何语言、任何 CPU 算出来都一样。而 JavaScript 的 <code>Math.hypot</code> 没有这个保证，不同浏览器可能差最后一位。最初 TS 版本用的是 <code>Math.hypot</code>，为了和 C++ 对齐改成了 <code>Math.sqrt</code>。</li>
+        <li><strong><code>-ffp-contract=off</code></strong>：禁止编译器把 <code>dx*dx + dy*dy</code> 合并成一条 FMA（融合乘加）指令。FMA 中间不舍入，结果和"先乘、舍入、再加、舍入"可能差一点点。JavaScript 一定是分两步算的，所以 C++ 也必须分两步。</li>
+      </ul>
+      <p>差一位看起来无所谓，但距离接近阈值（比如恰好在 2.5 附近）时，差一位就决定了这个格子是泥地还是草地。之后随机数的调用顺序不变，但地块不同会影响后面"树只长在草地上"的判断，误差会一路传播下去。</p>
+      <h4>难点三：字符串编码</h4>
+      <p>种子字符串的哈希，JS 按 UTF-16 编码单元算，C++ 按 UTF-8 字节算，只有 ASCII 字符两边才一样（第 8.3 节）。所以关卡种子都是 <code>campaign-meadow</code> 这样的英文。</p>
+      <h4>怎么验证</h4>
+      <p><code>wilderness-server.exe --dump-map 种子 宽 高</code> 会把地图打印成数字（每格一个数字，对应 Tile 枚举值），可以和 TS 版本的输出逐字比较。加闯关模式时用 10 组种子和尺寸（包括三个关卡）验证过：英文种子全部一致，含中文的种子不一致，这正是难点三。</p>
+      <p>生成算法本身很简单：随机撒 14 块泥地 → 随机放 7 个湖（中心水、外圈沙滩，避开地图中心）→ 遍历每个草地/泥地格子，7% 概率长树、1.5% 概率放石头（中心半径 4 内不放）。中心附近一定是空地，所以闯关模式让全队从地图中心出发。</p>
+
+      <details class="quiz"><summary>自测：如果把配置文件里射手的 bulletSpeed 改成 2000，还需要改别的地方吗？</summary>
+        <p>代码一行都不用改：客户端和服务端读的是同一个 <code>game-config.json</code>，重启服务端、刷新页面就行。也不需要改 <code>stepBullets</code>：它会按子弹速度自动算出 ceil(100/8) = 13 个子步。</p>
+      </details>
+      <details class="quiz"><summary>自测：为什么不对每只怪物分别做一次 BFS？</summary>
+        <p>每只怪物做一次 BFS 是 O(怪物数 × 格子数)，4 人房间一波可能有十几只怪物。多源 BFS 一次就算出了每个格子到最近玩家的距离，每只怪物查表 O(1)，总代价 O(格子数)，和怪物数量无关。</p>
+      </details>
+      <details class="quiz"><summary>自测：玩家在第 2 关刚开始时断线重连，加入的是哪一关？会不会被旧坐标影响？</summary>
+        <p>重连发送 <code>join</code>，房间还在的话（游戏里没人 20 秒内都还在）就回到同一个房间，<code>welcome</code> 里带着当前的地图、epoch 和关卡进度，客户端直接进入第 2 关。旧连接发的消息随着旧连接一起作废；同一个连接上切换关卡时的过期 <code>move</code> 则靠 epoch 丢弃。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch9"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 10 -->
+    <section class="chapter" id="ch10" data-title="串起来：一颗子弹的旅程">
+      <h2><span class="kicker">第 10 章</span>串起来：一颗子弹的旅程</h2>
+      <p class="lead">把前面所有章节连成一条线：玩家按下 1 键，到对面玩家屏幕上显示"被击败"，中间经过了服务端的哪些代码。</p>
+
+      <ol class="steps">
+        <li><strong>浏览器发送</strong>：射手按下 1 键，前端执行 <code>socket.send('{"type":"attack","dirX":1,"dirY":0,"x":412.5,"y":300}')</code>（朝右攻击，附带自己当前的位置）。浏览器把这 53 个字节包装成一个带掩码的文本帧（用第 6 章的帧拆解器看看它长什么样），写入 TCP 连接。
+          <div class="where">如果是局域网其他设备，还会先经过 Vite 的 5173 端口转发</div></li>
+        <li><strong>poll 醒来</strong>：服务端的 <code>ws.poll()</code> 正在等待，这个连接的 socket 变成可读，poll 返回，<code>revents</code> 带有 <code>POLLIN</code>。
+          <div class="where">main.cpp:147 → websocket_server.cpp:103</div></li>
+        <li><strong>读字节</strong>：<code>handleReadable</code> 循环调用 <code>recv</code>，把字节追加到 <code>c.in</code>，直到返回 WOULDBLOCK。
+          <div class="where">websocket_server.cpp:144</div></li>
+        <li><strong>拆帧</strong>：状态是 Open，进入 <code>handleFrames</code>：解析帧头（FIN=1、opcode=1、MASK=1、len=53），检查数据足够，用 4 字节掩码异或还原出 JSON 文本。
+          <div class="where">websocket_server.cpp:241</div></li>
+        <li><strong>交给游戏层</strong>：FIN=1 且是文本消息，调用 <code>handler_-&gt;onMessage(c.id, text)</code>，通过虚函数进入 <code>GameServer::onMessage</code>。
+          <div class="where">websocket_server.cpp:320 → game_server.cpp:96</div></li>
+        <li><strong>解析 JSON、分发</strong>：<code>json::parse</code> 得到对象，读出 <code>type == "attack"</code>，这个连接在房间里，读出 dirX、dirY、x、y 四个数字，调用 <code>session.room-&gt;attack(playerId, 1, 0, 412.5, 300, now)</code>。这里的 <code>room</code> 是 <code>TeamRoom</code>，但调用方不需要知道。
+          <div class="where">game_server.cpp:124</div></li>
+        <li><strong>按职业攻击</strong>：检查玩家活着、冷却时间已过；把方向归一化；上报的位置离服务端记录的不远，采用它作为出手位置；查职业配置，射手是远程，调用 <code>fireBullet</code>：在玩家身体外侧 20 像素处生成子弹，速度 520 像素/秒，伤害 1；加入 <code>bullets_</code>；用 Writer 生成 <code>bulletFired</code> 消息并广播。
+          <div class="where">room.cpp:154 → room.cpp:424</div></li>
+        <li><strong>广播 = 对每个玩家调用 send_</strong>：<code>send_</code> 是 GameServer 传进来的 lambda，实际调用 <code>ws_.send(id, msg)</code> → <code>sendFrame</code> 拼帧头（不加掩码）→ <code>flush</code> 调用 <code>send</code> 写入 socket。所有玩家的浏览器收到后开始画这颗子弹。
+          <div class="where">room.cpp:752 → game_server.cpp:78 → websocket_server.cpp:337</div></li>
+        <li><strong>poll 返回，主循环继续</strong>：回到 main，如果到了 50ms 的时间点，调用 <code>game.tick()</code> → 每个房间的 <code>tick()</code>（团队对战用的是基类的版本）→ <code>stepBullets</code>：子弹分 4 小步前进 26 像素，每步检查是否命中。
+          <div class="where">main.cpp:151 → game_server.cpp:515 → room.cpp:640 → room.cpp:647</div></li>
+        <li><strong>几帧之后命中</strong>：<code>findPlayerHit</code> 发现子弹和一个敌方玩家的距离 ≤ 18 像素，调用 <code>damagePlayer</code>：扣 1 点血，广播 <code>damaged</code>。如果这是对方的最后一点血，就标记倒下，调用虚函数 <code>onPlayerDown</code>，进入 <code>TeamRoom</code> 的实现：3 秒后复活、本队比分 +1、开枪者击败数 +1、广播 <code>playerKilled</code>（带比分）。紧接着广播 <code>bulletRemoved</code>。
+          <div class="where">room.cpp:662 → room.cpp:572 → team_room.cpp:40</div></li>
+        <li><strong>大厅里的人也知道了</strong>：同一个 tick 的末尾，<code>broadcastLobbyIfChanged</code> 发现比分变了，生成的大厅 JSON 和上次不同，推送给所有还在大厅页面的连接，他们看到的比分随之刷新。
+          <div class="where">game_server.cpp:521</div></li>
+        <li><strong>3 秒后复活</strong>：某一帧的 <code>processRespawns</code> 发现 <code>now ≥ respawnAt</code>，调用虚函数 <code>respawnPoint</code>（团队对战：本队半边的随机空地），满血复活，广播 <code>playerRespawned</code>。
+          <div class="where">room.cpp:721 → team_room.cpp:31</div></li>
+      </ol>
+      <p>如果你能不看这一章，自己在源码里把这 12 步一步步跳转着走一遍（用 <code>F12</code> 和 <code>Shift+F12</code>），那么你已经读懂这个服务端了。</p>
+
+      <h3>换成近战，或者换成闯关</h3>
+      <p>同一条消息，换个职业或模式，走的路线只有几处不同，可以当作练习自己跟一遍：</p>
+      <ul>
+        <li><strong>坦克或刺客</strong>：第 7 步改走 <code>meleeAttack</code>（room.cpp:511）：刺客先用 <code>slide</code> 把出手位置往前推一段（突进），然后找出扇形里的所有敌人，广播带命中列表的 <code>melee</code>，再<strong>当场</strong>扣血、击退，没有子弹，也就没有第 9 步的飞行过程。</li>
+        <li><strong>在闯关模式里打怪</strong>：第 10 步换成 <code>findMonsterHit</code> → <code>damageMonster</code>（room.cpp:591）：怪物血量归零时只标记 <code>alive = false</code>、广播 <code>monsterKilled</code>；这一帧的最后，<code>CampaignRoom::tick</code> 把它从列表删掉，<code>checkOutcome</code> 检查这一波是不是清完了，<code>broadcastCampaignIfChanged</code> 把"剩余敌人"的变化推给小队。</li>
+        <li><strong>被怪物打</strong>：方向反过来，起点是 <code>CampaignRoom::updateMonster</code>（campaign_room.cpp:390）：怪物在服务端自己决定移动和出手，调用的是同一套 <code>fireBullet</code> / <code>meleeAttack</code>，只是攻击者的阵营是 <code>Monsters</code>。</li>
+      </ul>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch10"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 11 -->
+    <section class="chapter" id="ch11" data-title="动手练习">
+      <h2><span class="kicker">第 11 章</span>动手练习</h2>
+      <p class="lead">读懂和会改是两回事。下面的练习从易到难，每个都能在十几分钟内完成。改完先关掉正在运行的服务端窗口，再运行 <code>scripts/start-server.bat</code>，它会自动重新编译。</p>
+
+      <h3>练习 0：用浏览器控制台直接和服务端对话</h3>
+      <p>不需要改任何代码。用 <code>start-all.bat</code> 启动后，在浏览器打开 http://localhost:5173 ，按 F12 打开控制台（Console），粘贴：</p>
+      <script type="text/x-code" data-lang="js">
+const s = new WebSocket('ws://localhost:3000/ws');
+s.onmessage = (e) => console.log('收到', e.data);
+// 等打印出 lobby 消息后，再执行下面这行加入团队对战：
+s.send(JSON.stringify({ type: 'join', name: '控制台', mode: 'team', role: 'shooter', team: 'auto', avatar: { type: 'preset', id: 'fox' } }));
+// 然后试试攻击：
+s.send(JSON.stringify({ type: 'attack', dirX: 1, dirY: 0 }));
+</script>
+      <p>你会看到 <code>welcome</code>、<code>bulletFired</code>、<code>positions</code> 等消息源源不断地打印出来，同时服务端窗口打印"[加入] 控制台（射手）"。再打开游戏页面，可以看到这个"控制台"玩家站在地图上。试着发一些错误的消息（比如 <code>s.send('hello')</code>），确认服务端不会崩溃。</p>
+      <p>把 <code>mode</code> 换成 <code>'campaign'</code>、去掉 <code>team</code>，就会新建一个闯关房间并立即开始：3 秒后会陆续收到 <code>monsterSpawned</code>，然后是怪物的 <code>positions</code>，最后（你站着不动的话）是自己的 <code>damaged</code> 和 <code>playerKilled</code>，以及 <code>campaign</code> 里的 <code>"phase":"failed"</code>。</p>
+      <p>另一个观察手段：在游戏页面按 F12 → Network → 筛选 WS → 点开 <code>ws</code> → Messages 标签，能看到所有收发的消息。</p>
+
+      <h3>练习 1：改职业数值</h3>
+      <p>把射手的攻击间隔从 350ms 改成 100ms，体验一下"机关枪"。只需要改 <code>shared/game-config.json</code> 里 <code>roles.shooter.cooldown</code>，然后重启服务端、刷新页面。想一想：如果只重启了服务端、没刷新页面会怎样？只刷新页面、没重启服务端呢？（字段说明见 <code>docs/game-config.md</code>）</p>
+      <details class="quiz"><summary>答案</summary>
+        <p>只重启服务端：页面里还是旧的配置，客户端仍按 350ms 限制发送，体验不变。只刷新页面：客户端每 100ms 发一次，但服务端还是旧配置，会丢弃冷却期内的请求，实际还是 350ms 一发。服务端是最终裁判。移动速度则相反：它只在客户端起作用（<code>roles.assassin.speed</code>），服务端读进来但不检查，这就是 README 里说的"信任客户端位置"。</p>
+      </details>
+
+      <h3>练习 2：打印更多日志</h3>
+      <p>在 <code>GameServer::onOpen</code> 和 <code>onClose</code> 里用 <code>util::log</code> 打印连接 id。提示：要 <code>#include "../util/log.hpp"</code>，id 是整数，需要 <code>std::to_string(id)</code>。观察刷新页面时 onClose 和 onOpen 的顺序。</p>
+
+      <h3>练习 3：用 --dump-map 看看地图</h3>
+      <p>在 <code>server</code> 目录运行 <code>build\wilderness-server.exe --dump-map campaign-canyon 44 44</code>，看看第 2 关的地图（3 是水，4 是树，5 是石头）。再读一遍 <code>main.cpp</code> 里 <code>argc</code>/<code>argv</code> 的处理：这就是命令行参数，和竞赛里的 <code>int main()</code> 相比多了两个参数。</p>
+
+      <h3>练习 4：加一关（只改数据）</h3>
+      <p>在 <code>levels.cpp</code> 的列表末尾加第 4 关，比如"王座之后"：一张 48×48 的地图，三波怪物，最后一波两只石巨人。只改服务端，前端会自动显示"第 x/4 关"。</p>
+      <details class="quiz"><summary>提示</summary>
+        <p>照着前三关的格式写一个 <code>LevelDef</code>：名字、描述、<code>{48, 48, 32, "campaign-beyond"}</code>（种子只用英文）、各波的 <code>{怪物类型, 数量}</code>。注意首领不随人数增加数量，两只石巨人要写 <code>{M::Golem, 2}</code>。可以先用练习 3 的命令看看新种子生成的地图是否合适。</p>
+      </details>
+
+      <h3>练习 5：团队对战人数上限（只改服务端）</h3>
+      <p>让团队对战最多 10 人，第 11 个人加入时收到 <code>joinFailed</code>"房间已满"。前端已经会显示 joinFailed 的原因，所以只需要改服务端。</p>
+      <details class="quiz"><summary>提示</summary>
+        <p>在 <code>GameServer::handleJoin</code> 的团队对战分支里，用 <code>team_-&gt;teamSize(Faction::Red) + team_-&gt;teamSize(Faction::Blue)</code> 得到总人数，≥ 10 就调用 <code>sendJoinFailed(id, "房间已满")</code> 并 return。也可以把 10 定义成 <code>rules.hpp</code> 里的一个常量，就像闯关小队的 <code>kPartyMaxPlayers</code>。</p>
+      </details>
+
+      <h3>练习 6：复活保护（综合）</h3>
+      <p>刚复活的玩家 2 秒内不受任何伤害（子弹、近战、怪物都打不动）。想一想：伤害有好几个来源，要改几处？</p>
+      <details class="quiz"><summary>提示</summary>
+        <p>只要改一处判断：所有伤害最后都经过 <code>Room::damagePlayer</code>，这正是把伤害统一成一个函数的好处。① <code>room.hpp</code> 的 <code>Player</code> 里加 <code>Clock::time_point protectedUntil{};</code>；② <code>processRespawns</code> 里复活时设置 <code>p.protectedUntil = now + std::chrono::seconds(2);</code>（闯关模式换关时在 <code>startLevel</code> 里也可以设置）；③ <code>damagePlayer</code> 开头加 <code>if (now &lt; victim.protectedUntil) return;</code>。前端不改也能工作，只是看不到"无敌"特效。</p>
+      </details>
+
+      <div class="mark-done"><label><input type="checkbox" data-done="ch11"> 这一章我读完了</label></div>
+    </section>
+
+    <!-- ============================================================ 术语 -->
+    <section class="chapter" id="glossary" data-title="术语速查">
+      <h2><span class="kicker">附录</span>术语速查</h2>
+      <div class="table-wrap"><table>
+        <tr><th>术语</th><th>一句话解释</th><th>在哪一章</th></tr>
+        <tr><td>声明 / 定义</td><td>"有这么个函数" / "这个函数具体怎么做"</td><td>1</td></tr>
+        <tr><td>编译单元</td><td>一个 .cpp 加上它 include 的所有内容，单独编译</td><td>1</td></tr>
+        <tr><td>链接</td><td>把多个目标文件拼成 exe，填上跨文件的函数地址</td><td>1</td></tr>
+        <tr><td>静态链接（-static）</td><td>把运行库打包进 exe，不依赖外部 dll</td><td>1</td></tr>
+        <tr><td>匿名命名空间</td><td>只在本 .cpp 内可见的东西</td><td>1</td></tr>
+        <tr><td>封装</td><td>数据放 private，只能通过 public 函数操作</td><td>2</td></tr>
+        <tr><td>初始化列表</td><td>构造函数冒号后面，直接构造各个成员</td><td>2</td></tr>
+        <tr><td>智能指针 unique_ptr</td><td>独占所有权，离开作用域自动释放</td><td>3</td></tr>
+        <tr><td>移动语义 std::move</td><td>"这个我不要了，内容直接搬走"</td><td>3</td></tr>
+        <tr><td>回调</td><td>你写好函数交给别人，别人在合适的时候调用</td><td>3、4</td></tr>
+        <tr><td>虚函数 / 抽象类 / 接口</td><td>基类定规矩，子类实现，通过基类指针调用子类版本</td><td>4</td></tr>
+        <tr><td>继承 / 基类 / 子类</td><td><code>class TeamRoom : public Room</code>：子类自动拥有基类的成员，再补上自己的</td><td>2、4</td></tr>
+        <tr><td>protected</td><td>介于 public 和 private 之间：本类和子类能访问，外部不能</td><td>2</td></tr>
+        <tr><td>模板方法模式</td><td>基类写好流程骨架，在固定步骤调用虚函数，由子类填具体做法</td><td>4</td></tr>
+        <tr><td>前向声明 / pimpl</td><td>只声明类型名，把细节藏进 .cpp</td><td>4</td></tr>
+        <tr><td>socket</td><td>操作系统提供的网络连接句柄</td><td>5</td></tr>
+        <tr><td>端口</td><td>区分同一台电脑上不同网络程序的编号</td><td>5</td></tr>
+        <tr><td>字节流</td><td>TCP 只保证字节顺序，不保留发送边界</td><td>5</td></tr>
+        <tr><td>大端序 / 网络字节序</td><td>多字节整数高位在前</td><td>5</td></tr>
+        <tr><td>非阻塞 I/O</td><td>没数据时立刻返回而不是等待</td><td>5</td></tr>
+        <tr><td>I/O 多路复用（poll）</td><td>一次等待多个 socket 中任意一个就绪</td><td>5</td></tr>
+        <tr><td>事件循环</td><td>不断地"等事件 → 处理事件"的主循环</td><td>5</td></tr>
+        <tr><td>条件编译（#ifdef）</td><td>按平台选择编译哪段代码</td><td>5</td></tr>
+        <tr><td>握手</td><td>连接建立时双方约定协议的过程</td><td>6</td></tr>
+        <tr><td>帧</td><td>WebSocket 的传输单位：帧头 + 负载</td><td>6</td></tr>
+        <tr><td>掩码</td><td>浏览器发出的负载要和 4 字节随机数异或</td><td>6</td></tr>
+        <tr><td>心跳 ping/pong</td><td>定期探测对方是否还活着</td><td>6</td></tr>
+        <tr><td>FIN / RST</td><td>TCP 正常结束 / 强制重置</td><td>6</td></tr>
+        <tr><td>状态机</td><td>对象处于有限个状态之一，按事件转移</td><td>6</td></tr>
+        <tr><td>缓冲区</td><td>暂存还没处理完的数据（in / out）</td><td>7</td></tr>
+        <tr><td>延迟删除</td><td>先标记、后统一删除，避免迭代器/引用失效</td><td>7、9</td></tr>
+        <tr><td>哈希 / 摘要</td><td>任意长度输入 → 固定长度输出</td><td>8</td></tr>
+        <tr><td>UTF-8</td><td>中文占 3 字节的变长编码</td><td>8</td></tr>
+        <tr><td>递归下降</td><td>每种语法结构对应一个解析函数，互相递归</td><td>8</td></tr>
+        <tr><td>tick / 逻辑帧</td><td>固定时间间隔推进一次游戏状态</td><td>9</td></tr>
+        <tr><td>权威（authoritative）</td><td>某项数据以哪一端为准</td><td>9</td></tr>
+        <tr><td>tunneling</td><td>高速物体一步跨过障碍物，碰撞检测漏判</td><td>9</td></tr>
+        <tr><td>确定性</td><td>同样的输入一定产生完全同样的输出</td><td>9</td></tr>
+        <tr><td>未定义行为（UB）</td><td>标准不规定结果的操作，如有符号整数溢出</td><td>9</td></tr>
+        <tr><td>阵营（Faction）</td><td>决定谁能伤害谁：红 / 蓝队、闯关玩家、怪物</td><td>9</td></tr>
+        <tr><td>多源 BFS / 距离场</td><td>所有起点同时入队做一次 BFS，得到每个格子到最近起点的距离</td><td>9</td></tr>
+        <tr><td>拒绝采样</td><td>随机选点，不满足条件就重选，限定次数后用兜底值</td><td>9</td></tr>
+        <tr><td>epoch / 过期消息</td><td>给每一关编号，消息带上编号，对不上的就是切换之前发出的，直接丢弃</td><td>9</td></tr>
+      </table></div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------ 主题
+  var root = document.documentElement;
+  function readStore(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function writeStore(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
+  var savedTheme = readStore('sg-theme');
+  if (savedTheme === 'light' || savedTheme === 'dark') root.setAttribute('data-theme', savedTheme);
+  document.getElementById('theme-btn').addEventListener('click', function () {
+    var cur = root.getAttribute('data-theme');
+    if (!cur) cur = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    writeStore('sg-theme', next);
+  });
+
+  // ------------------------------------------------------------ 代码高亮
+  var KW = new Set(('alignas auto bool break case catch char class const constexpr continue default delete do double else enum explicit ' +
+    'extern false float for friend if inline int long namespace new noexcept nullptr operator override private protected public ' +
+    'return short signed sizeof static static_cast reinterpret_cast const_cast dynamic_cast struct switch template this throw true try ' +
+    'typename using virtual void volatile while unsigned let var function new').split(' '));
+  var TYPES = new Set(('std string string_view vector optional array pair unordered_map unique_ptr function size_t uint8_t uint16_t uint32_t ' +
+    'uint64_t int64_t socket_t pollfd_t ConnId Clock Connection WebSocketServer WebSocketHandler GameServer Room Player Bullet Tile TileMap ' +
+    'Team Avatar JoinRequest WorldConfig RoomInfo Session Value Writer Parser Rng State SendFn time_point milliseconds steady_clock ' +
+    'sockaddr sockaddr_in sockaddr_in6 WSADATA SOCKET WSAPOLLFD mt19937 uniform_int_distribution random_device json net game util rules chrono').split(' '));
+  var TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*#[^\n]*)|(\b\d[\w.']*)|([A-Za-z_]\w*)/gm;
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function highlight(src, lang) {
+    if (lang !== 'cpp' && lang !== 'js') return esc(src);
+    var out = '', last = 0, m;
+    TOKEN.lastIndex = 0;
+    while ((m = TOKEN.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      var t = m[0], cls = null;
+      if (m[1]) cls = 'com';
+      else if (m[2]) cls = 'str';
+      else if (m[3]) cls = lang === 'cpp' ? 'pre' : null;
+      else if (m[4]) cls = 'num';
+      else if (m[5]) cls = KW.has(t) ? 'kw' : (TYPES.has(t) ? 'type' : null);
+      out += cls ? '<span class="tok-' + cls + '">' + esc(t) + '</span>' : esc(t);
+      last = m.index + t.length;
+    }
+    return out + esc(src.slice(last));
+  }
+
+  // 本地打开时，计算项目根目录，生成 VS Code 跳转链接
+  var projectRoot = null;
+  if (location.protocol === 'file:') {
+    var p = decodeURIComponent(location.pathname);
+    if (/\/docs\/[^/]*$/.test(p)) projectRoot = p.replace(/\/docs\/[^/]*$/, '');
+  }
+
+  document.querySelectorAll('script[type="text/x-code"]').forEach(function (node) {
+    var text = node.textContent.replace(/^\n/, '').replace(/\s+$/, '');
+    var lang = node.getAttribute('data-lang') || 'text';
+    var src = node.getAttribute('data-src');
+    var fig = document.createElement('figure');
+    fig.className = 'code';
+    if (src) {
+      var cap = document.createElement('figcaption');
+      var parts = src.split(':');
+      var label = document.createElement('span');
+      label.className = 'mono';
+      label.textContent = parts[0] + (parts[1] ? ' · 第 ' + parts[1] + ' 行起' : '');
+      cap.appendChild(label);
+      if (projectRoot) {
+        var a = document.createElement('a');
+        a.href = 'vscode://file' + projectRoot + '/' + parts[0] + (parts[1] ? ':' + parts[1] : '');
+        a.textContent = '在 VS Code 中打开 ↗';
+        cap.appendChild(a);
+      }
+      fig.appendChild(cap);
+    }
+    var pre = document.createElement('pre');
+    var code = document.createElement('code');
+    code.innerHTML = highlight(text, lang);
+    pre.appendChild(code);
+    fig.appendChild(pre);
+    node.replaceWith(fig);
+  });
+
+  // ------------------------------------------------------------ 目录、滚动高亮、阅读进度
+  var sections = Array.prototype.slice.call(document.querySelectorAll('section.chapter'));
+  var tocList = document.getElementById('toc-list');
+  var tocMobile = document.getElementById('toc-mobile');
+  var links = {};
+  sections.forEach(function (sec, i) {
+    var li = document.createElement('li');
+    var a = document.createElement('a');
+    a.href = '#' + sec.id;
+    var num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = sec.id === 'overview' ? '◇' : sec.id === 'glossary' ? '※' : (sec.id === 'start' ? '0' : sec.id.replace('ch', ''));
+    var label = document.createElement('span');
+    label.textContent = sec.getAttribute('data-title');
+    a.appendChild(num);
+    a.appendChild(label);
+    li.appendChild(a);
+    tocList.appendChild(li);
+    links[sec.id] = a;
+
+    var li2 = document.createElement('li');
+    var a2 = document.createElement('a');
+    a2.href = '#' + sec.id;
+    a2.textContent = sec.getAttribute('data-title');
+    li2.appendChild(a2);
+    tocMobile.appendChild(li2);
+  });
+
+  if ('IntersectionObserver' in window) {
+    var visible = {};
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { visible[e.target.id] = e.isIntersecting; });
+      var current = null;
+      for (var i = 0; i < sections.length; i++) { if (visible[sections[i].id]) { current = sections[i].id; break; } }
+      if (!current) return;
+      Object.keys(links).forEach(function (id) { links[id].classList.toggle('active', id === current); });
+    }, { rootMargin: '-10% 0px -60% 0px' });
+    sections.forEach(function (s) { io.observe(s); });
+  }
+
+  var doneBoxes = document.querySelectorAll('input[data-done]');
+  function loadDone() { try { return JSON.parse(readStore('sg-done') || '{}') || {}; } catch (e) { return {}; } }
+  var done = loadDone();
+  function renderDone() {
+    doneBoxes.forEach(function (box) {
+      var id = box.getAttribute('data-done');
+      box.checked = !!done[id];
+      if (links[id]) links[id].classList.toggle('done', !!done[id]);
+    });
+  }
+  doneBoxes.forEach(function (box) {
+    box.addEventListener('change', function () {
+      done[box.getAttribute('data-done')] = box.checked;
+      writeStore('sg-done', JSON.stringify(done));
+      renderDone();
+    });
+  });
+  document.getElementById('reset-btn').addEventListener('click', function () {
+    done = {};
+    writeStore('sg-done', null);
+    renderDone();
+  });
+  renderDone();
+
+  // ------------------------------------------------------------ SHA-1（与 server/src/util/crypto.cpp 同一算法）
+  function rotl(v, n) { return ((v << n) | (v >>> (32 - n))) >>> 0; }
+  function sha1(bytes) {
+    var h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    var len = bytes.length;
+    var total = ((len + 8) >> 6) + 1;
+    var msg = new Uint8Array(total * 64);
+    msg.set(bytes);
+    msg[len] = 0x80;
+    var dv = new DataView(msg.buffer);
+    dv.setUint32(msg.length - 8, Math.floor(len / 0x20000000));
+    dv.setUint32(msg.length - 4, (len * 8) >>> 0);
+    var w = new Uint32Array(80);
+    for (var off = 0; off < msg.length; off += 64) {
+      for (var i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (i = 16; i < 80; i++) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+      for (i = 0; i < 80; i++) {
+        var f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        var temp = (rotl(a, 5) + f + e + k + w[i]) >>> 0;
+        e = d; d = c; c = rotl(b, 30); b = a; a = temp;
+      }
+      h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0;
+      h[3] = (h[3] + d) >>> 0; h[4] = (h[4] + e) >>> 0;
+    }
+    var out = new Uint8Array(20);
+    for (i = 0; i < 5; i++) {
+      out[i * 4] = h[i] >>> 24; out[i * 4 + 1] = (h[i] >>> 16) & 255;
+      out[i * 4 + 2] = (h[i] >>> 8) & 255; out[i * 4 + 3] = h[i] & 255;
+    }
+    return out;
+  }
+  function toHex(bytes) { return Array.prototype.map.call(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join(' '); }
+  function toBase64(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
+  var enc = new TextEncoder();
+  var GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+  var keyInput = document.getElementById('accept-key');
+  var acceptOut = document.getElementById('accept-out');
+  function updateAccept() {
+    var key = keyInput.value.trim();
+    var digest = sha1(enc.encode(key + GUID));
+    acceptOut.textContent =
+      '① 拼接     ' + key + GUID + '\n' +
+      '② SHA-1    ' + toHex(digest) + '（20 字节）\n' +
+      '③ Base64   ' + toBase64(digest) + '   ← Sec-WebSocket-Accept';
+  }
+  keyInput.addEventListener('input', updateAccept);
+  updateAccept();
+
+  // ------------------------------------------------------------ 帧拆解器
+  var frameText = document.getElementById('frame-text');
+  var frameBytes = document.getElementById('frame-bytes');
+  var frameOut = document.getElementById('frame-out');
+  var maskKey = [0x37, 0xfa, 0x21, 0x3d];
+  function randomMask() {
+    var arr = new Uint8Array(4);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(arr);
+    else for (var i = 0; i < 4; i++) arr[i] = Math.floor(Math.random() * 256);
+    maskKey = Array.prototype.slice.call(arr);
+  }
+  function hexList(arr, limit) {
+    var shown = arr.slice(0, limit).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(' ');
+    return arr.length > limit ? shown + ' …（共 ' + arr.length + ' 字节）' : shown;
+  }
+  function addSeg(cls, bytes, label, limit) {
+    var div = document.createElement('div');
+    div.className = 'seg ' + cls;
+    var hex = document.createElement('div');
+    hex.className = 'hex';
+    hex.textContent = hexList(bytes, limit || 64);
+    var lbl = document.createElement('div');
+    lbl.className = 'lbl';
+    lbl.textContent = label;
+    div.appendChild(hex);
+    div.appendChild(lbl);
+    frameBytes.appendChild(div);
+  }
+  function updateFrame() {
+    var masked = document.querySelector('input[name="frame-dir"]:checked').value === 'c2s';
+    var payload = Array.prototype.slice.call(enc.encode(frameText.value));
+    var n = payload.length;
+    frameBytes.innerHTML = '';
+    var b0 = 0x80 | 0x1;
+    addSeg('s1', [b0], '字节0 = 1000 0001：FIN=1，opcode=1（文本）');
+    var lenNote;
+    if (n < 126) {
+      addSeg('s2', [(masked ? 0x80 : 0) | n], '字节1：MASK=' + (masked ? 1 : 0) + '，len=' + n);
+      lenNote = 'len 字段直接就是长度 ' + n;
+    } else if (n <= 0xffff) {
+      addSeg('s2', [(masked ? 0x80 : 0) | 126], '字节1：MASK=' + (masked ? 1 : 0) + '，len=126（看后 2 字节）');
+      addSeg('s2', [n >> 8, n & 255], '扩展长度（大端）= ' + n);
+      lenNote = 'len=126，真实长度在后面 2 字节：' + n;
+    } else {
+      var ext = [];
+      for (var i = 7; i >= 0; i--) ext.push(Math.floor(n / Math.pow(2, i * 8)) & 255);
+      addSeg('s2', [(masked ? 0x80 : 0) | 127], '字节1：MASK=' + (masked ? 1 : 0) + '，len=127（看后 8 字节）');
+      addSeg('s2', ext, '扩展长度（大端）= ' + n);
+      lenNote = 'len=127，真实长度在后面 8 字节：' + n;
+    }
+    var body = payload;
+    if (masked) {
+      addSeg('s3', maskKey, '掩码 4 字节（随机）');
+      body = payload.map(function (b, i) { return b ^ maskKey[i % 4]; });
+      addSeg('s4', body, '负载：已和掩码异或，线路上看不出原文');
+    } else {
+      addSeg('s4', body, '负载：明文 UTF-8');
+    }
+    var headerLen = (n < 126 ? 2 : n <= 0xffff ? 4 : 10) + (masked ? 4 : 0);
+    var lines = [
+      '帧头 ' + headerLen + ' 字节 + 负载 ' + n + ' 字节 = 共 ' + (headerLen + n) + ' 字节',
+      lenNote
+    ];
+    if (masked) {
+      var restored = body.map(function (b, i) { return b ^ maskKey[i % 4]; });
+      var preview = '';
+      try { preview = new TextDecoder().decode(new Uint8Array(restored)); } catch (e) {}
+      lines.push('服务端还原：payload[i] ^ mask[i % 4]');
+      lines.push('  前 4 字节  ' + hexList(body.slice(0, 4), 4) + '  ^  ' + hexList(maskKey, 4) + '  =  ' + hexList(restored.slice(0, 4), 4));
+      lines.push('  还原文本  ' + (preview.length > 120 ? preview.slice(0, 120) + '…' : preview));
+    }
+    frameOut.textContent = lines.join('\n');
+  }
+  frameText.addEventListener('input', updateFrame);
+  document.querySelectorAll('input[name="frame-dir"]').forEach(function (r) { r.addEventListener('change', updateFrame); });
+  document.getElementById('frame-remask').addEventListener('click', function () { randomMask(); updateFrame(); });
+  updateFrame();
+})();
+</script>
+</body>
+</html>

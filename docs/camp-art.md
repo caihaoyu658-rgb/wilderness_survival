@@ -1,0 +1,7 @@
+## 营地背景
+
+内置 imagegen 生成，游戏内使用的原图保存在 [client/public/camp.png](../client/public/camp.png)。标题、篝火徽章与按钮由前端单独绘制。
+
+### 生成提示词
+
+Create a breathtaking fullscreen 16:9 landscape pixel art wallpaper for an original indie fantasy wilderness RPG title screen. No typography, no interface, no text. Carefully art-directed true 16-bit pixel art with visible chunky crisp pixel clusters and limited rich color ramps, like a master pixel artist's handcrafted key visual, richly detailed yet clear. At golden twilight looking out from a high grassy forest ledge over a vast deep turquoise evergreen valley, glittering winding river reflecting peach sunset, distant layered purple mountains and a tiny spired castle on a crag at center, luminous pink-orange clouds along the horizon fading upwards into indigo blue sky with a few bright stars, wisps of lavender clouds. Leave restful blue sky for a future title at upper left third. A charming readable medium-size orange fox ranger in a fluttering teal scarf with leather backpack, large bushy white tipped tail, three-quarter back view sitting on a log at x=26% y=72% looking towards the mountains, a bright crackling golden campfire on rocks to its right x=38%, canvas camping tent and lantern to its left, warm firelight on wildflowers, mushrooms and grass. Dark silhouetted pines frame both edges with deep navy inky foreground below. Right third reserved for overlay so has only dark conifers and scenery. Scenic depth, magical adventurous mood, beautiful lighting. No border, no letters, no logo.

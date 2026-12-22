@@ -1,0 +1,25 @@
+# systemd 服务：开机自启，崩溃后 3 秒自动重启
+# 由 install.sh 复制到 /etc/systemd/system/wilderness.service
+# 查看日志：journalctl -u wilderness -f
+
+[Unit]
+Description=Wilderness Survival game server
+After=network.target
+
+[Service]
+User=wilderness
+Group=wilderness
+Environment=PORT=3000
+ExecStart=/opt/wilderness/bin/wilderness-server --config /opt/wilderness/shared/game-config.json --data /opt/wilderness/data/accounts.json
+Restart=always
+RestartSec=3
+
+# 服务端只需要写账号存档，其他目录一律只读
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/wilderness/data
+
+[Install]
+WantedBy=multi-user.target
