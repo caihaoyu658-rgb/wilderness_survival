@@ -5,6 +5,8 @@ import { MainScene, type MainSceneData } from './scenes/MainScene'
 export function createGame(parent: HTMLElement, data: MainSceneData): Phaser.Game {
   const game = new Phaser.Game({
     type: Phaser.AUTO,
+    // 音效由两种战场共用的按需 Web Audio 播放器负责，避免创建第二个上下文。
+    audio: { noAudio: true },
     parent,
     backgroundColor: '#0d1b31',
     // 保留抗锯齿让圆形和文字更平滑，roundPixels 避免地块之间出现缝隙

@@ -10,12 +10,13 @@ import { siegeMaps } from '@/components/SiegeBriefing.vue'
 import SiegeIcon from '@/components/SiegeIcon.vue'
 import SiegeInspector from '@/components/SiegeInspector.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import BattleSettings from '@/components/BattleSettings.vue'
 
 const props=defineProps<{party?:string;role:Role}>()
 const router=useRouter()
 const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
-const { canvas,init,state,config,selected,focus,notice,failure,modal,loaded,attacker,deck,me,target,casters,amount,cap,
+const { canvas,init,state,config,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,toggleCommand,building,canManage,confirmSell,manage,
   mini,navigate,wheel,cameraAction,locateSpell,following,panning,zoom,expanded,placementCost,overGate,
   current,details,skill,inspect,select,cast,down,up,pointerMove,resetPointer,leave }=useSiege(props)
@@ -111,7 +112,7 @@ function cancelByMouse(e:MouseEvent) {
     @contextmenu.prevent="cancelByMouse">
     <div class="layout">
       <header v-if="state && config">
-        <div class="health">
+        <div class="health" :class="{ critical: state.hp <= config.core.maxHp * .3 }">
           <SiegeIcon kind="core" class="gem"/>
           <div class="meter">
             <div><b>守护水晶</b> {{state.hp}} / {{config.core.maxHp}}</div>
@@ -136,6 +137,7 @@ function cancelByMouse(e:MouseEvent) {
           </div>
         </div>
         <div class="tools">
+          <BattleSettings in-game />
           <button aria-label="玩法说明" title="玩法说明" @click="modal='help'">?</button>
           <button aria-label="退出对局" title="退出对局" @click="modal='leave'"><AppIcon name="logout" /></button>
         </div>
@@ -305,7 +307,11 @@ function cancelByMouse(e:MouseEvent) {
         </template>
         <template v-else>
           <SiegeIcon kind="core" class="crest"/>
-          <h2>{{loaded?'等待其他玩家':'正在加载战场'}}</h2>
+          <h2>{{loaded?'等待其他玩家':loading?'正在加载战场':'正在连接房间'}}</h2>
+          <div v-if="loading && !loaded" class="load-meter" role="status">
+            <progress :value="loading.ready" :max="loading.total" aria-label="战场资源加载进度"></progress>
+            <span>{{ loading.retrying ? '重试未加载的资源' : '战场资源' }} · {{ loading.ready }} / {{ loading.total }}</span>
+          </div>
           <p>{{guidance}}</p>
           <button class="btn btn-ghost" @click="back">离开房间</button>
         </template>

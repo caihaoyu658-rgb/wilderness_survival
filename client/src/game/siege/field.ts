@@ -3,6 +3,8 @@ import { blocked, buildings, core, distance, extraGuardian, flying, gateIndex, g
 import { SiegeCamera } from './camera'
 import { firingArc, march } from './preview'
 import { paintTerrain } from './terrain'
+import { loadSiegeArt, type ArtProgress } from './art'
+import { feedback } from '../feedback'
 
 type Motion = Point & { face: number; strike: number; hurt: number; moved: number; hp: number }
 type Burst = SiegeEffect & { at: number; source: string }
@@ -15,12 +17,6 @@ const sizes: Record<string,number> = {
   imp:56, wolf:68, brute:85, witch:69, ram:74, moth:62, drake:76, wisp:65, hero:79,
 }
 const pi2 = Math.PI * 2
-const load = async (file:string) => {
-  const img = new Image()
-  img.src = '/siege/' + file + '.png'
-  await img.decode()
-  return img
-}
 
 /** 服务器负责碰撞和攻击。只插值画面，不用预测位置提交移动或判定扣血。 */
 export class SiegeField {
@@ -30,6 +26,7 @@ export class SiegeField {
   private terrain = document.createElement('canvas')
   private overview = document.createElement('canvas')
   private actors = new Map<string,Motion>()
+  private drawOrder: SiegeUnit[] = []
   private bursts: Burst[] = []
   private last = 0
   private coreHit = 0
@@ -43,13 +40,10 @@ export class SiegeField {
     canvas.height=1000
   }
 
-  async prepare() {
+  async prepare(report: (progress: ArtProgress) => void) {
     const isles=this.init.map===1
-    const [map, atlas, creatures, guardians, tactics, spells] = await Promise.all([
-      load(this.init.zones ? (isles?'isles':'caldera') : 'map'+this.init.map),
-      load('atlas'), load('creatures'), load('guardians'), load('tactics'), load('spells'),
-    ])
-    this.art = {map, atlas, creatures, guardians, tactics, spells}
+    const map=this.init.zones ? (isles?'isles':'caldera') : 'map'+this.init.map
+    this.art = await loadSiegeArt(map, report)
     paintTerrain(this.terrain,this.init,this.art)
     // 小地图的静态图层只缩放一次，逐帧仅更新单位、法术和视口。
     this.overview.width=320
@@ -65,6 +59,8 @@ export class SiegeField {
     const now=performance.now()
     const prev=this.state
     this.state=state
+    // 纵坐标来自快照，帧间只插值显示位置，无需每帧复制并排序。
+    this.drawOrder=[...state.units].sort((a,b)=>a.y-b.y)
     if (this.hp !== undefined && this.hp>state.hp) this.coreHit=now
     this.hp=state.hp
     const present=new Set<string>()
@@ -418,14 +414,15 @@ export class SiegeField {
   private crystal(now:number) {
     const c=this.c
     const flash=this.coreHit>0 && now-this.coreHit<180
-    const pulse=Math.sin(now/460)
+    const pulse=feedback.reduced ? 0 : Math.sin(now/460)
     this.glow(800,462,104,flash?'#ff6655':'#85fffe95')
     this.ellipse(800,500,60,'#00517055','#beffff',3,29)
     c.save()
     if(this.state!.units.some(u=>u.hp && Math.abs(u.x-800)<48 && u.y>=405 && u.y<500)) c.globalAlpha=.52
-    this.sprite('core',800+(flash?Math.sin(now/11)*5:0),486+4*pulse,137)
+    this.sprite('core',800+(flash && !feedback.reduced?Math.sin(now/11)*5:0),486+4*pulse,137)
     c.restore()
-    for (let i=0;i<10;i++) {
+    const motes=feedback.reduced?0:10
+    for (let i=0;i<motes;i++) {
       const t=(i*.3+now/2100)%1
       this.ellipse(800+56*Math.cos(i*4.8+now/1130),507-130*t,1+2*Math.sin(t*Math.PI),'#e9ffff')
     }
@@ -520,7 +517,8 @@ export class SiegeField {
       this.glow(tx,ty,r*1.3,tone)
       this.ellipse(tx,ty,r*Math.sqrt(t),tone+'42','#fff4d0',6)
       if(gate) this.ellipse(e.x,e.y,r*(1-t),'',tone,8)
-      for(let j=0;j<24;j++) {
+      const sparks=feedback.reduced?5:24
+      for(let j=0;j<sparks;j++) {
         const a=j*2.4, d=r*(.4+.6*Math.sin(j)**2)*(meteor?Math.sqrt(t):1)
         this.ellipse(tx+d*Math.cos(a),ty+d*Math.sin(a)-t*48,5*(1-t),'#fffbee','',0,8*(1-t))
       }
@@ -553,8 +551,9 @@ export class SiegeField {
       const r=(e.radius||54)*Math.sin(Math.min(t*1.6,1)*Math.PI/2)
       const shade=e.kind==='death'?'#ffbe8c':e.kind==='spawn'?'#fff0a5':color
       this.ellipse(tx,ty,r,shade+'32',shade,4)
-      for(let i=0;i<13;i++){
-        const a=pi2*i/13+t*.5
+      const sparks=feedback.reduced?4:13
+      for(let i=0;i<sparks;i++){
+        const a=pi2*i/sparks+t*.5
         this.ellipse(tx+Math.cos(a)*r,ty+Math.sin(a)*r-t*29,5*(1-t),'#fffac8')
       }
     }
@@ -649,7 +648,7 @@ export class SiegeField {
       }
     }
     let crystalDrawn=false
-    for (const u of [...s.units].sort((a,b)=>a.y-b.y)) {
+    for (const u of this.drawOrder) {
       if(!crystalDrawn && u.y>=core.y) {
         this.crystal(now)
         crystalDrawn=true

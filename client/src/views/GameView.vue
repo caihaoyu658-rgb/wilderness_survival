@@ -5,6 +5,7 @@ import type Phaser from 'phaser'
 import type { ArenaState, CampAction, CampKey, CampaignState, GameMode, Team, TeamScores } from '../../../shared/protocol'
 import { ROLE_STATS } from '../../../shared/rules'
 import { createGame } from '@/game'
+import { playCue } from '@/game/feedback'
 import { trialHint } from '@/game/trials'
 import { createVirtualInput, prefersTouchControls } from '@/game/input'
 import { attackKind, attackLabel, roleInfo } from '@/game/roles'
@@ -14,6 +15,7 @@ import { GameClient, JoinRejectedError } from '@/net/GameClient'
 import { getCurrentUser } from '@/services/auth'
 import { loadProfile } from '@/services/profile'
 import AppIcon from '@/components/AppIcon.vue'
+import BattleSettings from '@/components/BattleSettings.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
 import ForestBackdrop from '@/components/ForestBackdrop.vue'
 import TouchControls from '@/components/TouchControls.vue'
@@ -86,6 +88,7 @@ function clearWarning() {
   arrivals.value = []
 }
 function announceBoss(name: string) {
+  playCue('warning')
   arrivals.value.push(name)
   window.clearTimeout(warningTimer)
   warningTimer = window.setTimeout(clearWarning, 3000)
@@ -99,6 +102,16 @@ const death = ref<{ killer: string; endsAt: number; rescue: number } | null>(nul
 /** 闯关阶段倒计时：结束时刻（本地时钟）和当前时刻 */
 const phaseEndsAt = ref(0)
 const now = ref(Date.now())
+// 仅为 HUD 的短时连击，不参与关卡任务、积分与掉落判定。
+const streak = ref(0)
+const streakUntil = ref(0)
+function onElimination() {
+  if (death.value) return
+  const at = Date.now()
+  streak.value = at < streakUntil.value ? streak.value + 1 : 1
+  streakUntil.value = at + 4000
+  playCue('kill')
+}
 const trialEndsAt = ref(0)
 let selfId = ''
 const objectiveText = computed(() => {
@@ -196,7 +209,13 @@ async function start() {
       touch: touchMode,
       hooks: {
         onStats: (s) => (stats.value = s),
-        onArena: (state) => (arena.value = state),
+        onElimination,
+        onArena: (state) => {
+          if (state.phase === 'finished' && arena.value?.phase !== 'finished' && state.winner) {
+            playCue(state.winner === playerName ? 'win' : 'loss')
+          }
+          arena.value = state
+        },
         onScores: (s) => (scores.value = s),
         onNotice: pushToast,
         onBossArrival: announceBoss,
@@ -230,6 +249,7 @@ function showError(msg: string, isRejected = false) {
 }
 
 function teardown() {
+  streakUntil.value = 0
   game?.destroy(true)
   game = null
   client?.close()
@@ -242,6 +262,11 @@ function teardown() {
 }
 
 function setCampaign(c: CampaignState) {
+  if (c.epoch !== campaign.value?.epoch || c.phase !== 'fighting') streakUntil.value = 0
+  if (campaign.value?.phase === 'fighting') {
+    if (c.phase === 'cleared' || c.phase === 'complete') playCue('win')
+    if (c.phase === 'failed') playCue('loss')
+  }
   if (campaign.value?.epoch === c.epoch && c.phase === 'fighting') {
     const next = c.runs?.find(p => p.name === playerName)
     if (run.value?.tonic && next && !next.tonic) pushToast('月露药剂已自动回复生命')
@@ -284,6 +309,7 @@ function formatTime(ms: number): string {
 }
 
 function showDeath(killer: string, respawnMs: number) {
+  streakUntil.value = 0
   // 服务端给的是"还要多久"，和阶段倒计时一样换算成本地时钟的结束时刻
   death.value = { killer, endsAt: Date.now() + respawnMs, rescue: 0 }
 }
@@ -360,7 +386,7 @@ function backToLobby() {
   <SiegeView v-if="profile.mode === 'siege'" :party="partyId" :role="profile.role" />
   <main v-else class="game-page" :class="{ camping: inCamp, touch: touchMode, campaign: mode === 'campaign', 'boss-on': !!boss || !!campaign?.objective }">
     <div ref="container" class="game-container"></div>
-    <div class="vignette" aria-hidden="true"></div>
+    <div class="vignette" aria-hidden="true" :class="{ danger: status === 'playing' && !inCamp && !death && hpRatio > 0 && hpRatio <= .3 }"></div>
 
     <template v-if="status === 'playing'">
       <div v-if="arrivals.length" class="boss-warning" role="alert">
@@ -500,10 +526,16 @@ function backToLobby() {
         </div>
       </section>
 
-      <button class="hud hud-exit panel" title="返回大厅" @click="backToLobby">
-        <AppIcon name="arrow-left" :size="16" />
-        <span>大厅</span>
-      </button>
+      <div class="hud hud-tools">
+        <BattleSettings in-game />
+        <button class="hud-exit panel" aria-label="返回大厅" title="返回大厅" @click="backToLobby">
+          <AppIcon name="arrow-left" :size="16" />
+          <span>大厅</span>
+        </button>
+        <div v-if="streak >= 2 && now < streakUntil" class="streak" aria-label="连续击败">
+          <AppIcon name="flame" :size="16" /> 连破 <b>×{{ streak }}</b>
+        </div>
+      </div>
 
       <TouchControls v-if="touchMode && !inCamp" :input="virtualInput" :label="attackText" :icon="attackIcon" />
       <ActionBar v-if="actions.length" :slots="actions" :touch="touchMode" @press="pressAction" />
@@ -647,6 +679,10 @@ function backToLobby() {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(ellipse at center, transparent 55%, rgba(5, 8, 6, 0.55) 100%);
+}
+.vignette.danger {
+  background: radial-gradient(ellipse at center, transparent 57%, rgba(155, 21, 36, .48) 100%);
+  box-shadow: inset 0 0 16px #ff4b4659;
 }
 
 .hud {
@@ -1065,10 +1101,30 @@ function backToLobby() {
   font-variant-numeric: tabular-nums;
 }
 
-/* 右上：退出 */
-.hud-exit {
+/* 右上：战斗反馈与退出 */
+.hud-tools {
   top: 16px;
   right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.streak {
+  position: absolute; top: calc(100% + 7px); right: 0; pointer-events: none;
+  display: flex; align-items: center; gap: 5px; padding: 4px 10px;
+  background: linear-gradient(95deg, #4c271cf0, #1e1724eb); color: #ffce69;
+  font-size: 13px; white-space: nowrap; border: 1px solid #f3a94785; border-radius: 8px;
+}
+.streak b { color: #fff1ba; font: bold 18px var(--mono) }
+@media(max-width:440px) {
+  .hud-player .avatar,.hud-player .role-tag { display:none }
+  .hud-player { max-width:calc(100vw - 100px) }
+  .player-info { min-width:0 }
+  .player-meta,.run-slots { flex-wrap:wrap }
+  .streak { padding:3px 5px; font-size:11px }
+  .streak b { font-size:14px }
+}
+.hud-exit {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1612,10 +1668,11 @@ kbd.on {
     padding: 8px 12px 8px 8px;
   }
 
-  .hud-exit {
+  .hud-tools {
     top: 12px;
     right: 12px;
   }
+  .hud-exit { padding: 6px }
 
   .hud-exit span {
     display: none;
@@ -1644,7 +1701,9 @@ kbd.on {
   .hud-score small { display:none }
   .arena-score b { max-width:5vw }
   .game-page { --stick-gap-y:12px; --stick-gap-x:20px }
-  .hud-exit { top:8px; right:8px }
+  .hud-tools { top:8px; right:8px }
+  .hud-exit { padding:6px }
+  .hud-exit span { display:none }
   .victory { overflow:auto; align-items:safe center }
   .victory-card { padding:14px }
   .trophy { display:none }

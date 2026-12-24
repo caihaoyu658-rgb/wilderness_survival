@@ -5,6 +5,8 @@ import { getCurrentUser } from '@/services/auth'
 import { serverUrl } from '@/net/GameClient'
 import { blocked, boundsOf, buildings, distance, gateIndex, monsters, price, spellInfo, spellsFor } from './cards'
 import { SiegeField } from './field'
+import type { ArtProgress } from './art'
+import { playCue, sampleFrame } from '../feedback'
 
 export function useSiege(props: {party?:string; role:Role}) {
   const canvas=ref<HTMLCanvasElement>()
@@ -24,6 +26,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   const failure=ref('')
   const modal=ref<'help'|'leave'>()
   const loaded=ref(false)
+  const loading=shallowRef<ArtProgress>()
   const config=computed(()=>init.value?.config)
   const attacker=computed(()=>!!init.value && init.value.self===init.value.attacker)
   const deck=computed(()=>attacker.value?monsters:buildings)
@@ -364,6 +367,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     if(stopped) return
     move(now)
     if (field && loaded.value) {
+      sampleFrame(now)
       const cursor=pointer && !panning.value ? world(pointer) : undefined
       overGate.value=!!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
       field.draw(now,selected.value,cursor,aiming.value?'':focus.value,aiming.value)
@@ -388,15 +392,31 @@ export function useSiege(props: {party?:string; role:Role}) {
         return
       }
       field=new SiegeField(canvas.value!,msg)
-      try { await field.prepare() }
-      catch { return fail('战场图片加载失败，请检查游戏资源') }
-      if (stopped) return
+      try {
+        await field.prepare(progress => {
+          if (!stopped && !failure.value) loading.value=progress
+        })
+      } catch {
+        if (!stopped && !failure.value && state.value?.phase!=='finished')
+          fail('战场图片加载失败，重试后仍无法读取，请检查游戏资源')
+        return
+      }
+      if (stopped || failure.value || state.value?.phase==='finished') return
       loaded.value=true
       send({type:'ready'})
       return
     }
     if (msg.type!=='siege') return
     clearTimeout(timeout)
+    const prev=state.value
+    if (msg.phase==='finished' && prev?.phase!=='finished' && msg.winner) {
+      playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
+    } else if (msg.phase==='playing' && prev) {
+      if (msg.hp<prev.hp) playCue(attacker.value?'hit':'hurt')
+      if (msg.effects.some(e=>e.kind==='order')) playCue('skill')
+      if (msg.effects.some(e=>e.kind==='capture')) playCue('pickup')
+      if (prev.ms>30000 && msg.ms<=30000) playCue('warning')
+    }
     state.value=msg
     field?.update(msg)
     if (order.value?.cooldownMs || (!attacker.value && !me.value?.hp)) aiming.value=''
@@ -434,7 +454,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.removeEventListener('keyup',key)
     window.removeEventListener('blur',blur)
   })
-  return {canvas,init,state,config,selected,focus,notice,failure,modal,loaded,attacker,deck,me,target,casters,amount,cap,
+  return {canvas,init,state,config,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     current,details,skill,inspect,select,cast,down,up,pointerMove,resetPointer,leave,
     mini,navigate,wheel,cameraAction,locateSpell,following,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,toggleCommand,building,canManage,confirmSell,manage}

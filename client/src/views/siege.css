@@ -59,6 +59,8 @@ kbd { font:600 12px var(--mono); opacity:.8 }
 .meter { flex:1; min-width:0 }
 .meter>div:first-child { font-size:clamp(12px,1.04vw,17px); justify-content:space-between; white-space:nowrap }
 .health b { color:#b9faff }
+.health.critical b,.health.critical .meter { color:#ff9c92 }
+.health.critical .track i { background:linear-gradient(#ffd2a3,#ff725a 50%,#ce3935) }
 .track {
   height:clamp(9px,1.28vh,14px); margin-top:4px; overflow:hidden; border-radius:9px; background:#050f1e;
   border:1px solid #556983; box-shadow:inset 0 1px 4px #000;
@@ -258,6 +260,8 @@ button.cast:not(.btn):hover:not(:disabled) { color:#181607; filter:brightness(1.
 .dialog { width:min(90vw,465px); max-height:92%; overflow:auto; padding:24px; text-align:center; border-color:#f6cb80 }
 .dialog h2 { margin:5px 0; color:var(--gold); font-size:27px; letter-spacing:3px }
 .dialog p { font-size:14px; line-height:1.6; color:#e1e7ec }
+.load-meter { display:grid; gap:6px; margin:16px auto; max-width:280px; font-size:13px; color:var(--text-muted) }
+.load-meter progress { width:100%; height:10px; accent-color:var(--team) }
 .dialog button { margin:6px }
 .crest { width:120px; filter:drop-shadow(0 0 22px #64e5ff59) }
 .guide { text-align:left; max-height:calc(90dvh - 160px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
@@ -386,9 +390,10 @@ button.cast:not(.btn):hover:not(:disabled) { color:#181607; filter:brightness(1.
   .supply strong { font-size:14px }
 }
 @media(max-width:420px) {
+  .tools { gap:2px }
+  .timer small { letter-spacing:0; padding-left:0 }
+  .health .gem { display:none }
   .title svg,.shrine-line>svg,.drop,.command strong .siege-icon { display:none }
-  .health .gem { width:20px }
-  .supply b { display:inline; color:#90ffdc; font-size:10px }
   .supply strong small { display:none }
   .shrine-line { gap:3px }
   .shrine small { font-size:10px }
@@ -398,7 +403,6 @@ button.cast:not(.btn):hover:not(:disabled) { color:#181607; filter:brightness(1.
   .timer .lava svg { display:none }
 }
 @media(max-width:360px) {
-  .health .gem { display:none }
   .tools button { width:26px; height:28px; min-width:0 }
   aside { gap:4px; padding:6px }
   .camera { grid-template-columns:minmax(0,1fr) 69px }

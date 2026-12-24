@@ -14,6 +14,7 @@
  * 这里调用 scene.restart 用新地图重建整个场景；注意 restart 复用同一个实例，所以 init 里要把所有状态清空。
  */
 import Phaser from 'phaser'
+import { feedback, playCue, sampleFrame } from '../feedback'
 import { Tile, BLOCKING_TILES, blocksBullet, generateMap, type TileMap } from '../../../../shared/map'
 import { regionOf, createRegionAtlas, decorateRegion } from '../regions'
 import {
@@ -136,6 +137,7 @@ export type RewardInfo = Extract<ServerMessage, { type: 'reward' }>
 /** 场景向外（Vue 界面）通知的回调 */
 export interface SceneHooks {
   onStats?: (stats: HudStats) => void
+  onElimination?: () => void
   onArena?: (state: ArenaState) => void
   onScores?: (scores: TeamScores) => void
   onBossArrival?: (name: string) => void
@@ -541,6 +543,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number) {
+    sampleFrame(time)
     // 顿帧结束，恢复物理世界
     if (this.hitStopUntil && time >= this.hitStopUntil) {
       this.hitStopUntil = 0
@@ -786,6 +789,7 @@ export class MainScene extends Phaser.Scene {
   private onSkillUsed(msg: Extract<ServerMessage, { type: 'skillUsed' }>) {
     const { id, skill, slot, x, y, dirX, dirY, cooldown, ms } = msg
     if (id === this.self.id) {
+      playCue('skill')
       const s = this.actions[slot]
       if (s && s.id === skill) {
         s.cooldown = cooldown
@@ -1371,6 +1375,7 @@ export class MainScene extends Phaser.Scene {
         }
         break
       case 'bulletFired':
+        if (msg.bullet.ownerId === this.self.id) playCue('shot')
         this.addBullet(msg.bullet)
         break
       case 'bulletRemoved':
@@ -1586,9 +1591,14 @@ export class MainScene extends Phaser.Scene {
     // 自己打中了：顿帧 + 轻微震屏，坦克更重
     if (id === this.self.id && hits?.length) {
       const heavy = this.self.role === 'tank'
-      this.cameras.main.shake(heavy ? 110 : 70, heavy ? 0.006 : 0.004)
+      playCue('hit')
+      this.shake(heavy ? 110 : 70, heavy ? 0.006 : 0.004)
       this.hitStop(heavy ? HITSTOP_HEAVY_MS : HITSTOP_MS)
     }
+  }
+
+  private shake(ms: number, intensity: number) {
+    if (!feedback.reduced) this.cameras.main.shake(ms, intensity)
   }
 
   private positionOf(id: string): { x: number; y: number } | null {
@@ -1658,7 +1668,8 @@ export class MainScene extends Phaser.Scene {
       this.self.hp = hp
       this.setHpBar(this.selfView.hpBar, hp, this.self.maxHp)
       this.hitEffect(this.selfView.image, this.player.x, this.player.y - HERO_DISPLAY_SIZE / 2, amount, '#ff8a7a')
-      this.cameras.main.shake(120, 0.005)
+      if (amount > 0) playCue('hurt')
+      this.shake(120, 0.005)
       // 被击退：自己的位置由自己计算，所以在这里推开自己，之后照常上报
       if (knocked) {
         this.knockUntil = this.time.now + KNOCK_MS
@@ -1734,6 +1745,7 @@ export class MainScene extends Phaser.Scene {
     const killerName = this.nameOf(killerId)
     if (killerId === this.self.id) {
       this.self.kills++
+      if (id !== this.self.id) this.hooks.onElimination?.()
       this.hooks.onNotice?.(`你击败了 ${victimName}`)
     } else {
       const killer = this.remotes.get(killerId)
@@ -1751,7 +1763,7 @@ export class MainScene extends Phaser.Scene {
       this.self.hp = 0
       this.burst(this.player.x, this.player.y, this.ringColor(this.self))
       this.setSelfAlive(false)
-      this.cameras.main.shake(220, 0.012)
+      this.shake(220, 0.012)
       this.emitSelf()
       this.hooks.onDeath?.(killerName, respawnMs)
       return
@@ -1810,16 +1822,17 @@ export class MainScene extends Phaser.Scene {
   private onMonsterKilled(id: string, killerId: string) {
     if (killerId === this.self.id) {
       this.self.kills++
+      this.hooks.onElimination?.()
     } else {
       const killer = this.remotes.get(killerId)
       if (killer) killer.kills++
     }
     const m = this.monsters.get(id)
     if (!m) return
-    shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
+    if (!feedback.reduced) shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
     if (m.type === 'splitter' && killerId) this.floatText(m.image.x, m.image.y - 22, '分裂', '#edd2ff', 14)
     if (m.boss) {
-      this.cameras.main.shake(320, 0.012)
+      this.shake(320, 0.012)
       this.hooks.onNotice?.(`首领 ${m.name} 被击败了！`)
     }
     this.removeMonster(id)
@@ -1869,7 +1882,7 @@ export class MainScene extends Phaser.Scene {
 
   /** 击败特效：一圈色块向外炸开并淡出 */
   private burst(x: number, y: number, color: number, scale = 1) {
-    const count = Math.round(12 * scale)
+    const count = Math.round((feedback.reduced ? 3 : 12) * scale)
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2
       const dist = Phaser.Math.Between(24, 40) * scale
@@ -1937,11 +1950,11 @@ export class MainScene extends Phaser.Scene {
       if (p) this.spark(p.x, p.y)
     }
     if (id === this.self.id && hits?.length) {
-      this.cameras.main.shake(90, 0.005)
+      this.shake(90, 0.005)
       this.hitStop(HITSTOP_MS)
     } else if (fromMonster && Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y) < radius * 3) {
       // 怪物在附近自爆：震一下
-      this.cameras.main.shake(160, 0.008)
+      this.shake(160, 0.008)
     }
   }
 
@@ -2037,7 +2050,7 @@ export class MainScene extends Phaser.Scene {
       this.floatText(x, y - 20, `-${lost}`, '#8fe4ff', 15)
       if (o.hp <= 0) {
         this.burst(x, y, CRYSTAL_COLOR, 3)
-        this.cameras.main.shake(400, 0.015)
+        this.shake(400, 0.015)
         c.image.setAlpha(0.25)
       }
     } else if (lost < 0) {
@@ -2061,7 +2074,7 @@ export class MainScene extends Phaser.Scene {
     m.enraged = true
     m.image.setTint(ENRAGE_TINT)
     this.tweens.add({ targets: m.image, scale: m.image.scaleX * 1.15, duration: 180, yoyo: true, ease: 'Quad.easeOut' })
-    this.cameras.main.shake(260, 0.008)
+    this.shake(260, 0.008)
     this.hooks.onNotice?.(`${m.name} 狂暴了！移动和出手都变快了`)
   }
 
@@ -2088,6 +2101,7 @@ export class MainScene extends Phaser.Scene {
     }
     if (!by || hp === undefined) return
     if (by === this.self.id) {
+      playCue('pickup')
       this.self.hp = hp
       this.setHpBar(this.selfView.hpBar, hp, this.self.maxHp)
       this.healEffect(this.player.x, this.player.y)

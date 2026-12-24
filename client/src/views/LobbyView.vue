@@ -19,6 +19,9 @@ import { ROOM_NAME_MAX_CHARS } from '../../../shared/rules'
 import AppIcon from '@/components/AppIcon.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
 import BagDialog from '@/components/BagDialog.vue'
+import BattleSettings from '@/components/BattleSettings.vue'
+import { feedback } from '@/game/feedback'
+import { preloadSheets } from '@/game/siege/art'
 import ShopDialog from '@/components/ShopDialog.vue'
 import SiegeBriefing, { siegeMaps } from '@/components/SiegeBriefing.vue'
 import SiegeIcon from '@/components/SiegeIcon.vue'
@@ -67,6 +70,11 @@ const rooms = computed(() => lobby.value?.rooms.filter(r =>
 const arena = GAME_CONFIG.arena
 /** 自己所在的等待室。进入房间后以服务器下发的阵营和地图为准。 */
 const myRoom = ref<WaitingRoom | null>(null)
+watch(() => myRoom.value?.siege, (siege, _, onCleanup) => {
+  if (!siege) return
+  const release = preloadSheets()
+  if (release) onCleanup(release)
+})
 const attacking = computed(() => siegeMode.value &&
   (myRoom.value ? myRoom.value.attacker === playerName : createAsAttacker.value))
 const battlefield = computed(() => (myRoom.value?.startLevel ?? siegeMap.value) === 2 ? 2 : 1)
@@ -350,7 +358,7 @@ onBeforeUnmount(() => lobbyConn?.close())
 
 <template>
   <main class="lobby-page">
-    <ForestBackdrop />
+    <ForestBackdrop :mode="profile.mode" :reduced="feedback.reduced" />
     <div class="shade" aria-hidden="true"></div>
 
     <div class="lobby">
@@ -371,6 +379,7 @@ onBeforeUnmount(() => lobbyConn?.close())
           <div class="user panel">
             <AvatarImage :role="profile.role" :size="28" class="user-avatar" />
             <span class="user-name">{{ playerName }}</span>
+            <BattleSettings />
             <button class="icon-btn" title="退出登录" aria-label="退出登录" @click="onLogout">
               <AppIcon name="logout" :size="16" />
             </button>
@@ -392,8 +401,7 @@ onBeforeUnmount(() => lobbyConn?.close())
               @click="profile.mode = m.id; roomError = ''"
             >
               <span class="mode-icon">
-                <SiegeIcon v-if="m.id === 'siege'" kind="core" class="siege-avatar" />
-                <AppIcon v-else :name="m.icon" :size="24" />
+                <AppIcon :name="m.icon" :size="24" />
               </span>
               <span class="mode-body">
                 <span class="mode-title">
@@ -527,7 +535,7 @@ onBeforeUnmount(() => lobbyConn?.close())
             </p>
             <ul v-if="!siegeMode || rooms.length" class="parties" aria-labelledby="room-title">
               <li v-for="r in rooms" :key="r.id" class="party-option" :class="{ off: !canJoin(r) }">
-                <img v-if="r.siege" class="party-map" :src="siegeMaps[r.level - 1]?.art" alt="" />
+                <img v-if="r.siege" class="party-map" :src="siegeMaps[r.level - 1]?.art" alt="" loading="lazy" decoding="async" />
                 <span v-else class="party-icon" :class="r.status"><AppIcon :name="r.status === 'waiting' ? 'users' : 'flag'" :size="18" /></span>
                 <span class="party-body">
                   <span class="party-name">{{ r.name }}</span>
@@ -704,7 +712,7 @@ onBeforeUnmount(() => lobbyConn?.close())
 
           <p v-if="profile.mode==='campaign'" class="hint">过关赚星砂，强化主手和防具。同槽装备共享等级，回营可免费切换。单人挑战每局可免费原地复活一次。</p>
           <div v-if="!siegeMode" class="preview" :style="{ '--glow': previewRing }">
-            <AvatarImage :role="profile.role" :size="112" animated />
+            <AvatarImage :key="feedback.reduced ? 'still' : 'animated'" :role="profile.role" :size="112" :animated="!feedback.reduced" />
             <div class="preview-info">
               <strong>{{ selectedRole.name }}</strong>
               <span>{{ previewModeText }}</span>
@@ -1832,9 +1840,13 @@ onBeforeUnmount(() => lobbyConn?.close())
 .mode:nth-child(2)::before { background-position:center, center 74%; filter:hue-rotate(-24deg) }
 .mode:nth-child(3)::before { background-position:center, center 56%; filter:hue-rotate(34deg) }
 .mode.siege::before {
-  background: linear-gradient(95deg,#102c46 8%, #0e2548db 60%, #0e254867), url('/siege/isles.png') center/cover;
+  /* 大厅模式卡不再提前请求整张战场原图。 */
+  background: linear-gradient(95deg,#102c46 8%,#0e2548ed 50%,#0e254833),
+    repeating-radial-gradient(ellipse at 93% 95%,transparent 0 13px,#83efff30 14px 15px,transparent 16px 25px),
+    radial-gradient(ellipse at 94% 98%,#4ac8d1,#1c5573 35%,#102c46 75%);
 }
-.mode.siege .mode-icon { background: #7bf3ff20 }
+@media(max-width:560px) { .user-name { display:none } .user { gap:5px } }
+.mode.siege .mode-icon { color: #8bf5ff; background: #7bf3ff20 }
 .mode.selected { box-shadow:0 0 0 1px var(--accent) }
 .mode.selected .mode-title { color:var(--accent) }
 .mode:hover::before { opacity:.82 }
