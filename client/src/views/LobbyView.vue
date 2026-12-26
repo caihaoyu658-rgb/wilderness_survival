@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { soloTides, setSoloTides } from '@/game/siege/tides'
 import type {
   AccountState,
+  ClientMessage,
   GameMode,
+  GoalResult,
   ItemId,
   LevelFeature,
   Role,
@@ -19,8 +22,15 @@ import { ROOM_NAME_MAX_CHARS } from '../../../shared/rules'
 import AppIcon from '@/components/AppIcon.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
 import BagDialog from '@/components/BagDialog.vue'
+import JourneyDialog from '@/components/JourneyDialog.vue'
+import { readyCount } from '@/game/journey'
 import BattleSettings from '@/components/BattleSettings.vue'
-import { feedback } from '@/game/feedback'
+import RoomInvite from '@/components/RoomInvite.vue'
+import {
+  inviteQuery, joinable, locateReplay, rememberRoom, replayAttacker,
+  replayRoom, roomKind, takeReplay,
+} from '@/services/party'
+import { lightEffects } from '@/game/feedback'
 import { preloadSheets } from '@/game/siege/art'
 import ShopDialog from '@/components/ShopDialog.vue'
 import SiegeBriefing, { siegeMaps } from '@/components/SiegeBriefing.vue'
@@ -35,20 +45,29 @@ import { getCurrentUser, logout } from '@/services/auth'
 import { loadProfile, saveProfile } from '@/services/profile'
 
 const router = useRouter()
+const route = useRoute()
 // 路由守卫保证进到大厅时已经登录
 const user = getCurrentUser()!
 const playerName = user.username
+const canJoin = (room: RoomInfo) => joinable(room, playerName)
 
 const profile = reactive(loadProfile())
+const invite = computed(() => inviteQuery(route.query))
+if (invite.value) profile.mode = invite.value.kind
 watch(profile, () => saveProfile(profile), { deep: true })
 
 const lobby = ref<LobbyInfo | null>(null)
 const status = ref<LobbyStatus>('connecting')
 const teamRoom = computed(() => lobby.value?.team)
 const arenaSize = ref<2 | 3>(2)
+const expedition = ref(false)
 const arenaMode = computed(() => profile.mode === 'arena')
 const siegeMode = computed(() => profile.mode === 'siege')
 const needsSiegeUpdate = computed(() => siegeMode.value && status.value === 'online' && !lobby.value?.supportsSiege)
+const SiegeLesson = defineAsyncComponent(()=>import('@/components/SiegeLesson.vue'))
+const lesson = ref(false)
+const tidesEnabled = ref(soloTides)
+watch(tidesEnabled, setSoloTides)
 const siegeSize = ref<2 | 3>(2)
 const siegeMap = ref<1 | 2>(1)
 const createAsAttacker = ref(false)
@@ -81,6 +100,31 @@ const battlefield = computed(() => (myRoom.value?.startLevel ?? siegeMap.value) 
 /** 创建房间时填的房间名，空着就叫「某某的房间」 */
 const roomName = ref('')
 const roomError = ref('')
+const invitedRoom = computed(() => lobby.value?.rooms.find(r =>
+  r.id === invite.value?.invite && roomKind(r) === invite.value?.kind))
+const replay = ref(takeReplay(playerName))
+const waitingForHost = computed(() => replay.value && replay.value.team.host !== playerName)
+const roomBusy = ref(false)
+const busy = computed(() => roomBusy.value || !!replay.value)
+let autoStart = false
+let wantedAttacker: string | undefined
+let replayTimer: number | undefined
+
+function dismissInvite() {
+  if (invite.value) void router.replace({ name: 'lobby' })
+}
+
+function cancelReplay() {
+  window.clearTimeout(replayTimer)
+  replay.value = undefined
+}
+
+function resetRequest() {
+  cancelReplay()
+  roomBusy.value = false
+  autoStart = false
+  wantedAttacker = undefined
+}
 const isHost = computed(() => !!myRoom.value && myRoom.value.selfId === myRoom.value.hostId)
 const emptySlots = computed(() => (myRoom.value ? Math.max(0, myRoom.value.maxPlayers - myRoom.value.members.length) : 0))
 const chosenLevel = computed(() => myRoom.value?.levels[myRoom.value.startLevel - 1])
@@ -96,10 +140,10 @@ const canEditBots = computed(() => supportsBots.value && myRoom.value?.siege && 
 const changingBots = ref(false)
 
 const MODES = [
+  { id: 'siege', name: '水晶攻防', icon: 'gem', desc: '召怪攻城 · 建塔守灯' },
   { id: 'campaign', name: '组队闯关', icon: 'flag', desc: '1–4 人 · 40 关荒野远征' },
   { id: 'arena', name: '好友竞技', icon: 'swords', desc: '双人决斗 · 三人混战' },
   { id: 'team', name: '团队对战', icon: 'users', desc: '红蓝阵营 · 随时加入' },
-  { id: 'siege', name: '水晶攻防', icon: 'gem', desc: '卡牌布阵 · 1 守或 2 守' },
 ] as const satisfies readonly { id: GameMode; name: string; icon: string; desc: string }[]
 
 const TEAM_OPTIONS: { value: TeamChoice; label: string }[] = [
@@ -137,11 +181,48 @@ function heroHp(role: Role) {
 
 /** 账号的货币、背包、出战栏，大厅连接认证成功后由服务端推送 */
 const account = ref<AccountState | null>(null)
+const journalOpen = ref(false)
+const goalPending = ref('')
+const goalResult = ref<GoalResult | null>(null)
+const claimable = computed(() => readyCount(account.value?.journey))
+let goalTimer: number | undefined
+let journalRefresh: number | undefined
+
+function refreshGoals() {
+  if (account.value?.journey && !document.hidden) lobbyConn?.send({ type: 'refreshGoals' })
+}
+
+function openJournal() {
+  goalResult.value = null
+  journalOpen.value = true
+  refreshGoals()
+}
+
+function claimGoals(id: string) {
+  const day = account.value?.journey?.day
+  if (!day || !lobbyConn || goalPending.value || status.value !== 'online') return
+  goalPending.value = id
+  goalResult.value = null
+  lobbyConn.send({ type: 'claimGoals', day, id })
+  goalTimer = window.setTimeout(() => {
+    goalPending.value = ''
+    goalResult.value = { ok: false, count: 0, gold: 0, diamonds: 0, reason: '回复超时，正在核对领取状态' }
+    refreshGoals()
+  }, 8000)
+}
+
+function onGoalResult(result: GoalResult) {
+  window.clearTimeout(goalTimer)
+  goalPending.value = ''
+  goalResult.value = result
+}
 const shopOpen = ref(false)
 const shopTab = ref<ShopKind>('skill')
 const bagOpen = ref(false)
-/** 等服务端回复期间禁用购买按钮，免得连点买了两次 */
-const shopBusy = ref(false)
+// 购买、装备和出战栏共用一个 shopResult；出战栏是全量覆盖，必须等最新账号快照再改下一次。
+type ShopAction = Extract<ClientMessage, { type: 'buy' | 'equipRelic' | 'setLoadout' }>
+const shopPending = ref<{ type: ShopAction['type']; confirmed: boolean } | null>(null)
+const shopBusy = computed(() => !!shopPending.value)
 const shopMessage = ref<{ ok: boolean; text: string } | null>(null)
 
 // 选着的特殊角色还没买（比如在别的账号上选过），换回默认职业
@@ -167,26 +248,42 @@ function pickRole(role: Role) {
   else openShop('role')
 }
 
-function buy(kind: ShopKind, id: string, count: number) {
-  shopBusy.value = true
+function sendShopAction(action: ShopAction) {
+  if (!lobbyConn || !account.value || status.value !== 'online' || shopBusy.value) return
+  shopPending.value = { type: action.type, confirmed: false }
   shopMessage.value = null
-  lobbyConn?.send({ type: 'buy', kind, id, count })
+  lobbyConn.send(action)
+}
+
+function buy(kind: ShopKind, id: string, count: number) {
+  sendShopAction({ type: 'buy', kind, id, count })
 }
 
 function equipRelic(id: string) {
-  shopMessage.value = null
-  lobbyConn?.send({ type: 'equipRelic', id })
+  sendShopAction({ type: 'equipRelic', id })
 }
 
 function setLoadout(skills: SkillId[], item: ItemId | undefined) {
-  shopMessage.value = null
-  lobbyConn?.send({ type: 'setLoadout', skills, item })
+  sendShopAction({ type: 'setLoadout', skills, item })
 }
 
 function onShopResult(ok: boolean, reason?: string) {
-  shopBusy.value = false
-  if (!ok) shopMessage.value = { ok, text: reason ?? '操作失败' }
-  else if (shopOpen.value) shopMessage.value = { ok, text: '购买成功，已放进背包' }
+  if (!shopPending.value) return
+  if (ok) shopPending.value.confirmed = true
+  else {
+    shopPending.value = null
+    shopMessage.value = { ok, text: reason ?? '操作失败' }
+  }
+}
+
+function onAccount(a: AccountState) {
+  account.value = a
+  // 领取奖励、其他设备也会推送账号；只有本次成功回执之后的快照才能解除锁定。
+  if (!shopPending.value?.confirmed) return
+  if (shopPending.value.type === 'buy' && shopOpen.value) {
+    shopMessage.value = { ok: true, text: '购买成功，已放进背包' }
+  }
+  shopPending.value = null
 }
 
 function attackRangeText(role: Role): string {
@@ -211,16 +308,14 @@ const startText = computed(() => {
   return isHost.value ? '开始游戏' : '等待房主开始…'
 })
 const startDisabled = computed(
-  () => status.value !== 'online' || needsSiegeUpdate.value || changingBots.value || !!(myRoom.value &&
+  () => status.value !== 'online' || !account.value || busy.value || needsSiegeUpdate.value || changingBots.value || !!(myRoom.value &&
     (!isHost.value || ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value))),
 )
-function canJoin(room: RoomInfo): boolean {
-  return room.status !== 'complete' && room.members.length < room.maxPlayers
-}
 
 function roomStatusText(room: RoomInfo): string {
   if (room.siege) return `${siegeMaps[room.level - 1]?.name} · ${room.maxPlayers - 1} 守 1 攻`
   if (room.arena) return room.maxPlayers === 2 ? '双人决斗' : '三人混战'
+  if (room.expedition) return '星火远征 · ' + (room.status === 'complete' ? '已通关' : '第 ' + room.level + ' 关')
   if (room.status === 'waiting') return `等待开始 · 从第 ${room.level} 关开始`
   if (room.status === 'playing') return `游戏中 · 第 ${room.level}/${room.levelCount} 关`
   return '已通关'
@@ -229,6 +324,8 @@ function roomStatusText(room: RoomInfo): string {
 function joinText(room: RoomInfo): string {
   if (room.status === 'complete') return '已通关'
   if (room.members.length >= room.maxPlayers) return '已满'
+  if (room.reserved?.includes(playerName)) return '重回战场'
+  if (room.reserved?.length && !canJoin(room)) return '预留中'
   return room.status === 'playing' ? '中途加入' : '加入'
 }
 
@@ -246,11 +343,13 @@ function member() {
 
 function createRoom() {
   if (startDisabled.value) return
+  roomBusy.value = true
   roomError.value = ''
   lobbyConn?.send({
     type: 'createRoom',
     ...member(),
     roomName: roomName.value.trim() || undefined,
+    expedition: profile.mode === 'campaign' && expedition.value && lobby.value?.supportsExpedition || undefined,
     arenaSize: arenaMode.value ? arenaSize.value : undefined,
     siegeSize: siegeMode.value ? siegeSize.value : undefined,
     siegeMap: siegeMode.value ? siegeMap.value : undefined,
@@ -260,13 +359,17 @@ function createRoom() {
 }
 
 function joinRoom(room: RoomInfo) {
+  if (busy.value || !account.value || status.value !== 'online' || !canJoin(room) || myRoom.value) return
+  profile.mode = roomKind(room)
   roomError.value = ''
+  roomBusy.value = true
   // 已经开始的房间直接进游戏中途加入；等待中的房间先进去等房主开始
   if (room.status === 'playing') enterGame(room.id)
   else lobbyConn?.send({ type: 'joinRoom', room: room.id, ...member() })
 }
 
 function leaveRoom() {
+  resetRequest()
   lobbyConn?.send({ type: 'leaveRoom' })
   myRoom.value = null
   changingBots.value = false
@@ -282,11 +385,13 @@ function chooseMap(map: 1 | 2) {
 }
 
 function assignAttacker(id: string) {
+  wantedAttacker = undefined
   if (isHost.value && !botAttacks.value && !changingBots.value) lobbyConn?.send({ type: 'setAttacker', id })
 }
 
 function changeBot(attack: boolean, add: boolean) {
   if (!canEditBots.value || changingBots.value) return
+  wantedAttacker = undefined
   changingBots.value = true
   lobbyConn?.send({
     type: 'setSiegeBots',
@@ -310,55 +415,147 @@ watch(
 
 /** 游戏页用 profile 选择模式，用地址里的房间 id 重新连接。 */
 function enterGame(roomId: string) {
+  rememberRoom(myRoom.value?.id === roomId ? myRoom.value : null)
   saveProfile(profile)
-  router.push({ name: 'game', query: { party: roomId } })
+  const target = { name: 'game', query: { party: roomId } }
+  if (invite.value) void router.replace(target)
+  else void router.push(target)
+}
+
+// 只在服务端已确认身份和人机能力后发送一次建房指令。
+function quickSiege() {
+  if (startDisabled.value || !supportsBots.value || myRoom.value) return
+  roomError.value = ''
+  roomBusy.value = autoStart = true
+  lobbyConn?.send({
+    type:'createRoom', ...member(), siegeMap:siegeMap.value, siegeSize:siegeSize.value,
+    attacker:createAsAttacker.value, botAttacker:!createAsAttacker.value,
+    botDefenders:siegeSize.value - 1 - Number(!createAsAttacker.value),
+  })
+}
+
+watch([lobby, account], ([info, a]) => {
+  const request = replay.value
+  if (!request || !a || !info || myRoom.value || status.value !== 'online') return
+  const { team } = request
+  profile.mode = team.kind
+  if (team.host !== playerName) {
+    const room = locateReplay(team, info.rooms)
+    if (!room) return
+    cancelReplay()
+    if (!canJoin(room)) roomError.value = '再战房间已满，请联系原房主。'
+    else joinRoom(room)
+    return
+  }
+  cancelReplay()
+  if (team.kind === 'siege' && (!info.supportsSiege || (team.bots && !info.supportsSiegeBots))) {
+    roomError.value = '当前服务器无法复用上一局阵容，请手动建房。'
+    return
+  }
+  const name = replayAttacker(request)
+  wantedAttacker = name !== playerName ? name : undefined
+  autoStart = team.kind === 'siege' && team.humans.length === 1
+  roomBusy.value = true
+  lobbyConn?.send(replayRoom(request, profile.role))
+})
+
+function receiveRoom(room: WaitingRoom | null) {
+  myRoom.value = room
+  changingBots.value = roomBusy.value = false
+  if (!room) { resetRequest(); return }
+  dismissInvite()
+  profile.mode = roomKind(room)
+  roomError.value = ''
+  if (autoStart) {
+    autoStart = false
+    if (room.siege && isHost.value && room.members.length === room.maxPlayers &&
+        room.members.every(m => m.bot || m.id === room.selfId)) {
+      roomBusy.value = true
+      lobbyConn?.send({ type: 'startRoom' })
+    }
+  }
+  // 三人局守方可能先于上一局进攻者入房，等目标真人到齐再纠正一次。
+  if (room.siege && wantedAttacker && isHost.value) {
+    const target = room.members.find(m => !m.bot && m.name === wantedAttacker)
+    if (target) {
+      wantedAttacker = undefined
+      if (target.name !== room.attacker) {
+        changingBots.value = true
+        lobbyConn?.send({ type:'setAttacker', id:target.id })
+      }
+    }
+  }
 }
 
 function onStart() {
+  if (startDisabled.value) return
   if (profile.mode === 'team') {
     saveProfile(profile)
     router.push({ name: 'game' })
   } else if (!myRoom.value) {
     createRoom()
   } else if (isHost.value) {
+    roomBusy.value = true
     lobbyConn?.send({ type: 'startRoom' })
   }
 }
 
 function onLogout() {
+  resetRequest()
+  rememberRoom(null)
   logout()
-  router.replace({ name: 'login' })
+  router.replace({ name: 'login', query: invite.value })
 }
 
 onMounted(() => {
+  journalRefresh = window.setInterval(refreshGoals, 60000)
+  document.addEventListener('visibilitychange', refreshGoals)
+  if (replay.value) replayTimer = window.setTimeout(() => {
+    cancelReplay()
+    roomError.value = '暂未找到原房主的新房间，可以手动加入或邀请好友。'
+  }, 45000)
   lobbyConn = connectLobby(user.token, {
     onLobby: (info) => (lobby.value = info),
-    onStatus: (s) => (status.value = s),
-    onAccount: (a) => (account.value = a),
+    onStatus: (s) => {
+      status.value = s
+      if (s === 'offline') {
+        if (busy.value) roomError.value = '连接中断，已取消自动进房。重连后请手动选择。'
+        lobby.value = null
+        account.value = null
+        window.clearTimeout(goalTimer)
+        goalPending.value = ''
+        goalResult.value = null
+        journalOpen.value = false
+        shopPending.value = null
+        shopMessage.value = null
+      }
+    },
+    onAccount,
     // 令牌失效（服务端的账号存档被清掉了）：回登录页重新登录
     onAuthFailed: onLogout,
     onShopResult,
-    onRoom: (room) => {
-      myRoom.value = room
-      changingBots.value = false
-      if (room) {
-        profile.mode = room.siege ? 'siege' : room.arena ? 'arena' : 'campaign'
-        roomError.value = ''
-      }
-    },
+    onGoalResult,
+    onRoom: receiveRoom,
     onRoomStarted: enterGame,
     onRoomError: (reason) => {
+      resetRequest()
       changingBots.value = false
       roomError.value = reason
     },
   })
 })
-onBeforeUnmount(() => lobbyConn?.close())
+onBeforeUnmount(() => {
+  window.clearTimeout(goalTimer)
+  window.clearInterval(journalRefresh)
+  document.removeEventListener('visibilitychange', refreshGoals)
+  window.clearTimeout(replayTimer)
+  lobbyConn?.close()
+})
 </script>
 
 <template>
   <main class="lobby-page">
-    <ForestBackdrop :mode="profile.mode" :reduced="feedback.reduced" />
+    <ForestBackdrop :mode="profile.mode" :reduced="lightEffects()" />
     <div class="shade" aria-hidden="true"></div>
 
     <div class="lobby">
@@ -367,12 +564,16 @@ onBeforeUnmount(() => lobbyConn?.close())
           <span class="logo"><AppIcon name="flame" :size="20" /></span>
           <div>
             <h1>荒野求生</h1>
-            <p>冒险营地</p>
+            <p>{{ siegeMode ? '借来的黎明' : '冒险营地' }}</p>
           </div>
         </div>
         <div class="header-right">
           <div v-if="account" class="shop-bar panel">
             <WalletChips :gold="account.gold" :diamonds="account.diamonds" />
+            <button v-if="account.journey" class="bar-btn journal-link" :class="{ claimable }" @click="openJournal"
+              :aria-label="claimable ? '任务与成就，' + claimable + ' 份奖励待领取' : '任务与成就'">
+              <AppIcon name="trophy" :size="16" />任务<span v-if="claimable">{{ claimable }}</span>
+            </button>
             <button class="bar-btn" @click="openShop('skill')"><AppIcon name="store" :size="16" />商店</button>
             <button class="bar-btn" @click="openBag"><AppIcon name="bag" :size="16" />背包</button>
           </div>
@@ -387,6 +588,24 @@ onBeforeUnmount(() => lobbyConn?.close())
         </div>
       </header>
 
+      <section v-if="!myRoom && invite" class="rally panel" aria-label="好友邀请">
+        <div v-if="invitedRoom">
+          <strong>好友邀请 · {{ invitedRoom.name }}</strong>
+          <small>{{ invitedRoom.host || '队友' }} · {{ roomStatusText(invitedRoom) }} · {{ invitedRoom.members.length }}/{{ invitedRoom.maxPlayers }} 人</small>
+        </div>
+        <span v-else role="status">{{ !lobby ? '正在确认房间…' : '房间已关闭、对局已开始或邀请已失效' }}</span>
+        <button v-if="invitedRoom" class="btn btn-primary" :disabled="busy || !account || !canJoin(invitedRoom)"
+          @click="joinRoom(invitedRoom)">{{ canJoin(invitedRoom) ? '确认加入' : joinText(invitedRoom) }}</button>
+        <button class="btn btn-ghost" @click="dismissInvite">忽略</button>
+      </section>
+      <div v-else-if="replay" class="rally panel" role="status">
+        <strong>{{ waitingForHost ? '等待 ' + replay.team.host + ' 重开房间…' : '正在准备再战…' }}</strong>
+        <button class="btn btn-ghost" @click="cancelReplay">取消</button>
+      </div>
+      <button v-else-if="!myRoom" class="daily-link" :disabled="busy" @click="router.push({ name: 'trial' })">
+        <AppIcon name="flame" :size="18" /><b>绯羽试炼</b><span>每日挑战 · 三选一强化 · 单机</span><strong>挑战 ›</strong>
+      </button>
+
       <div class="lobby-grid" :class="{ 'siege-draft': siegeMode && !myRoom }">
         <section class="card panel" aria-labelledby="mode-title">
           <h2 v-if="!myRoom" id="mode-title">游戏模式</h2>
@@ -397,6 +616,7 @@ onBeforeUnmount(() => lobbyConn?.close())
               class="mode"
               :class="[m.id, { selected: profile.mode === m.id }]"
               role="radio"
+              :disabled="busy"
               :aria-checked="profile.mode === m.id"
               @click="profile.mode = m.id; roomError = ''"
             >
@@ -425,7 +645,10 @@ onBeforeUnmount(() => lobbyConn?.close())
               <div class="server-status" :class="status">
                 <i class="dot"></i>
                 <template v-if="status === 'online'">
-                  服务器在线 · 当前 {{ (teamRoom?.red ?? 0) + (teamRoom?.blue ?? 0) }} 人在战斗
+                  <template v-if="teamRoom?.fresh">已有战场满员 · 加入时自动开新场</template>
+                  <template v-else>
+                    {{ (teamRoom?.instances ?? 1) > 1 ? '可加入战场' : '服务器在线' }} · {{ (teamRoom?.red ?? 0) + (teamRoom?.blue ?? 0) }}<template v-if="teamRoom?.limit"> / {{ teamRoom.limit }}</template> 人
+                  </template>
                 </template>
                 <template v-else-if="status === 'connecting'">正在连接服务器…</template>
                 <template v-else>无法连接服务器，正在重试…</template>
@@ -485,14 +708,17 @@ onBeforeUnmount(() => lobbyConn?.close())
                   <h2>我的阵营</h2>
                   <div class="sizes sides">
                     <button class="btn btn-ghost" :aria-pressed="!createAsAttacker" @click="createAsAttacker = false">
-                      <AppIcon name="shield" :size="16" />守护者
+                      <AppIcon name="shield" :size="16" />守灯人
                     </button>
                     <button class="btn btn-ghost" :aria-pressed="createAsAttacker" @click="createAsAttacker = true">
-                      <AppIcon name="skull" :size="16" />进攻者
+                      <AppIcon name="skull" :size="16" />逐火人
                     </button>
                   </div>
                 </div>
               </div>
+              <p class="side-tip" aria-live="polite">{{ createAsAttacker
+                ? '逐火人 · 进攻方。你没有英雄，召唤怪物击碎晨晶。'
+                : '守灯人 · 防守方。移动采集、建塔，守住晨晶直到天亮。' }}</p>
               <template v-if="supportsBots">
                 <h2>其他席位</h2>
                 <div v-for="(seat, i) in otherSeats" :key="seat" class="seat-choice"
@@ -511,6 +737,11 @@ onBeforeUnmount(() => lobbyConn?.close())
                 当前服务端只支持真人对战，更新服务端后可添加人机。
               </p>
             </template>
+            <label v-if="profile.mode === 'campaign' && lobby?.supportsExpedition" class="expedition" :class="{ enabled: expedition }">
+              <AppIcon name="flame" :size="22" />
+              <span><b>星火远征 · 肉鸽模式</b><small>入场三选一，最多带三枚强化。失败回到本关起点，下一关可换流派。</small></span>
+              <input type="checkbox" v-model="expedition" :disabled="busy" />
+            </label>
             <h2 id="create-title">房间名称</h2>
             <input
               v-model="roomName"
@@ -539,14 +770,14 @@ onBeforeUnmount(() => lobbyConn?.close())
                 <span v-else class="party-icon" :class="r.status"><AppIcon :name="r.status === 'waiting' ? 'users' : 'flag'" :size="18" /></span>
                 <span class="party-body">
                   <span class="party-name">{{ r.name }}</span>
-                  <span class="party-meta">{{ roomStatusText(r) }} · {{ r.members.length }}/{{ r.maxPlayers }} 人</span>
+                  <span class="party-meta">{{ roomStatusText(r) }} · {{ r.members.length }}/{{ r.maxPlayers }} 人<span v-if="r.reserved?.length"> · {{ r.reserved.length }} 席等候重连</span></span>
                   <span v-if="r.siege" class="party-members">
                     <b v-if="r.botCount" class="bot-tag">{{ r.botCount }} 人机</b>
                     {{ r.host }} 开房 · {{ r.attacker ? '进攻者 ' + r.attacker : '进攻席空缺' }}
                   </span>
                   <span v-else class="party-members">{{ r.members.join('、') || '（大家正在进入游戏）' }}</span>
                 </span>
-                <button class="btn join-btn" :class="{ live: r.status === 'playing' }" :disabled="!canJoin(r)" @click="joinRoom(r)">
+                <button class="btn join-btn" :class="{ live: r.status === 'playing' }" :disabled="busy || !account || !canJoin(r)" @click="joinRoom(r)">
                   {{ joinText(r) }}
                 </button>
               </li>
@@ -557,10 +788,10 @@ onBeforeUnmount(() => lobbyConn?.close())
           <template v-else>
             <div class="room-head">
               <div class="room-title">
-                <span class="room-label">{{ myRoom.siege ? `水晶攻防 · ${myRoom.maxPlayers - 1} 守 1 攻` : '房间' }}</span>
+                <span class="room-label">{{ myRoom.siege ? `水晶攻防 · ${myRoom.maxPlayers - 1} 守 1 攻` : myRoom.expedition ? '星火远征' : '房间' }}</span>
                 <strong class="room-name">{{ myRoom.name }}</strong>
               </div>
-              <button class="btn btn-ghost leave-btn" @click="leaveRoom">
+              <button class="btn btn-ghost leave-btn" :disabled="roomBusy" @click="leaveRoom">
                 <AppIcon name="arrow-left" :size="14" />
                 离开
               </button>
@@ -570,6 +801,7 @@ onBeforeUnmount(() => lobbyConn?.close())
               {{ roomError }}
             </p>
 
+            <RoomInvite v-if="emptySlots" :key="myRoom.id" :room="myRoom" />
             <h2 id="member-title">
               成员 {{ myRoom.members.length }}/{{ myRoom.maxPlayers }}
               <small v-if="!myRoom.arena && !myRoom.siege && emptySlots" class="room-capacity">
@@ -667,6 +899,16 @@ onBeforeUnmount(() => lobbyConn?.close())
         </section>
 
         <section class="card panel" :aria-labelledby="siegeMode ? 'siege-title' : 'role-title'">
+          <div v-if="siegeMode && !myRoom" class="tide-options">
+            <button class="practice" @click="lesson=true">初渡教学</button>
+            <label v-if="supportsBots" class="tide-switch">
+              <input v-model="tidesEnabled" type="checkbox" />
+              <span><b>{{ tidesEnabled ? '潮印速战' : '标准人机' }}</b> · 限单人
+                <small v-if="tidesEnabled">三选一 · 残血爆发 · 单守补给</small>
+                <small v-else>原版节奏，无选牌和额外加成</small>
+              </span>
+            </label>
+          </div>
           <SiegeBriefing
             v-if="siegeMode" :map="battlefield" :attacking="attacking"
             :locked="!!myRoom && !isHost" @choose="chooseMap"
@@ -686,7 +928,7 @@ onBeforeUnmount(() => lobbyConn?.close())
               @click="pickRole(r.id)"
             >
               <span class="role-icon">
-                <SiegeIcon v-if="siegeMode" :kind="r.id" style="width:50px"/>
+                <SiegeIcon v-if="siegeMode && myRoom" :kind="r.id" style="width:50px"/>
                 <AvatarImage v-else :role="r.id" :size="50" />
                 <span v-if="!ownsRole(account, r.id)" class="lock"><AppIcon name="lock" :size="11" /></span>
               </span>
@@ -712,7 +954,7 @@ onBeforeUnmount(() => lobbyConn?.close())
 
           <p v-if="profile.mode==='campaign'" class="hint">过关赚星砂，强化主手和防具。同槽装备共享等级，回营可免费切换。单人挑战每局可免费原地复活一次。</p>
           <div v-if="!siegeMode" class="preview" :style="{ '--glow': previewRing }">
-            <AvatarImage :key="feedback.reduced ? 'still' : 'animated'" :role="profile.role" :size="112" :animated="!feedback.reduced" />
+            <AvatarImage :key="lightEffects() ? 'still' : 'animated'" :role="profile.role" :size="112" :animated="!lightEffects()" />
             <div class="preview-info">
               <strong>{{ selectedRole.name }}</strong>
               <span>{{ previewModeText }}</span>
@@ -720,14 +962,20 @@ onBeforeUnmount(() => lobbyConn?.close())
           </div>
           </template>
         </section>
-        <footer class="lobby-actions">
-          <button class="btn btn-primary start" :disabled="startDisabled" @click="onStart">
+        <footer class="lobby-actions" :class="{ quick: !myRoom && supportsBots }">
+          <button v-if="!myRoom && supportsBots" class="btn btn-primary" :disabled="startDisabled"
+            title="沿用所选地图与阵营，其余席位全部设为人机" @click="quickSiege"><AppIcon name="play" :size="14"/>人机速战 · {{ createAsAttacker ? '进攻' : '防守' }}</button>
+          <button class="btn start" :class="!myRoom && supportsBots ? 'btn-ghost' : 'btn-primary'" :disabled="startDisabled" @click="onStart">
             <AppIcon :name="profile.mode !== 'team' && !myRoom ? 'plus' : 'play'" :size="16" />
-            {{ startText }}
+            {{ roomBusy ? '连接房间中…' : startText }}
           </button>
         </footer>
       </div>
 
+      <SiegeLesson v-if="lesson && !myRoom" @close="lesson=false"/>
+      <JourneyDialog v-if="journalOpen && account?.journey" :journey="account.journey"
+        :gold="account.gold" :diamonds="account.diamonds" :pending="goalPending" :result="goalResult"
+        @claim="claimGoals" @close="journalOpen = false" />
       <ShopDialog
         v-if="shopOpen && account"
         v-model:tab="shopTab"
@@ -741,6 +989,7 @@ onBeforeUnmount(() => lobbyConn?.close())
         v-if="bagOpen && account"
         :account="account"
         :message="shopMessage"
+        :busy="shopBusy"
         @set-loadout="setLoadout"
         @equip-relic="equipRelic"
         @open-shop="openShop"
@@ -751,6 +1000,37 @@ onBeforeUnmount(() => lobbyConn?.close())
 </template>
 
 <style scoped>
+.tide-options { display:flex; margin-bottom:12px; align-items:stretch; gap:8px; flex-wrap:wrap }
+.practice { padding:8px; border-radius:9px; font-size:13px; color:#ffe2a1; background:#403448; border:1px solid #987451; cursor:pointer }
+.practice:hover { border-color:currentColor }
+.tide-switch { flex:1 1 175px; display:flex; align-items:center; gap:10px; padding:9px 12px; background:#112a3a; border:1px solid #58a69c60; border-radius:9px; cursor:pointer; font-size:13px }
+.tide-switch b { color:#ffda90 }
+.tide-switch small { display:block; color:#afdcdb; line-height:1.6 }
+.tide-switch input { flex:none; width:18px; height:18px; accent-color:#61dbc4 }
+.expedition {
+  display:flex; align-items:center; gap:12px; margin-top:14px; padding:12px;
+  background:#10233b; border:1px solid var(--border); color:var(--text-muted); border-radius:10px; cursor:pointer;
+}
+.expedition.enabled { color:#ffd589; border-color:#ce9a55; background:linear-gradient(110deg,#483129,#182741) }
+.expedition span { flex:1; font-size:14px }
+.expedition small { display:block; font-size:12px; line-height:1.55; margin-top:4px; color:#b9cee3 }
+.expedition input { width:20px; height:20px; accent-color:var(--accent) }
+.rally,.daily-link { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; text-align:left }
+.rally div,.rally > span,.rally > strong { flex:1 1 180px; min-width:0; overflow-wrap:anywhere }
+.rally strong { color:var(--accent) }
+.rally small { display:block; margin-top:4px; color:var(--text-muted) }
+.rally .btn,.lobby-actions.quick .btn { padding:10px 14px; min-width:0; font-size:14px; letter-spacing:0 }
+.daily-link {
+  cursor:pointer; color:#ffdc93; font:14px var(--font); border:1px solid #7eaeab66; border-radius:12px;
+  background:linear-gradient(110deg,#173d45fa,#11243dfa 70%);
+}
+.daily-link:hover,.daily-link:focus-visible { border-color:#ffe0a2 }
+.daily-link span { color:#b8d4df; font-size:12px }
+.daily-link strong { color:#90f9d3; margin-left:auto }
+.lobby-actions.quick { gap:10px; flex-wrap:wrap }
+.lobby-actions.quick .btn { flex:1 1 120px }
+.lobby-actions.quick .btn-ghost { background:#112540; color:#97f8dc; border-color:#468884 }
+@media(max-width:420px) { .daily-link span { order:3; width:100% } }
 .lobby-page {
   position: relative;
   height: 100%;
@@ -823,11 +1103,14 @@ onBeforeUnmount(() => lobbyConn?.close())
 
 .shop-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px;
 }
 
+.journal-link.claimable { color:var(--accent); background:#68481f55 }
+.journal-link span { display:grid; place-items:center; width:17px; height:17px; border-radius:50%; font:700 11px var(--mono); color:#341c04; background:var(--accent) }
 .bar-btn {
   display: inline-flex;
   align-items: center;
@@ -903,6 +1186,7 @@ onBeforeUnmount(() => lobbyConn?.close())
 
 .sizes { display:grid; grid-template-columns:1fr 1fr; gap:10px }
 .siege-options { display:grid; margin-top:20px; gap:18px }
+.side-tip { font-size:13px; line-height:1.65; margin:12px 0; color:#ffd994; text-wrap:pretty }
 .sizes .chosen { color:var(--accent); border-color:currentColor; background:#ffcb6614 }
 .sides .btn[aria-pressed=true] {
   color: #78eed9;

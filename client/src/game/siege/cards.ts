@@ -1,5 +1,7 @@
 import type { CardKind, Point, SiegeCard, SiegeConfig, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
 import { renderHero } from '../heroes'
+import { boundsOf, core } from './camera'
+export { boundsOf, core }
 
 export const monsters: CardKind[] = ['imp','wolf','moth','ram','brute','witch','drake','wisp']
 export const buildings: CardKind[] = ['bolt','frost','flare','wall','spring','bloom']
@@ -85,11 +87,9 @@ export function region(kind: string, frame = 0) {
 }
 
 export const distance = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.y-b.y)
-export const core = { x:800, y:500 }
 export const flying = (kind:string) => ['moth','drake','wisp'].includes(kind)
 export const onTerrain = (p:Point, init:SiegeInit) => init.zones?.some(z=>
   p.x>=z.x && p.x<=z.x+z.w && p.y>=z.y && p.y<=z.y+z.h)
-export const boundsOf = (init:SiegeInit) => init.bounds ?? {x:0,y:0,w:1600,h:1000}
 export const gateRadius=110
 export const gateIndex = (p:Point,init:SiegeInit) => init.gates?.findIndex(g=>distance(p,g)<=gateRadius) ?? -1
 export function price(kind:CardKind,p:Point|undefined,init:SiegeInit) {

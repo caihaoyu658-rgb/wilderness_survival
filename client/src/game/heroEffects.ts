@@ -1,9 +1,68 @@
 import type Phaser from 'phaser'
-import type { ServerMessage } from '../../../shared/protocol'
+import type { Role, ServerMessage } from '../../../shared/protocol'
 
 type Strike = Extract<ServerMessage, { type: 'strikePath' }>
 type Point = { x: number; y: number }
 const tau = Math.PI * 2
+
+/** 出手印记固定在武器附近；不延长弹道、挥砍范围或技能预警。 */
+export function drawSignature(scene: Phaser.Scene, role: Role, origin: Point, angle: number, color: number) {
+  const g = scene.add.graphics().setPosition(origin.x, origin.y).setDepth(9).setRotation(angle)
+  const ink = 0xfff9df
+  g.fillStyle(color, .84).lineStyle(2, color, .94)
+  switch (role) {
+    case 'tank':
+      for (const x of [13, 20]) g.beginPath().arc(x, 0, 16, -.95, .95).strokePath()
+      break
+    case 'assassin':
+      for (const y of [-8, 0, 8]) g.fillTriangle(12, y - 2, 40, y - 9, 14, y + 2)
+      break
+    case 'berserker':
+      for (const sign of [-1, 1]) g.fillTriangle(15, 15 * sign, 35, 0, 24, 2 * sign)
+      break
+    case 'smith':
+      for (const s of [-1, 1]) g.strokePoints([
+        {x:10,y:0},{x:23,y:10*s},{x:21,y:4*s},{x:38,y:9*s},
+      ])
+      break
+    case 'paladin':
+      g.fillRect(22, -13, 5, 26).fillRect(16, -2, 18, 4)
+      g.lineStyle(1, ink, .8).strokeCircle(24, 0, 12)
+      break
+    case 'lancer':
+      g.fillTriangle(10, -4, 49, 0, 10, 4).fillStyle(ink).fillTriangle(9, -1, 47, 0, 9, 1)
+      break
+    case 'mage':
+      g.strokeCircle(22, 0, 14).lineStyle(1, ink, .83)
+      for (const s of [-1, 1]) g.strokeTriangle(22 + s * 13, 0, 22 - s * 6, 11, 22 - s * 6, -11)
+      break
+    case 'druid':
+      for (let i = 0; i < 5; i++) {
+        const a = i * tau / 5
+        g.fillEllipse(22 + 11 * Math.cos(a), 11 * Math.sin(a), 5, 7, 8)
+      }
+      break
+    case 'fox':
+      for (const s of [-1, 1]) g.fillCircle(20, s * 9, 4).fillTriangle(16, s * 9, 24, s * 9, 9, s * 18)
+      break
+    case 'sol':
+      g.strokeCircle(23, 0, 9)
+      for (const s of [-1, 1]) {
+        g.fillTriangle(21, s * 7, 30, s * 6, 9, s * 22)
+        g.fillTriangle(16, s * 4, 20, s * 8, 4, s * 12)
+      }
+      break
+    case 'gunner':
+      g.fillCircle(27, 0, 10).lineStyle(3, ink, .6).strokeCircle(27, 0, 14)
+      break
+    case 'sniper':
+      g.strokeCircle(26, 0, 9).lineBetween(16, 0, 47, 0).lineBetween(26, -14, 26, 14)
+      break
+    case 'shooter':
+      for (const s of [-1, 1]) g.lineBetween(14, 12 * s, 26, 0).lineBetween(23, 10 * s, 34, 0)
+  }
+  scene.tweens.add({ targets:g, alpha:0, scale:1.24, duration:205, ease:'Quad.easeOut', onComplete:()=>g.destroy() })
+}
 
 function glint(g: Phaser.GameObjects.Graphics, { x, y }: Point, size: number, color: number) {
   g.fillStyle(color, .24).fillCircle(x, y, size * .8)

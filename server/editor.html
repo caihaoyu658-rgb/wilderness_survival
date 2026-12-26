@@ -52,6 +52,20 @@ button:disabled{pointer-events:none;opacity:.45}
 #feedback.good{color:var(--mint)}
 .note{margin-top:18px;font-size:13px;color:var(--sub)}
 @media(max-width:700px){main{padding:25px 0;width:94%}header{margin-bottom:18px}h1{font-size:21px}nav{gap:2px}button,footer button{padding:7px 10px}aside,article{padding:15px}.layout{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--line)}#list{display:flex;overflow:auto}#list button{flex:none}#fields{gap:12px}#apply{padding-inline:12px}}
+#operations { border:1px solid var(--line); background:#101f2eee; padding:15px 18px; border-radius:14px; margin-bottom:20px }
+#operations summary { cursor:pointer; font-weight:bold; color:var(--mint) }
+#operations summary span { margin-left:14px; color:#b1c3d6; font-size:13px; font-weight:normal }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:10px; margin:18px 0 }
+.kpis div { background:#172c3f; border:1px solid var(--line); padding:12px; border-radius:10px }
+.kpis b { display:block; color:var(--mint); font:600 24px/1.4 Consolas,monospace }
+.kpis div:first-child b { color:var(--gold) }
+.report { overflow-x:auto; margin-bottom:12px }
+.report table { border-collapse:collapse; width:100%; font-size:13px; white-space:nowrap; text-align:right; font-variant-numeric:tabular-nums }
+.report td,.report th { padding:9px; border-bottom:1px solid var(--line) }
+.report th { color:var(--sub) }
+.report tr > :first-child { text-align:left }
+.report tbody tr:first-child { color:var(--gold) }
+#operations small { display:block; line-height:1.8 }
 </style>
 <main>
 <header>
@@ -61,6 +75,18 @@ button:disabled{pointer-events:none;opacity:.45}
   </div>
   <div id="status">正在连接…</div>
 </header>
+<details id="operations" hidden>
+  <summary>运营概览 · 最近七天<span id="brief"></span></summary>
+  <div id="kpis" class="kpis"></div>
+  <div class="report">
+    <table aria-label="每日游戏运营数据">
+      <thead><tr><th>服务器日期</th><th>新注册</th><th>参战账号</th><th>二次结算人数</th><th>通关人次</th><th>竞技人次</th><th>攻防人次</th><th>领奖人数</th><th>次日参战率</th><th>首战有效完赛</th><th>攻防开战人次</th><th>中途离开</th><th>完赛后再开人数</th><th>纯真人攻方胜</th><th>单人胜</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </div>
+  <small>参战按进入战场或产生战斗事件的账号去重。二次结算指当天累计通关或正常完赛至少两次，连续过关也计入，并非主动再开局。领奖按任务与成就去重，不含首通奖励。首战为 RC5 首次记录的攻防开战，分子仅含该局在当天有效完赛者。攻防再开：当日有效完赛后又开战的去重人数 / 当日有效完赛人数。中途离开含主动退出及掉线；纯真人按正常结束的对局数，单人按本人有效完赛数。改版前未采集的字段为 0。</small>
+  <small>次日参战率 = 当天新注册、次日参战的人数 ÷ 当天新注册人数。昨日数据仍在累计，今日和无新增日期显示「—」。不追溯升级前的活动。</small>
+</details>
 <nav><button data-group="roles">英雄属性</button><button data-group="monsters">怪物属性</button><button data-group="siege">水晶攻防</button><button data-group="players">玩家资产</button></nav>
 <div class="layout">
   <aside><input type="search" id="search" placeholder="按名称查找" aria-label="按名称查找"><div id="list"></div></aside>
@@ -79,6 +105,35 @@ button:disabled{pointer-events:none;opacity:.45}
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
+function updateOperations(report) {
+  $('operations').hidden = !report?.days?.length
+  if ($('operations').hidden) return
+  const today = report.days[0]
+  $('brief').textContent = '今日参战 ' + today.active + ' 人 · 新增 ' + today.newUsers + ' 人'
+  const metrics = [['累计账号',report.accounts],['今日新增',today.newUsers],['今日参战',today.active],
+    ['二次结算',today.repeat],['今日领奖',today.claimants]]
+  $('kpis').replaceChildren(...metrics.map(([label, number]) => {
+    const box = document.createElement('div')
+    const title = document.createElement('small')
+    const total = document.createElement('b')
+    title.textContent = label
+    total.textContent = number.toLocaleString()
+    box.append(title, total)
+    return box
+  }))
+  $('history').replaceChildren(...report.days.map((d,i) => {
+    const tr = document.createElement('tr')
+    const rate = d.newUsers && d.nextDay != null ?
+      (100*d.nextDay/d.newUsers).toFixed(1) + '% (' + d.nextDay + '/' + d.newUsers + ')' + (i===1 ? ' *' : '') : '—'
+    for (const value of [d.date,d.newUsers,d.active,d.repeat,d.clears,d.arena,d.siege,d.claimants,rate,
+      d.siegeFirstDone+' / '+d.siegeFirst,d.siegeStarts,d.siegeDrops,d.siegeAgain+' / '+d.siegeUsers,d.duelAttackWin+' / '+d.duelDone,d.soloWin+' / '+d.soloDone]) {
+      const cell = document.createElement('td')
+      cell.textContent = value
+      tr.append(cell)
+    }
+    return tr
+  }))
+}
 let ws, rows = [], group = 'roles', selected, old, dirty = false, pending = false, readable = true
 const tabs = document.querySelectorAll('nav button')
 function feedback(message, ok = false) {
@@ -227,6 +282,7 @@ function connect() {
     $('status').textContent = '●　已连接主机'
     $('status').className = 'live'
     readable = msg.readable
+    updateOperations(msg.operations)
     rows = []
     for (const field of msg.fields) {
       let row = rows.find(r => r.group === field.group && r.id === field.id)

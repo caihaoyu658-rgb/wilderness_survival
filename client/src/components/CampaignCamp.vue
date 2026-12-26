@@ -114,16 +114,23 @@ function depart() {
         <div>
           <small>第 {{ state.level }} 关 · {{ state.levelName }} 已完成</small>
           <h2>远征营地</h2>
-          <div class="loot" aria-label="本关奖励">
+          <div v-if="run.earnedClear === false" class="loot">
+            <span>本关未获得过关奖励。请实际参战，并在过关时保持在线。</span>
+          </div>
+          <div v-else-if="run.rewardPending" class="loot" role="status">
+            <span>存档待确认，奖励将在保存成功后到账。</span>
+          </div>
+          <div v-else class="loot" aria-label="本关奖励">
             <span>金币 +{{ state.gold }}</span>
             <span v-if="state.diamonds">钻石 +{{ state.diamonds }}</span>
             <span>星砂 +{{ state.shards }}</span>
-            <span v-for="(drop,i) in run.loot" :key="i">✦ {{ drop }}</span>
+            <span v-for="(drop,i) in run.loot" :key="i" :class="{ legendary: drop.startsWith('传说 · ') }">✦ {{ drop }}</span>
           </div>
         </div>
         <div class="wallet"><AppIcon name="sparkle" :size="17" /> {{ run.shards }} 星砂</div>
       </header>
       <div class="body">
+        <slot name="recap" />
         <div class="stats">
           <span v-for="s in stats" :key="s.key">{{ s.label }} <b>{{ run[s.key] }}{{ s.unit }}</b></span>
         </div>
@@ -214,6 +221,7 @@ h2 { font-size:25px; margin:2px 0; letter-spacing:2px }
 small,.guide,footer span { font-size:12px; color:#bccbe4 }
 .loot { font-size:13px; font-weight:700; color:#ffd47b; flex-wrap:wrap; gap:6px }
 .loot span:last-child,.wallet,.guide b,.ready,.delta b,.worn { color:#8efbe4 }
+.loot span.legendary { color:#ffdf89; text-shadow:0 0 10px #ffac4099 }
 .wallet { padding:8px 12px; background:#0a1938e8; border:1px solid #53b9b5; border-radius:10px; font-weight:700; white-space:nowrap }
 .body { overflow:auto; padding:12px 20px 16px; overscroll-behavior:contain; touch-action:pan-y }
 .stats { justify-content:space-around; gap:4px; color:#b1c7e5; font-size:13px; margin-bottom:12px; text-align:center }

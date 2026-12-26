@@ -1,5 +1,6 @@
-// Node 22+，只使用本机临时存档和配置。可用 ARENA_TEST_EXE 指定已编译的服务端。
+// Node 22+，只使用本机临时存档和配置。可用 FIXTURE_TEST_EXE 指定已编译的位置夹具版本。
 import assert from 'node:assert/strict'
+import { serverReady } from './test-server-ready.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const exe = process.env.ARENA_TEST_EXE ?? ('server/build/wilderness-server' + (process.platform === 'win32' ? '.exe' : ''))
+const exe = process.env.FIXTURE_TEST_EXE ?? ('server/build/wilderness-fixtures' + (process.platform === 'win32' ? '.exe' : ''))
 const config = JSON.parse(readFileSync('shared/game-config.json', 'utf8'))
 Object.assign(config.rewards, { startingGold: 8000, startingDiamonds: 500 })
 // 第一波固定为不移动的靶子，确保能区分普攻、远征第三击和主动技能。
@@ -22,7 +23,7 @@ const file = join(dir, 'config.json')
 writeFileSync(file, JSON.stringify(config))
 const port = String(35000 + Math.floor(Math.random() * 10000))
 const server = spawn(exe, ['--config', file, '--data', join(dir, 'accounts.json')], {
-  env: { ...process.env, PORT: port, EDITOR_PORT: '0' }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'],
+  env: { ...process.env, PORT: port, EDITOR_PORT: '0', WS_LOOPBACK_ONLY:'1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
 })
 const sockets = []
 const right = { dirX: 1, dirY: 0 }
@@ -32,7 +33,7 @@ async function player(username, role, relic, skills, team) {
   sockets.push(ws)
   const messages = []
   ws.onmessage = e => messages.push(JSON.parse(e.data))
-  await once(ws, 'open')
+  await once(ws, 'open', { signal: AbortSignal.timeout(5000) })
   const send = (type, fields) => ws.send(JSON.stringify({ type, ...fields }))
   async function take(type, check = () => true) {
     for (let i = 0; i < 300; i++) {
@@ -153,7 +154,7 @@ async function teams() {
 }
 
 try {
-  await delay(500)
+  await serverReady(server, port)
   assert.equal(server.exitCode, null)
   await Promise.all([hero('fox', 'plume'), hero('smith', 'spark'), hero('sol', 'nectar'), harvest(), teams()])
   console.log('三名英雄的远征被动、四件装备、连锁和贯穿、友军保护与清弹通过')

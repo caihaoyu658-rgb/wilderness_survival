@@ -39,7 +39,7 @@ async function start() {
   const file = join(dir, 'config.json')
   writeFileSync(file, JSON.stringify(config))
   server = spawn(exe, ['--config', file, '--data', join(dir, 'accounts.json')], {
-    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0' }, windowsHide: true,
+    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0', WS_LOOPBACK_ONLY: '1' }, windowsHide: true,
   })
   let log = ''
   server.stdout.on('data', chunk => { log += chunk })
@@ -164,7 +164,28 @@ async function match(map, size) {
   for (const p of people) {
     const last = await p.game.take('siege', m => m.phase === 'finished', core.durationMs + 2000)
     assert.equal(last.winner, map === 1 ? 'defend' : 'attack')
+    assert.equal(last.participated, true)
     assert.equal(last.hp, map === 1 ? core.maxHp : 0)
+    const { sources, loss, restored, prevented } = last.turns
+    assert.equal(sources.reduce((sum, item) => sum + item.amount, 0), loss)
+    assert.equal(core.maxHp - loss + restored, last.hp)
+    if (map === 1) {
+      assert.equal(restored, witch.skillPower)
+      assert.deepEqual(sources, [{ kind: 'witch', skill: true, amount: witch.skillPower }])
+      assert.equal(last.coreHit, undefined)
+    } else {
+      assert.equal(last.coreHit.kind, 'ram')
+      assert.equal(last.coreHit.skill, false)
+      assert.ok(last.coreHit.amount > 0 && last.coreHit.amount <= core.maxHp)
+      assert.equal(prevented, 0, '溢出伤害不算作减免')
+    }
+    const journal = await connect()
+    journal.send('auth', { token: p.token })
+    const { goals } = (await journal.take('account')).account.journey
+    const side = p === attacker ? 'attack' : 'defend'
+    assert.equal(goals.find(g => g.id === 'crystal').progress, side === last.winner ? 1 : 0)
+    assert.equal(goals.find(g => g.id === 'patrol').progress, 1)
+    journal.close()
     if (map === 2) assert.ok(last.effects.some(e =>
       e.kind === 'attack' && e.id === beetleId && e.tx === 800 && e.ty === 500))
     p.game.close()
@@ -224,9 +245,11 @@ async function courtyard(a, d, first, init) {
   a.send('siegeSkill', { id: summoned.units.find(u => u.kind === 'witch').id })
   const hit = await d.take('siege', m => m.hp < core.maxHp)
   assert.equal(hit.hp, core.maxHp - witch.skillPower)
+  assert.deepEqual(hit.coreHit, {seq:1, kind:'witch', skill:true, amount:witch.skillPower, side:'west', prevented:0})
   assert.ok(hit.regenMs > 0)
   const heal = () => d.take('siege', m => m.effects.some(e => e.kind === 'heal' && e.id === 'core'))
   const one = await heal(), two = await heal()
+  assert.deepEqual(one.coreHit, hit.coreHit, '同一击跨快照不能重发新序号')
   assert.equal(one.hp, hit.hp + core.regenAmount)
   assert.equal(two.hp, one.hp + core.regenAmount)
   // 服务器每 100 ms 推一帧，受到攻击的时刻可能落在两帧之间。

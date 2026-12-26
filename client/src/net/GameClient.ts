@@ -2,6 +2,7 @@ import type {
   AccountState,
   ClientMessage,
   GameMode,
+  GoalResult,
   Role,
   RoomInfo,
   ServerMessage,
@@ -12,6 +13,7 @@ import type {
 } from '../../../shared/protocol'
 
 import { reactive } from 'vue'
+import { SceneInbox } from './SceneInbox'
 import { ROLE_STATS } from '../../../shared/rules'
 
 // 大厅使用响应式视图，场景直接读取同一组底层数值。
@@ -35,6 +37,10 @@ export interface JoinOptions {
   team?: TeamChoice
   /** 闯关模式：要进入的房间 id（已经开始的），不填表示新建一个房间直接开始 */
   party?: string
+  /** 只尝试恢复原房间里的本账号，禁止自动创建或加入其他局。 */
+  resume?: boolean
+  resumeKey?: string
+  actionEpoch?: boolean
 }
 
 /** 大厅显示的实时信息 */
@@ -43,6 +49,7 @@ export interface LobbyInfo {
   rooms: RoomInfo[]
   supportsSiege: boolean
   supportsSiegeBots: boolean
+  supportsExpedition: boolean
 }
 
 /** 服务端拒绝加入（如未解锁英雄），message 为可直接展示给玩家的原因 */
@@ -60,49 +67,59 @@ export function serverUrl(): string {
  * 避免 Phaser 场景尚未创建时丢失 playerJoined 等消息。
  */
 export class GameClient {
-  onClose: (() => void) | null = null
+  onClose: ((code: number) => void) | null = null
 
-  private handler: MessageHandler | null = null
-  private queue: ServerMessage[] = []
+  private inbox = new SceneInbox<ServerMessage>()
   private closedByUser = false
 
   private constructor(private ws: WebSocket) {}
 
-  static connect(join: JoinOptions, url = serverUrl()): Promise<{ client: GameClient; welcome: WelcomeMessage }> {
+  static connect(join: JoinOptions, url = serverUrl(), signal?: AbortSignal): Promise<{ client: GameClient; welcome: WelcomeMessage }> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason)
       const ws = new WebSocket(url)
       const client = new GameClient(ws)
       let settled = false
+      const abort = () => fail(new Error('连接已取消'))
+      const timer = setTimeout(() => fail(new Error('连接超时')), join.resume ? 4000 : 9000)
+      signal?.addEventListener('abort', abort, { once: true })
+      function finish() {
+        settled = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+      function fail(error: Error) {
+        if (settled) return
+        finish()
+        client.close()
+        reject(error)
+      }
 
       ws.onopen = () => client.send({ type: 'join', ...join })
 
       ws.onmessage = (ev) => {
         const msg = parseMessage(ev.data as string)
         if (settled) {
-          client.dispatch(msg)
+          if (ws.readyState === WebSocket.OPEN && !client.inbox.push(msg, (ev.data as string).length)) {
+            ws.close(4002, 'scene backlog')
+          }
         } else if (msg.type === 'welcome') {
-          settled = true
+          finish()
           resolve({ client, welcome: msg })
         } else if (msg.type === 'joinFailed') {
-          settled = true
-          client.close()
-          reject(new JoinRejectedError(msg.reason))
+          fail(new JoinRejectedError(msg.reason))
         }
       }
 
-      ws.onclose = () => {
-        if (!settled) reject(new Error('无法连接服务器'))
-        else if (!client.closedByUser) client.onClose?.()
+      ws.onclose = (event) => {
+        if (!settled) fail(new Error('无法连接服务器'))
+        else if (!client.closedByUser) client.onClose?.(event.code)
       }
     })
   }
 
   setHandler(handler: MessageHandler | null) {
-    this.handler = handler
-    if (handler) {
-      this.queue.forEach(handler)
-      this.queue = []
-    }
+    this.inbox.setHandler(handler)
   }
 
   send(msg: ClientMessage) {
@@ -111,12 +128,9 @@ export class GameClient {
 
   close() {
     this.closedByUser = true
+    this.onClose = null
+    this.inbox.close()
     this.ws.close()
-  }
-
-  private dispatch(msg: ServerMessage) {
-    if (this.handler) this.handler(msg)
-    else this.queue.push(msg)
   }
 }
 
@@ -133,6 +147,7 @@ export interface LobbyHandlers {
   onAuthFailed: (reason: string) => void
   /** 购买、设置出战栏的结果 */
   onShopResult: (ok: boolean, reason?: string) => void
+  onGoalResult: (result: GoalResult) => void
   /** 自己所在的等待中房间有变化；null 表示不在房间里了（断线、被请出） */
   onRoom: (room: WaitingRoom | null) => void
   /** 房间开始了，该进入游戏了 */
@@ -174,6 +189,9 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
         case 'shopResult':
           handlers.onShopResult(msg.ok, msg.reason)
           break
+        case 'goalResult':
+          handlers.onGoalResult(msg)
+          break
         case 'lobby':
           handlers.onStatus('online')
           handlers.onLobby({
@@ -181,6 +199,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
             rooms: msg.rooms,
             supportsSiege: !!msg.supportsSiege,
             supportsSiegeBots: !!msg.supportsSiegeBots,
+            supportsExpedition: !!msg.supportsExpedition,
           })
           break
         case 'room':

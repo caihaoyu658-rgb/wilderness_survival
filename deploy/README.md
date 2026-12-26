@@ -1,5 +1,7 @@
 # 部署到线上服务器
 
+本说明用于技术部署，不是对公网开放的授权。建议先在访问受限的独立环境中部署，确认发行资质、实名与防沉迷、隐私要求、HTTPS 和恢复演练后再决定是否开放注册。下面的 HTTP 地址仅用于连通性验证，不要通过明文连接提交账号密码。
+
 把游戏放到一台 Linux 云服务器（Ubuntu 22.04 / 24.04）上，玩家用浏览器访问 `http://服务器IP` 或你的域名就能玩。
 
 ```
@@ -10,7 +12,8 @@
 | 文件 | 作用 |
 |---|---|
 | `pack.ps1` | 在本机运行：打包前端，压缩成 `wilderness-deploy.tar.gz` |
-| `install.sh` | 在服务器运行：安装 g++ 和 Nginx、编译服务端、复制文件、启动服务。首次安装和之后每次更新都用它 |
+| `install.sh` | 在服务器运行：安装 g++、SQLite 开发包、Python 和 Nginx，编译服务端、复制文件、启动服务 |
+| `backup.py`、`wilderness-backup.*` | 制作、验证和轮换 SQLite 快照，恢复只写新文件 |
 | `nginx.conf` | Nginx 站点配置：提供网页，转发 WebSocket |
 | `wilderness.service` | systemd 服务：开机自启、崩溃自动重启 |
 
@@ -28,11 +31,13 @@ powershell -ExecutionPolicy Bypass -File deploy\pack.ps1
 scp deploy\wilderness-deploy.tar.gz ubuntu@服务器IP:~/
 ```
 
-**3. 在服务器上安装**（SSH 登录后）
+**3. 在服务器上安装**（SSH 登录后，先用独立测试机演练；脚本会配置 Nginx 默认站点）
 
 ```bash
-rm -rf ~/wilderness-pkg && mkdir ~/wilderness-pkg && tar -xzf ~/wilderness-deploy.tar.gz -C ~/wilderness-pkg
-sudo bash ~/wilderness-pkg/deploy/install.sh
+pkg=$(mktemp -d "$HOME/wilderness-pkg.XXXXXXXX")
+tar -xzf ~/wilderness-deploy.tar.gz -C "$pkg"
+bash "$pkg/deploy/install.sh" --check
+sudo bash "$pkg/deploy/install.sh"
 ```
 
 **4. 开放端口**：在云服务器控制台的「防火墙」里放行 TCP 80 和 443。**不要**放行 3000，服务端只应该经过 Nginx 访问。
@@ -47,7 +52,7 @@ sudo bash ~/wilderness-pkg/deploy/install.sh
 2. 在服务器上：
 
 ```bash
-sudo bash ~/wilderness-pkg/deploy/install.sh 你的域名
+sudo bash "$pkg/deploy/install.sh" 你的域名
 sudo apt install -y certbot python3-certbot-nginx
 sudo certbot --nginx -d 你的域名
 ```
@@ -56,9 +61,38 @@ certbot 会自动申请免费证书、改好 Nginx 配置，并定时续期。�
 
 ## 更新代码
 
+### 从旧的 JSON 版本升级（只做一次）
+
+新版将一个账号的版本化数据保存在 SQLite 的一行中。单进程更新，交易和登录立即提交，战斗奖励合并写入。不要同时启动两个游戏进程使用同一份数据库。检测到只有 `accounts.json` 没有 `accounts.sqlite3` 时，安装脚本会在新程序编译好后停止，不替换旧程序；游戏进程也不会当空档启动。
+
+迁移前先公告停机，确认无人在线，将旧程序、存档和 `balance.json`（如有）备份到服务器以外。下面的 `$pkg` 是前面解压出的目录，确认新程序已编译。每一步都必须成功才继续：
+
+```bash
+sudo systemctl stop wilderness
+sudo install -m 755 "$pkg/server/build/wilderness-server" /opt/wilderness/bin/wilderness-migrate
+sudo -u wilderness /opt/wilderness/bin/wilderness-migrate \
+  --config /opt/wilderness/shared/game-config.json \
+  --import-json /opt/wilderness/data/accounts.json \
+  --data /opt/wilderness/data/accounts.sqlite3
+# 核对导入的账号总数后，再运行更新脚本
+sudo bash "$pkg/deploy/install.sh"
+```
+
+迁移不会启动网络服务，不会改写旧 JSON，也不会覆盖目标库。迁移失败时应保留源数据，检查报错和目标文件，未核实前不要继续安装。原 JSON 是迁移时的静态副本，之后不再同步。新版本有实际交易后不能直接切回旧 JSON。
+
+### 常规版本更新
+
+RC4 需同时更新网页和服务端才能体验「借来的黎明」。渡灯使用现有移动和召唤消息，附加状态由服务端下发；旧网页看不到渡灯预告。请提醒仍停留在旧页面的玩家刷新。四封来信是浏览器本地收藏，不在服务器备份内。本次无需改库。
+
+RC3 在原 SQLite 账号记录里增加任务、成就和活动统计。旧库不必重新导入，旧账号的注册日期与历史进度不补算。升级前先验证备份，回退时不要让旧版程序直接写入新版存档，否则可能丢失领取记录。确认服务端时区后再开放登录，任务刷新和运营统计都使用服务器本地日期。
+
 重复首次部署的 1～3 步（不带域名参数）。账号存档和 Nginx 配置（包括 HTTPS）不会被覆盖。
 
 更新会重启服务端，正在进行的对局和房间会断开，最好挑没人玩的时候。
+
+- 新版服务配置只在 127.0.0.1 监听游戏端口，关闭主机编辑器。正常收到 SIGTERM 或 SIGINT 时，主循环会尝试写入尚未保存的账号改动。强制终止、断电和磁盘故障仍可能丢失数据。
+- 更新前备份账号和站点配置。安装脚本先暂存新版，再把换下的程序、网页、共享配置和服务单元放进日志所示的 `/opt/wilderness/release.*` 目录；这不是自动回滚，也不包含账号。安装失败需停止服务并从同一次备份恢复匹配版本，再重新加载服务单元。验证后定期归档旧版本，避免占满磁盘。
+- 旧站点保留自己的 Nginx 配置。对照模板手动合并握手频率限制和首页重新验证规则，保留已有 HTTPS 配置，先跑 `nginx -t`。单独执行 `bash deploy/install.sh --check` 只检查安装包，不会安装、启动服务或验证运行环境。
 
 ## 日常运维
 
@@ -69,15 +103,42 @@ sudo systemctl status wilderness     # 看是否在运行
 ```
 
 - **改数值**：改服务器上的 `/opt/wilderness/shared/game-config.json` 后重启服务端只对服务端生效；前端也读这个文件（打包时），所以正规做法是在本机改好再走一遍「更新代码」。
-- **备份**：所有账号都在 `/opt/wilderness/data/accounts.json` 一个文件里，建议定期复制一份出来，例如每天凌晨备份一次：
-  ```bash
-  sudo crontab -e
-  # 加一行：
-  0 4 * * * cp /opt/wilderness/data/accounts.json /opt/wilderness/data/accounts.$(date +\%F).json
-  ```
+- **日志**：每 60 秒输出一次 `[metrics]`，包含连接、组队房间、总账号、消息、纠正次数、最大逻辑帧迟到毫秒数和累计存档错误。连接数不等于唯一玩家；纠正多也可能是网络抖动。关注 `save_errors_total`、磁盘空间与备份任务错误。
+- **备份**：安装后启用 `wilderness-backup.timer`，按服务器时间每天 04:10 备份到 `/opt/wilderness/backups`，校验后保留最近 14 份。快照包含敏感账号信息，不可放进网站根目录。另做异机备份，单独保存 `balance.json` 与站点配置。定时器不会同步远端或自动覆盖当前库。
+
+```bash
+sudo systemctl start wilderness-backup.service
+sudo journalctl -u wilderness-backup.service -n 20
+sudo systemctl list-timers wilderness-backup.timer
+# 演练恢复：将 SNAPSHOT 替换成已验证快照的绝对路径。输出必须是新的文件。
+sudo -u wilderness python3 /opt/wilderness/bin/backup.py restore \
+  "$SNAPSHOT" /opt/wilderness/data/recovered.sqlite3
+```
+
+正式恢复必须先停服、保存现库及其伴随文件，并核对恢复库的账号数、登录、余额和背包；未经确认不要替换线上文件。恢复快照会丢失快照之后的改动。
+
+## 只读运营统计
+
+部署版保持 `EDITOR_PORT=0`，不要为查看数据开放主机编辑器。以下命令只读已保存的 SQLite 数据，输出汇总 JSON 后退出，不启动第二个游戏服务，也不包含账号名或令牌。报告需要读取全部账号，请按需执行，不要高频轮询。正在进行的对局可能还有统计未写入磁盘。
+
+```bash
+sudo -u wilderness /opt/wilderness/bin/wilderness-server --stats \
+  --config /opt/wilderness/shared/game-config.json \
+  --data /opt/wilderness/data/accounts.sqlite3
+```
+
+`accounts` 是累计账号数，`days` 从今天往前列出七个服务器自然日：
+
+- `newUsers` 是新注册数。`active` 按进入战场或产生战斗事件的账号去重；只登录、只领奖不算参战。
+- `clears`、`arena`、`siege` 分别按通关、竞技完赛、攻防完赛的人次统计，不是房间数。`repeat` 是三项合计至少两次的账号数，连续过关也算，不能当作主动再开一局的人数。
+- `claimants` 是领取过任务或成就奖励的账号数，不含普通通关奖励。
+- RC5 新字段默认补零，升级之前的行为无法追溯。攻防进入 playing 才记 `siegeStarts`（真人开战人次）；`siegeDrops` 为开战后因连接离开导致提前结束的人次，含主动退出，不能当成网络故障率。
+- `siegeFirstDone / siegeFirst` 为首次记录攻防开战且该局当日有效完赛的人数比例（含升级后首次开战的老玩家，跨午夜完赛不计入分子）。`siegeAgain / siegeUsers` 为当日有效完赛后再次实际开战的账号数 / 当日有效完赛账号数；按账号去重，非点击数，不限「再来一局」入口。分母为零时不计算比例。
+- `duelAttackWin / duelDone` 为纯真人正常结束的对局中攻方胜局占比，含双守局，每房只计一次。单人对人机时用 `soloWin / soloDone`（本人有效完赛，含标准、潮印两种规则）；混合多人加人机的局不纳入两种胜率。未完成或未参战玩家不获得个人完赛奖励。
+- 次日参战率 = `nextDay`（该日新注册且次日参战的人数）÷ `newUsers`。无新增时不算比例。今日尚无 `nextDay`，昨日的次日数据还在累计，比较趋势应从前天看起。
 
 ## 已知不足
 
-- 登录和注册没有频率限制，有人可以在一个连接上反复试密码。Nginx 只限制了每个 IP 同时最多 20 个连接
-- 服务端没有处理停止信号，重启时可能丢掉最近 1 秒内的金币奖励（注册、购买是马上存盘的，不受影响）
-- 服务端信任客户端上报的位置，改过的客户端可以穿墙、加速
+- 登录和注册已按单连接及账号名设置 30 秒窗口，计数只保存在当前进程。新版 Nginx 模板对 WebSocket 握手和并发连接做限流，尚无多实例共享限制。
+- SQLite 适用于当前单实例；账号启动时载入内存，磁盘提交仍在主循环。需在目标机器压测长时间运行、存档增长、恢复与弱网。
+- 普通战斗的移动有服务端距离和路径校验，仍基于客户端坐标预测，不是完全按输入模拟。不要部署测试夹具二进制。

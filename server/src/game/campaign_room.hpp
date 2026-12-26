@@ -25,10 +25,13 @@ class CampaignRoom : public Room {
 
  public:
   /** startLevel 是从第几关开始（从 0 开始数），通关后重新开始也回到这一关 */
-  CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel = 0, std::string host = {});
+  CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel = 0,
+               std::string host = {}, bool expedition = false);
 
   const std::string& id() const { return id_; }
-  bool full() const { return playerCount() >= static_cast<size_t>(rules::kPartyMaxPlayers); }
+  bool fullFor(const std::string& name) const;
+  std::vector<std::string> reservedNames() const;
+  void expireSuspended(Clock::time_point wall);
   bool complete() const { return phase_ == Phase::Complete; }
   /** 当前关卡，从 1 开始 */
   int currentLevel() const { return static_cast<int>(levelIndex_) + 1; }
@@ -36,7 +39,9 @@ class CampaignRoom : public Room {
   std::vector<std::string> playerNames() const;
 
   bool hasPlayer(const std::string& name) const;
-  bool active() const override { return phase_ != Phase::Cleared && phase_ != Phase::Complete && phase_ != Phase::Failed; }
+  bool canResume(const std::string& name) const { return disconnected_.contains(name); }
+  bool active() const override { return !draftOpen_ && phase_ != Phase::Cleared && phase_ != Phase::Complete && phase_ != Phase::Failed; }
+  void pickPerk(const std::string& id, const std::string& key, double epoch, double wave, Clock::time_point now) override;
   void camp(const std::string& id, const std::string& action, const std::string& key, double epoch, double revision) override;
   void requestRestart(const std::string& playerId, Clock::time_point now) override;
   void tick(double dt, Clock::time_point now) override;
@@ -106,6 +111,8 @@ class CampaignRoom : public Room {
   // ---------- 关卡流程
   void startLevel(size_t index, Clock::time_point now);
   void setPhase(Phase phase, Clock::time_point now, int durationMs = 0);
+  void beginDraft(Clock::time_point now);
+  void settleDraft();
   /** 倒计时结束时推进阶段：刷下一波、进入下一关或重开本关 */
   void updatePhase(Clock::time_point now);
   /** 战斗中检查：怪物清完了吗？玩家全倒下了吗？ */
@@ -205,7 +212,8 @@ class CampaignRoom : public Room {
   std::string campaignKey() const;
   void broadcastCampaignIfChanged();
 
-  void onLeaving(const Player& p) override;
+  void onLeaving(const Player& p, bool voluntary) override;
+  bool countsParticipation() const override { return phase_ == Phase::Fighting; }
   void afterSkill(Player& p, Clock::time_point now) override;
   void afterDamage(Player& p) override;
   void applyRun(Player& p) override;
@@ -222,9 +230,22 @@ class CampaignRoom : public Room {
   void writeRun(json::Writer& w, const Player& p) const;
 
   std::string id_;
+  bool expedition_ = false;
+  bool draftOpen_ = false;
+  bool firstArrival_ = true;
+  Clock::time_point earliestWave_{};
   std::string host_;
   Clock::time_point hostDeadline_{};
-  std::unordered_map<std::string, Run> disconnected_;
+  // 只在本房间内按已认证账号恢复。换关后不再沿用上张地图的位置和生命。
+  // 保留席位和临时快照按真实时间过期，不跟随战场暂停。
+  struct Suspended {
+    Player player;
+    int epoch;
+    Clock::time_point expires;
+    bool reserved;
+  };
+  std::optional<Clock::time_point> emptySince_;
+  std::unordered_map<std::string, Suspended> disconnected_;
   int runVersion_ = 0;
   bool secondWind_ = true;
   bool awaitingRevive_ = false;

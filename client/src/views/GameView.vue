@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type Phaser from 'phaser'
-import type { ArenaState, CampAction, CampKey, CampaignState, GameMode, Team, TeamScores } from '../../../shared/protocol'
+import type { ArenaState, CampAction, CampKey, CampaignState, GameMode, PerkPick, Team, TeamScores } from '../../../shared/protocol'
 import { ROLE_STATS } from '../../../shared/rules'
 import { createGame } from '@/game'
-import { playCue } from '@/game/feedback'
+import { lightEffects, playCue } from '@/game/feedback'
+import { newBattleLog, recordHit, recordKill } from '@/game/battleLog'
 import { trialHint } from '@/game/trials'
 import { createVirtualInput, prefersTouchControls } from '@/game/input'
 import { attackKind, attackLabel, roleInfo } from '@/game/roles'
@@ -16,10 +17,14 @@ import { getCurrentUser } from '@/services/auth'
 import { loadProfile } from '@/services/profile'
 import AppIcon from '@/components/AppIcon.vue'
 import BattleSettings from '@/components/BattleSettings.vue'
+import BattleSummary from '@/components/BattleSummary.vue'
+import ReplayActions from '@/components/ReplayActions.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
 import ForestBackdrop from '@/components/ForestBackdrop.vue'
 import TouchControls from '@/components/TouchControls.vue'
 import CampaignCamp from '@/components/CampaignCamp.vue'
+import ExpeditionDraft from '@/components/ExpeditionDraft.vue'
+import { perks } from '@/game/expedition'
 import ActionBar from '@/components/ActionBar.vue'
 import SiegeView from './SiegeView.vue'
 
@@ -81,6 +86,11 @@ function command(action: CampAction, key?: CampKey) {
   if (!inCamp.value || !campaign.value || !run.value) return
   client?.send({ type:'camp', action, key, epoch:campaign.value.epoch, revision:run.value.revision })
 }
+function pickPerk(key: PerkPick) {
+  const state = campaign.value
+  if (!state?.draftOpen || run.value?.picked) return
+  client?.send({ type:'pickPerk', epoch:state.epoch, wave:state.wave, key })
+}
 const arrivals = ref<string[]>([])
 let warningTimer: number | undefined
 function clearWarning() {
@@ -102,15 +112,12 @@ const death = ref<{ killer: string; endsAt: number; rescue: number } | null>(nul
 /** 闯关阶段倒计时：结束时刻（本地时钟）和当前时刻 */
 const phaseEndsAt = ref(0)
 const now = ref(Date.now())
-// 仅为 HUD 的短时连击，不参与关卡任务、积分与掉落判定。
-const streak = ref(0)
-const streakUntil = ref(0)
+// 本地战报不参与关卡任务、积分与掉落判定。
+const report = ref(newBattleLog())
+const fatalHit = ref('')
 function onElimination() {
-  if (death.value) return
-  const at = Date.now()
-  streak.value = at < streakUntil.value ? streak.value + 1 : 1
-  streakUntil.value = at + 4000
-  playCue('kill')
+  recordKill(report.value, !death.value)
+  if (!death.value) playCue('kill')
 }
 const trialEndsAt = ref(0)
 let selfId = ''
@@ -123,6 +130,12 @@ const objectiveText = computed(() => {
 let game: Phaser.Game | null = null
 let client: GameClient | null = null
 let disposed = false
+const lifetime = new AbortController()
+const retryDelays = [700, 1500, 3000]
+const retryCount = ref(0)
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let resumeParty: string | undefined
+let resumeKey: string | undefined
 let toastId = 0
 let clockTimer: ReturnType<typeof setInterval> | undefined
 
@@ -130,8 +143,12 @@ const ringColor = computed(() => (selfTeam.value ? TEAM_CSS[selfTeam.value] : AL
 const hpRatio = computed(() => (selfHp.value.maxHp > 0 ? selfHp.value.hp / selfHp.value.maxHp : 0))
 const hpColor = computed(() => (hpRatio.value > 0.6 ? '#7fd45a' : hpRatio.value > 0.3 ? '#f2c14e' : '#f0604f'))
 const teammates = computed(() => party.value.filter((m) => !m.self))
+const showRescues = computed(() => teammates.value.length > 0 || report.value.rescues > 0)
 const ranking = computed(() => [...party.value].sort((a, b) => b.kills - a.kills))
-const phaseLeft = computed(() => Math.max(0, Math.ceil((phaseEndsAt.value - now.value) / 1000)))
+const phaseLeft = computed(() => {
+  const left = Math.max(0, Math.ceil((phaseEndsAt.value - now.value) / 1000))
+  return campaign.value?.draftOpen ? Math.min(10, left) : left
+})
 /** 复活倒计时停在 1，等服务端的复活消息再关闭 */
 const deathLeft = computed(() => (death.value ? Math.max(1, Math.ceil((death.value.endsAt - now.value) / 1000)) : 0))
 
@@ -144,7 +161,7 @@ function downText(m: PartyMember): string {
 
 const banner = computed<Banner | null>(() => {
   const c = campaign.value
-  if (!c || inCamp.value) return null
+  if (!c || inCamp.value || c.draftOpen) return null
   const s = phaseLeft.value
   switch (c.phase) {
     case 'intro':
@@ -163,7 +180,8 @@ const banner = computed<Banner | null>(() => {
       return {
         tone: 'bad',
         title: crystalLost ? '水晶被摧毁' : '队伍全灭',
-        desc: crystalLost ? '别让怪物靠近水晶，再来一次' : '别灰心，再来一次',
+        desc: crystalLost ? '优先拦住靠近水晶的怪物' : teammates.value.length
+          ? '靠近倒下的队友并停留，就能救起他' : '边移动边攻击，红圈填满前先躲开',
         count: `${s} 秒后重新挑战第 ${c.level} 关`,
       }
     }
@@ -172,25 +190,56 @@ const banner = computed<Banner | null>(() => {
   }
 })
 
-async function start() {
+function reconnect() {
+  if (disposed) return
+  if (!resumeParty || retryCount.value >= retryDelays.length) {
+    showError(resumeParty ? '暂时无法重回原房间。请检查网络后重试。' : '与服务器的连接已断开')
+    return
+  }
   status.value = 'connecting'
+  const wait = retryDelays[retryCount.value++]!
+  retryTimer = setTimeout(start, wait)
+}
+
+async function start() {
+  if (disposed) return
+  status.value = 'connecting'
+  const resuming = !!resumeParty
   try {
     const { client: c, welcome } = await GameClient.connect({
       token: getCurrentUser()?.token ?? '',
       mode: profile.mode,
       role: profile.role,
       team: profile.mode === 'team' ? profile.team : undefined,
-      party: profile.mode !== 'team' ? partyId : undefined,
-    })
+      party: profile.mode !== 'team' ? resumeParty ?? partyId : undefined,
+      resume: resuming || undefined,
+      resumeKey: resuming ? resumeKey : undefined,
+      actionEpoch: profile.mode === 'campaign' || undefined,
+    }, undefined, lifetime.signal)
     // 连接期间页面已被卸载，直接断开
     if (disposed || !container.value) {
       c.close()
       return
     }
     client = c
-    client.onClose = () => {
+    retryCount.value = 0
+    resumeParty = welcome.mode === 'campaign' ? welcome.campaign?.partyId : undefined
+    if (!resuming) {
+      report.value = newBattleLog()
+      earned.value = { gold: 0, diamonds: 0 }
+    }
+    fatalHit.value = ''
+    resumeKey = welcome.resumeKey
+    client.onClose = (code) => {
+      if (disposed || client !== c) return
+      if (code === 4001) {
+        teardown()
+        showError('本局已在新连接中恢复。', true)
+        return
+      }
+      if (campaign.value?.phase === 'complete') resumeParty = undefined
       teardown()
-      showError('与服务器的连接已断开')
+      reconnect()
     }
 
     mode.value = welcome.mode
@@ -199,6 +248,9 @@ async function start() {
     const self = welcome.players.find((p) => p.id === welcome.selfId)
     selfTeam.value = self?.team ?? null
     if (self) selfHp.value = { hp: self.hp, maxHp: self.maxHp }
+    if (self && !self.alive && welcome.campaign) {
+      death.value = { killer: '断线前的敌人', endsAt: Date.now() + (self.respawnMs ?? 0), rescue: self.rescueProgress ?? 0 }
+    }
     if (welcome.scores) scores.value = welcome.scores
     wallet.value = { gold: welcome.loadout?.gold ?? 0, diamonds: welcome.loadout?.diamonds ?? 0 }
 
@@ -210,6 +262,8 @@ async function start() {
       hooks: {
         onStats: (s) => (stats.value = s),
         onElimination,
+        onDamage: (amount, source) => recordHit(report.value, amount, source),
+        onRescuedAlly: () => { report.value.rescues++ },
         onArena: (state) => {
           if (state.phase === 'finished' && arena.value?.phase !== 'finished' && state.winner) {
             playCue(state.winner === playerName ? 'win' : 'loss')
@@ -226,7 +280,7 @@ async function start() {
         onRescue: (progress) => {
           if (death.value) death.value.rescue = progress
         },
-        onRespawn: clearDeath,
+        onRespawn: () => { report.value.recent = []; fatalHit.value = ''; clearDeath() },
         onSelf: (s) => (selfHp.value = s),
         onParty: (m) => (party.value = m),
         onCampaign: setCampaign,
@@ -237,7 +291,12 @@ async function start() {
     })
     status.value = 'playing'
   } catch (err) {
+    if (disposed) return
+    const connected = !!client
+    teardown()
     if (err instanceof JoinRejectedError) showError(err.message, true)
+    else if (connected) showError('战场加载失败，请重试或返回大厅')
+    else if (resuming) reconnect()
     else showError('无法连接服务器，请确认服务端已启动')
   }
 }
@@ -249,7 +308,11 @@ function showError(msg: string, isRejected = false) {
 }
 
 function teardown() {
-  streakUntil.value = 0
+  clearKeys()
+  clearWarning()
+  Object.assign(virtualInput, createVirtualInput())
+  actions.value = []
+  report.value.streakUntil = 0
   game?.destroy(true)
   game = null
   client?.close()
@@ -262,7 +325,11 @@ function teardown() {
 }
 
 function setCampaign(c: CampaignState) {
-  if (c.epoch !== campaign.value?.epoch || c.phase !== 'fighting') streakUntil.value = 0
+  if (campaign.value?.phase === 'complete' && c.epoch !== campaign.value.epoch) {
+    report.value = newBattleLog()
+    earned.value = { gold: 0, diamonds: 0 }
+  }
+  if (c.epoch !== campaign.value?.epoch || c.phase !== 'fighting') report.value.streakUntil = 0
   if (campaign.value?.phase === 'fighting') {
     if (c.phase === 'cleared' || c.phase === 'complete') playCue('win')
     if (c.phase === 'failed') playCue('loss')
@@ -273,6 +340,11 @@ function setCampaign(c: CampaignState) {
     if (run.value?.feather && next && !next.feather) pushToast('不死鸟之羽让你原地复活')
   }
   if (c.phase !== 'fighting') clearWarning()
+  if (campaign.value?.draftOpen && !c.draftOpen && c.phase === 'fighting') {
+    const selected = c.runs.find(member => member.name === playerName)?.perks
+    if (selected?.length) pushToast('星火 · ' + selected.map(k => perks[k].name).join(' · '))
+    playCue('pickup')
+  }
   campaign.value = c
   if (c.trial) trialEndsAt.value = Date.now() + c.trial.left
   // 服务端给的是"还剩多少毫秒"而不是结束时刻：两台电脑的时钟不一定对得上，
@@ -309,7 +381,12 @@ function formatTime(ms: number): string {
 }
 
 function showDeath(killer: string, respawnMs: number) {
-  streakUntil.value = 0
+  report.value.streakUntil = 0
+  report.value.falls++
+  const at = Date.now()
+  report.value.recent = report.value.recent.filter(hit => at - hit.at <= 5000)
+  const last = report.value.recent[report.value.recent.length - 1]
+  fatalHit.value = last ? last.source + ' −' + last.amount : killer
   // 服务端给的是"还要多久"，和阶段倒计时一样换算成本地时钟的结束时刻
   death.value = { killer, endsAt: Date.now() + respawnMs, rescue: 0 }
 }
@@ -368,12 +445,15 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearWarning()
   disposed = true
+  clearTimeout(retryTimer)
+  lifetime.abort()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('mousedown', onMouseDown)
   window.removeEventListener('mouseup', onMouseUp)
   window.removeEventListener('blur', clearKeys)
   clearInterval(clockTimer)
+  if (resumeParty) client?.send({ type: 'leaveMatch' })
   teardown()
 })
 
@@ -389,11 +469,15 @@ function backToLobby() {
     <div class="vignette" aria-hidden="true" :class="{ danger: status === 'playing' && !inCamp && !death && hpRatio > 0 && hpRatio <= .3 }"></div>
 
     <template v-if="status === 'playing'">
-      <div v-if="arrivals.length" class="boss-warning" role="alert">
+      <div v-if="arrivals.length" class="boss-warning" :class="{ still: lightEffects() }" role="alert">
         <div><AppIcon name="skull" :size="22" /> 首领降临 <AppIcon name="skull" :size="22" /></div>
         <strong>{{ arrivals.join('　✦　') }}</strong>
       </div>
-      <CampaignCamp v-if="inCamp && campaign && run" :state="campaign" :run="run" @command="command" @exit="backToLobby" />
+      <ExpeditionDraft v-if="campaign?.draftOpen && run" :key="campaign.epoch + ':' + campaign.wave"
+        :state="campaign" :run="run" :left="phaseLeft" @pick="pickPerk" @leave="backToLobby" />
+      <CampaignCamp v-if="inCamp && campaign && run" :state="campaign" :run="run" @command="command" @exit="backToLobby">
+        <template #recap><BattleSummary :log="report" :cooperative="showRescues" /></template>
+      </CampaignCamp>
       <section class="hud hud-player panel" aria-label="玩家信息">
         <span class="avatar" :style="{ borderColor: ringColor }">
           <AvatarImage :role="profile.role" :size="36" />
@@ -418,6 +502,9 @@ function backToLobby() {
             <AppIcon v-if="run.bloom" name="heart" :size="13" />
             <AppIcon v-if="run.tonic" name="flask" :size="13" />
             <AppIcon v-if="run.feather" name="ankh" :size="13" />
+            <span v-for="key in run.perks" :key="key" :title="perks[key].name + ' · ' + perks[key].text" :style="{color:perks[key].color}">
+              <AppIcon :name="perks[key].icon" :size="14" />
+            </span>
           </div>
           <div class="player-meta">
             <span class="online"><i class="online-dot"></i>{{ mode === 'campaign' ? '小队' : '在线' }} {{ stats.online }}</span>
@@ -459,12 +546,17 @@ function backToLobby() {
             <span class="trophy"><AppIcon name="trophy" :size="30" /></span>
             <h2>{{ arena.winner ? (arena.winner === playerName ? '你赢了！' : arena.winner + ' 获胜') : '对局结束' }}</h2>
             <p class="victory-time">{{ arena.reason }}</p>
+            <p v-if="arena.scores.some(p => p.name === playerName && p.participated === false)" class="victory-time">
+              本局未参战，不计任务和成就。下局试试移动或攻击。
+            </p>
+            <BattleSummary :log="report" />
             <ol class="ranking">
               <li v-for="p in [...arena.scores].sort((a,b)=>b.kills-a.kills)" :key="p.name" :class="{me:p.name===playerName}">
                 <span class="rank-name">{{ p.name }}</span><span class="rank-kills">{{ p.kills }} 分</span>
               </li>
             </ol>
-            <button class="btn btn-primary" @click="backToLobby">返回大厅</button>
+            <ReplayActions :party="partyId" />
+            <button class="btn btn-ghost" @click="backToLobby">返回大厅</button>
           </div>
         </div>
       </template>
@@ -532,13 +624,16 @@ function backToLobby() {
           <AppIcon name="arrow-left" :size="16" />
           <span>大厅</span>
         </button>
-        <div v-if="streak >= 2 && now < streakUntil" class="streak" aria-label="连续击败">
-          <AppIcon name="flame" :size="16" /> 连破 <b>×{{ streak }}</b>
+        <div v-if="report.streak >= 2 && now < report.streakUntil" class="streak"
+          :class="{ blazing: report.streak >= 5 }" aria-label="个人连杀，4 秒内继续击败目标可延长连杀">
+          <AppIcon name="flame" :size="16" /> 个人连杀 <b>×{{ report.streak }}</b>
+          <small>{{ (Math.min(4000, report.streakUntil - now) / 1000).toFixed(1) }}s</small>
+          <i :style="{ transform: 'scaleX(' + Math.min(1, (report.streakUntil - now) / 4000) + ')' }" />
         </div>
       </div>
 
-      <TouchControls v-if="touchMode && !inCamp" :input="virtualInput" :label="attackText" :icon="attackIcon" />
-      <ActionBar v-if="actions.length" :slots="actions" :touch="touchMode" @press="pressAction" />
+      <TouchControls v-if="touchMode && !inCamp && !campaign?.draftOpen" :input="virtualInput" :label="attackText" :icon="attackIcon" />
+      <ActionBar v-if="actions.length && !campaign?.draftOpen" :slots="actions" :touch="touchMode" @press="pressAction" />
 
       <section v-else-if="!touchMode" class="hud hud-keys panel" aria-label="操作说明">
         <div class="key-group">
@@ -570,6 +665,10 @@ function backToLobby() {
         <div v-if="banner" :key="banner.title" class="banner" :class="banner.tone" role="status">
           <p class="banner-title">{{ banner.title }}</p>
           <p class="banner-desc">{{ banner.desc }}</p>
+          <p v-if="campaign?.phase === 'intro' && campaign.level === 1 && !report.falls" class="banner-tip">
+            {{ touchMode ? '左手移动，轻点右摇杆自动瞄准，拖动可指定方向' : 'WASD 移动 · 鼠标瞄准 · 左键攻击' }}
+          </p>
+          <p v-if="campaign?.phase === 'failed' && fatalHit" class="banner-tip">倒下前最后一击：{{ fatalHit }}</p>
           <p class="banner-count">{{ banner.count }}</p>
         </div>
       </Transition>
@@ -578,6 +677,11 @@ function backToLobby() {
         <div v-if="death && arena?.phase !== 'finished'" class="death-overlay" role="status">
           <p class="death-title">{{ mode === 'campaign' ? '你倒下了' : '你被击败了' }}</p>
           <p class="death-by">击败你的是 <strong>{{ death.killer }}</strong></p>
+          <div v-if="report.recent.length" class="hit-log">
+            <span>倒下前 5 秒 · 最近受击</span>
+            <span v-for="(hit,i) in report.recent" :key="i">{{ hit.source }} <b>−{{ hit.amount }}</b></span>
+          </div>
+          <div v-if="mode === 'team'" class="team-recap"><BattleSummary :log="report" /></div>
           <p class="death-count">
             <span>{{ deathLeft }}</span> 秒后{{ mode === 'campaign' ? '原地复活' : '复活' }}
           </p>
@@ -597,7 +701,10 @@ function backToLobby() {
               {{ campaign.startLevel > 1 ? `第 ${campaign.startLevel}~${campaign.levelCount} 关` : `${campaign.levelCount} 关` }}全部完成 · 用时
               {{ formatTime(campaign.elapsedMs) }}
             </p>
-            <p v-for="(drop,i) in run?.loot" :key="i" class="drop">首领掉落 · {{ drop }}</p>
+            <p v-if="run?.earnedClear === false" class="victory-time">未获得最后一关奖励。请实际参战，并在过关时保持在线。</p>
+            <p v-if="run?.rewardPending" class="victory-time" role="status">存档待确认，奖励将在保存成功后到账。</p>
+            <BattleSummary :log="report" :cooperative="showRescues" />
+            <p v-for="(drop,i) in run?.loot" :key="i" class="drop" :class="{ legendary: drop.startsWith('传说 · ') }">首领掉落 · {{ drop }}</p>
             <p v-if="earned.gold || earned.diamonds" class="victory-earned">
               这一趟赚到
               <span class="money gold"><AppIcon name="coin" :size="13" />{{ earned.gold }}</span>
@@ -629,8 +736,9 @@ function backToLobby() {
         <div class="overlay-card panel">
           <template v-if="status === 'connecting'">
             <span class="spinner big"></span>
-            <h2>正在进入荒野</h2>
-            <p>连接服务器中…</p>
+            <h2>{{ retryCount ? '正在重回战场' : '正在进入荒野' }}</h2>
+            <p role="status">{{ retryCount ? '网络中断，正在重连原房间 · ' + retryCount + '/' + retryDelays.length : '连接服务器中…' }}</p>
+            <button v-if="retryCount" class="btn btn-ghost" @click="backToLobby">取消并返回大厅</button>
           </template>
           <template v-else>
             <span class="error-icon"><AppIcon name="alert" :size="26" /></span>
@@ -672,6 +780,7 @@ function backToLobby() {
   position: absolute;
   inset: 0;
 }
+.game-container :deep(canvas) { display:block; width:100% !important; height:100% !important }
 
 /* 画面四周压暗，增强氛围并让 HUD 更易读 */
 .vignette {
@@ -943,6 +1052,8 @@ function backToLobby() {
 .boss-warning div { display:flex; align-items:center; justify-content:center; gap:13px; font-size:clamp(17px,3.6vw,24px); font-weight:900; letter-spacing:5px }
 .boss-warning strong { color:#fff3de; font-size:clamp(13px,2vw,18px); letter-spacing:2px }
 .drop { color:#ffce78; font-weight:700 }
+.drop.legendary { color:#ffdf89; text-shadow:0 0 10px #ffac4099 }
+.boss-warning.still { animation:none }
 @keyframes arrival {
   0% { opacity:0; transform:translateX(-50%) scaleX(.54) }
   9%,80% { opacity:1; transform:translateX(-50%) }
@@ -1109,6 +1220,7 @@ function backToLobby() {
   align-items: center;
   gap: 6px;
 }
+.hud-tools:has(.expanded) { z-index:17 }
 .streak {
   position: absolute; top: calc(100% + 7px); right: 0; pointer-events: none;
   display: flex; align-items: center; gap: 5px; padding: 4px 10px;
@@ -1116,7 +1228,11 @@ function backToLobby() {
   font-size: 13px; white-space: nowrap; border: 1px solid #f3a94785; border-radius: 8px;
 }
 .streak b { color: #fff1ba; font: bold 18px var(--mono) }
+.streak small { font:11px var(--mono); color:#ffe5c4 }
+.streak.blazing { border-color:#ffbd51; background:linear-gradient(95deg,#962e16,#4b201d) }
+.streak i { position:absolute; left:4%; width:92%; bottom:0; height:2px; background:#ffe28c; transform-origin:left }
 @media(max-width:440px) {
+  .streak small { display:none }
   .hud-player .avatar,.hud-player .role-tag { display:none }
   .hud-player { max-width:calc(100vw - 100px) }
   .player-info { min-width:0 }
@@ -1333,6 +1449,7 @@ kbd.on {
   color: var(--text);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
 }
+.banner-tip { margin-top:6px !important; color:#aaf6e2; font-size:13px; text-shadow:0 1px 4px #000 }
 
 .banner-count {
   display: inline-block;
@@ -1401,6 +1518,14 @@ kbd.on {
   color: var(--text);
 }
 
+.team-recap,.hit-log { width:min(340px,100%) }
+.hit-log {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:4px 10px;
+  background:#1f1119c9; color:#ffdfcf; border-radius:8px; padding:6px 10px; font-size:12px;
+}
+.hit-log b { color:#ff9482; font-family:var(--mono) }
+@media (max-height:430px) { .team-recap { display:none } }
+
 .death-count {
   margin-top: 8px !important;
   padding: 8px 18px;
@@ -1462,7 +1587,10 @@ kbd.on {
 
 .victory-card {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
+  max-height: 100%;
+  overflow-y: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1473,6 +1601,7 @@ kbd.on {
 }
 
 .trophy {
+  flex: none;
   display: grid;
   place-items: center;
   width: 60px;
@@ -1714,7 +1843,7 @@ kbd.on {
 }
 .run-slots,.run-slots span { display:flex; align-items:center; gap:5px; color:#87e6d1; font-size:11px }
 .run-slots { gap:10px }
-.game-page.camping { touch-action:pan-y }
+.game-page.camping,.game-page:has(.victory),.game-page:has(.draft) { touch-action:pan-y }
 @media (max-height:520px) { .run-slots { display:none } }
 @media (max-width:1080px) and (min-height:521px) { .campaign .hud-level { top:114px } }
 </style>

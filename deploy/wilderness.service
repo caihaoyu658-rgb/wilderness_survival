@@ -10,7 +10,10 @@ After=network.target
 User=wilderness
 Group=wilderness
 Environment=PORT=3000
-ExecStart=/opt/wilderness/bin/wilderness-server --config /opt/wilderness/shared/game-config.json --data /opt/wilderness/data/accounts.json
+Environment=WS_LOOPBACK_ONLY=1
+Environment=EDITOR_PORT=0
+UMask=0077
+ExecStart=/opt/wilderness/bin/wilderness-server --config /opt/wilderness/shared/game-config.json --data /opt/wilderness/data/accounts.sqlite3
 Restart=always
 RestartSec=3
 

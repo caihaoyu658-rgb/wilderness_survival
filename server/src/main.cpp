@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +17,9 @@
 namespace {
 
 using namespace std::chrono_literals;
+
+volatile std::sig_atomic_t stopRequested = 0;
+void requestStop(int) { stopRequested = 1; }
 
 /** 服务端逻辑帧间隔：推进子弹、处理复活、广播位置（20 次/秒） */
 constexpr auto kTick = 50ms;
@@ -108,14 +112,51 @@ int main(int argc, char** argv) {
     util::log("启动失败：配置文件 " + pathText(configPath) + " 有误：" + error);
     return 1;
   }
-  util::log("已读取配置：" + pathText(configPath));
+  bool report = false;
 
   // 账号存档：--data 指定的路径优先，否则放在 exe 旁边的 ../data（exe 在 server/build/ 里，即 server/data）
-  fs::path dataPath = exeDir(argv[0]) / ".." / "data" / "accounts.json";
-  for (int i = 1; i + 1 < argc; i++) {
-    if (std::string_view(argv[i]) == "--data") dataPath = fs::path(argv[i + 1]);
+  fs::path dataPath = exeDir(argv[0]) / ".." / "data" / "accounts.sqlite3";
+  fs::path importFrom;
+  bool explicitData = false;
+  for (int i = 1; i < argc; i++) {
+    const std::string_view arg = argv[i];
+    if (arg == "--stats") { report = true; continue; }
+    if (arg != "--import-json" && arg != "--data" && arg != "--config") continue;
+    if (++i >= argc || !*argv[i] || std::string_view(argv[i]).starts_with("--")) {
+      util::log("启动参数缺少路径");
+      return 1;
+    }
+    if (arg == "--data") {
+      dataPath = fs::path(argv[i]);
+      explicitData = true;
+    } else if (arg == "--import-json") importFrom = fs::path(argv[i]);
   }
   dataPath = fs::weakly_canonical(dataPath);
+  if (report) {
+    if (!importFrom.empty() || !explicitData || !game::accounts().loadReport(dataPath, error)) {
+      util::log("读取报告失败，请指定 --data 已存在的 SQLite 库，不能同时迁移：" + error);
+      return 1;
+    }
+    json::Writer w;
+    game::accounts().writeOperations(w);
+    std::puts(w.str().c_str());
+    return 0;
+  }
+  util::log("已读取配置：" + pathText(configPath));
+  if (!importFrom.empty()) {
+    if (!explicitData || !game::accounts().importJson(importFrom, dataPath, error)) {
+      util::log("迁移失败，请明确指定 --data 新库：" + error);
+      return 1;
+    }
+    util::log("离线迁移成功，账号数：" + std::to_string(game::accounts().count()));
+    return 0;
+  }
+#ifdef WS_TEST_POSITIONS
+  if (!explicitData || dataPath.extension() != ".json") {
+    util::log("测试桩仅允许显式指定临时 JSON 存档");
+    return 1;
+  }
+#endif
   if (!game::accounts().load(dataPath, error)) {
     util::log("启动失败：账号存档 " + pathText(dataPath) + " 读取失败：" + error);
     return 1;
@@ -129,7 +170,14 @@ int main(int argc, char** argv) {
 
   uint16_t port = readPort();
   net::WebSocketServer ws("/ws");
-  if (!ws.listen(port, error)) {
+  // 反向代理部署和集成测试仅绑定本机；局域网启动脚本保留原有行为。
+  const char* local = std::getenv("WS_LOOPBACK_ONLY");
+  const bool loopback = local && std::string_view(local) == "1";
+#ifdef WS_TEST_POSITIONS
+  if (!loopback) return 1;
+  util::log("仅测试：位置夹具已启用");
+#endif
+  if (!ws.listen(port, error, loopback)) {
     util::log("启动失败：" + error);
     return 1;
   }
@@ -161,9 +209,14 @@ int main(int argc, char** argv) {
 
   auto nextTick = net::Clock::now() + kTick;
   auto nextHeartbeat = net::Clock::now() + kHeartbeat;
+  auto nextReport = net::Clock::now() + 60s;
+  long long maxTickLagMs = 0;
   const double dt = std::chrono::duration<double>(kTick).count();
 
-  while (true) {
+  // 信号处理函数只置标志，存档写入留给主线程，避免中断一次正在进行的保存。
+  std::signal(SIGINT, requestStop);
+  std::signal(SIGTERM, requestStop);
+  while (!stopRequested) {
     auto now = net::Clock::now();
     auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextTick - now).count();
     ws.poll(static_cast<int>(std::max<long long>(0, wait)));
@@ -171,10 +224,16 @@ int main(int argc, char** argv) {
     if (editorOpen) editorSocket.poll(0);
     now = net::Clock::now();
     if (now >= nextTick) {
+      maxTickLagMs = std::max<long long>(maxTickLagMs, std::chrono::duration_cast<std::chrono::milliseconds>(now - nextTick).count());
       game.tick(dt, now);
       nextTick += kTick;
       // 机器卡顿导致落后太多时不追帧，直接从现在重新计时
       if (nextTick < now) nextTick = now + kTick;
+    }
+    if (now >= nextReport) {
+      game.reportMetrics(maxTickLagMs);
+      maxTickLagMs = 0;
+      nextReport = now + 60s;
     }
     if (now >= nextHeartbeat) {
       ws.heartbeat();
@@ -182,4 +241,5 @@ int main(int argc, char** argv) {
       nextHeartbeat = now + kHeartbeat;
     }
   }
+  return game::accounts().flush(net::Clock::now(), true) ? 0 : 1;
 }

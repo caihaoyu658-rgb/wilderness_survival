@@ -1,7 +1,9 @@
 #pragma once
 
 #include "room.hpp"
+#include "siege_brain.hpp"
 #include "siege_field.hpp"
+#include "siege_tides.hpp"
 
 namespace game {
 
@@ -12,6 +14,7 @@ class SiegeRoom {
   SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now);
   bool accepts(const std::string& name) const;
   void join(ConnId id, const std::string& name);
+  void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
   void leave(ConnId id);
   void message(ConnId id, const json::Value& msg);
   void tick(double dt, Clock::time_point now);
@@ -26,6 +29,8 @@ class SiegeRoom {
     bool ready = false;
     bool bot = false;
     int tree = -1;
+    Participation participation{};
+    std::string firstDay{};
   };
   enum class Side { Hero, Building, Monster };
   struct Unit {
@@ -71,11 +76,28 @@ class SiegeRoom {
     std::string owner;
     bool contested = false;
   };
+  // 渡灯只使用房间的战斗时钟。正值偏向逐火人，负值偏向守灯人。
+  struct Ferry {
+    static constexpr int warning = 5000, travel = 9000, linger = 3000;
+    static constexpr int radius = 108, limit = 2500, threshold = 1000;
+    int start = 0, direction = 1, charge = 0, amount = 0;
+    bool contested = false, settled = false, sentEscort = false;
+    bool visible(int now) const { return start && now >= start - warning && now < start + travel + linger; }
+    bool moving(int now) const { return start && now >= start && !settled; }
+    Point at(int now) const {
+      const double t = std::clamp((now - start) / double(travel), 0., 1.);
+      return {siege::kCore.x + direction * (560 - 355 * t), siege::kCore.y};
+    }
+    const char* leader() const { return charge >= threshold ? "attack" : charge <= -threshold ? "defend" : ""; }
+  };
 
   void init(const Seat& seat) const;
   void publish();
   void finish(std::string winner, std::string reason);
   void error(ConnId id, std::string_view reason) const;
+  void acted(ConnId id);
+  void pickTide(double round, std::string_view key);
+  bool allied(const Unit& u) const { return tides_.enabled && (u.side == Side::Monster) == tides_.attacking; }
   bool place(ConnId id, bool attacking, const std::string& kind, Point p);
   void skill(ConnId id, const std::string& target);
   void building(ConnId id, const std::string& target, const std::string& action);
@@ -90,6 +112,8 @@ class SiegeRoom {
   Point altar() const;
   int buildRadius() const { return map_ == 1 ? 330 : 260; }
   void occupy(int ms);
+  void cross(int ms);
+  Ferry* activeFerry();
   int orderBonus(Point pos) const;
   double terrainSpeed(const Unit& u) const;
   int lavaMs() const;
@@ -102,16 +126,17 @@ class SiegeRoom {
   void updateCaps();
   int attackBudget(int amount) const;
   int income(int at) const;
+  bool assisted() const { return tides_.enabled && !tides_.attacking && seats_.size() == 2; }
   int regenAt() const;
   void step(int ms);
   void harvest(int ms);
   void defend(Unit& u);
   void invade(Unit& u, double dt);
   void damage(Unit& u, int amount);
-  void hitCore(int amount);
+  void hitCore(int amount, std::string_view kind, Point origin, bool skill = false);
   void heal(const Unit& source, Unit& target, int amount);
 
-  Room::SendFn send_;
+  Room::SendFn send_, snapshotSend_;
   int map_;
   siege::Field field_;
   std::vector<Seat> seats_;
@@ -120,6 +145,24 @@ class SiegeRoom {
   std::vector<Effect> effects_;
   Order attackOrder_{{}, 0, 0, "drum"}, defendOrder_{{}, 0, 0, "ice"};
   Objective objective_;
+  Ferry ferries_[2];
+  bool concluded_ = false;
+  int humans_ = 0;
+  SiegeTides tides_;
+  siege::Brain brain_;
+  siege::PartnerCall partner_;
+  int firstHit_ = -1, peakHit_ = 0, peakAt_ = 0, coreLoss_ = 0, criticalAt_ = -1;
+  // 每种来源只累计一项，不保存整局逐帧流水。怪物可能在结算前阵亡，不能存 Unit 指针。
+  struct CoreDamage {
+    std::string kind;
+    bool skill = false;
+    int amount = 0;
+  };
+  std::vector<CoreDamage> sources_;
+  CoreDamage recent_;
+  std::string_view recentSide_;
+  int strikeSeq_ = 0;  // 同一击持续多个快照；即使伤害相同，也只在真正命中时递增。
+  int recentAt_ = -2000, recentPrevented_ = 0, prevented_ = 0, restored_ = 0;
   int nextBurn_ = 0;
   int serial_ = 0;
   std::string phase_ = "loading", winner_, reason_;

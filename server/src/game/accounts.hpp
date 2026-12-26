@@ -1,16 +1,23 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "../net/websocket_server.hpp"
 #include "../util/json.hpp"
 #include "rules.hpp"
+#include "journey.hpp"
 
+struct sqlite3;
 namespace game {
 
 /**
@@ -18,6 +25,7 @@ namespace game {
  * 所有修改都经过 AccountStore，由它负责存盘。
  */
 struct Account {
+  Journey journey;
   std::string username;
   /** 密码不存明文：存随机的盐和"盐 + 密码"反复哈希的结果 */
   std::string salt;
@@ -46,12 +54,16 @@ struct Account {
 };
 
 /**
- * 所有账号，存在一个 JSON 文件里（默认 server/data/accounts.json）。
- * 服务端是单线程的，账号在内存里直接修改，标记"有改动"，由 flush 定期写回文件：
- * 先写临时文件再改名替换，写到一半断电也不会把原来的存档弄坏。
+ * 账号由单线程主循环管理；SQLite 每个账号一行，事务只写有改动的行。
+ * 显式传入 .json 仍可读取旧档；离线迁移从不修改原文件。
  */
 class AccountStore {
  public:
+  static constexpr int kMaxBuyCount = 99;
+  ~AccountStore();
+  bool importJson(const std::filesystem::path& source, const std::filesystem::path& target, std::string& error);
+  size_t count() const { return accounts_.size(); }
+  size_t saveErrors() const { return saveErrors_; }
   /** 读取存档；文件不存在时从空白开始。读取失败返回 false */
   bool load(const std::filesystem::path& file, std::string& error);
 
@@ -64,7 +76,14 @@ class AccountStore {
   Account* find(std::string_view username);
 
   // ---------- 以下修改都会存盘
-  bool grantRelic(Account& a, const std::string& id);
+  // 战斗奖励与回执按批提交。只保留账号名和连接号，房间、玩家或连接可先于存盘销毁。
+  using ReceiptSender = std::function<void(net::ConnId, const std::string&)>;
+  void setReceiptSender(ReceiptSender send) { receiptSender_ = std::move(send); }
+  void queueReward(const Account& a, net::ConnId conn, long long gold, long long diamonds, const std::string& reason);
+  bool hasDrop(const Account& a, const std::string& id) const;
+  void queueDrop(const Account& a, net::ConnId conn, const std::string& id, const std::string& text);
+  size_t committedBatch() const { return committedBatch_; }
+  void flushBattle();
   std::optional<std::string> equipRelic(Account& a, const std::string& id);
   void writeBalances(json::Writer& w) const;
   bool setWallet(Account& a, long long gold, long long diamonds);
@@ -78,22 +97,56 @@ class AccountStore {
                                         const std::string& item);
   /** 今天还没领过每日首次通关奖励就领取（记下日期）并返回 true */
   bool claimDailyBonus(Account& account);
+  void track(Account* account, Milestone event);
+  std::optional<std::string> claimGoals(Account& account, const std::string& day,
+                                        const std::string& goal, GoalGrant& grant);
+  void writeOperations(json::Writer& w) const;
+  bool loadReport(const std::filesystem::path& file, std::string& error);
 
-  /** 有改动、且距上次写文件超过 1 秒时写回文件；force 时只要有改动就写 */
-  void flush(net::Clock::time_point now, bool force = false);
+  /** 每秒合并写入一次；force 要求立即写入。返回 false 表示写入失败，改动仍待保存。 */
+  bool flush(net::Clock::time_point now, bool force = false);
+  /** tick 专用。普通 SQLite 脏记录交给单个后台写入任务；交易和奖励仍以提交为准。 */
+  void pump(net::Clock::time_point now);
+  auto takeSettled() { return std::exchange(settled_, {}); }
 
   /** 写出协议里的 AccountState（不含密码和令牌） */
   static void writeAccount(json::Writer& w, const Account& account);
 
  private:
-  void markDirty() { dirty_ = true; }
+  struct Receipt {
+    net::ConnId conn;
+    long long gold, diamonds;
+    std::string reason, relic, drop;
+  };
+  std::unordered_map<std::string, std::vector<Receipt>> receipts_;
+  ReceiptSender receiptSender_;
+  std::unordered_map<const Account*, net::ConnId> settled_;
+  size_t committedBatch_ = 0;
+  bool retryPending_ = false;
+  void settleReceipts(bool apply);
+  void notifyReceipts();
+  void markDirty(const Account& a) { dirty_.insert(&a); }
+  bool loadJson(const std::filesystem::path& file, std::string& error);
+  bool readRecord(const json::Value& value, std::string& error);
+  bool openDatabase(bool create, std::string& error, bool readOnly = false);
+  using Rows = std::vector<std::pair<std::string, std::string>>;
+  Rows snapshot() const;
+  static bool writeRows(sqlite3* db, const Rows& rows, std::string& error);
+  static bool commit(sqlite3* db, const Rows& rows, std::string& error);
+  bool finishWrite(bool wait);
+  std::future<std::string> writer_;
+  std::unordered_set<const Account*> writing_;
   std::string newToken(Account& account);
   bool save(std::string& error) const;
 
   /** 用 unique_ptr 存，增加账号时已有账号的地址不变，房间里可以放心保存指针 */
   std::vector<std::unique_ptr<Account>> accounts_;
   std::filesystem::path file_;
-  bool dirty_ = false;
+  sqlite3* db_ = nullptr;
+  std::unordered_set<const Account*> dirty_;
+  std::unordered_map<std::string, Account*> names_;
+  std::unordered_map<std::string, Account*> tokenIndex_;
+  size_t saveErrors_ = 0;
   net::Clock::time_point lastSave_{};
 };
 

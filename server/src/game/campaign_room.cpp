@@ -22,9 +22,11 @@ constexpr double kFuseTriggerScale = 0.6;
 
 }  // namespace
 
-CampaignRoom::CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel, std::string host)
+CampaignRoom::CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel, std::string host,
+                           bool expedition)
     : Room("campaign", campaignLevels().front().world, std::move(send)),
       id_(std::move(id)),
+      expedition_(expedition),
       host_(std::move(host)),
       hostDeadline_(now + std::chrono::seconds(12)),
       startLevel_(std::min(startLevel, campaignLevels().size() - 1)),
@@ -65,7 +67,9 @@ int CampaignRoom::aliveMonsters() const {
 // ---------------------------------------------------------------- 关卡流程
 
 void CampaignRoom::tick(double dt, Clock::time_point now) {
+  expireSuspended(now);
   if (players_.empty()) return;
+  now = combatTime(now);
   now_ = now;
   // 大厅和战斗是两条连接。优先等原房主进场，离开后按进场顺序交接。
   if (!hasPlayer(host_) && now >= hostDeadline_) {
@@ -125,7 +129,49 @@ void CampaignRoom::setPhase(Phase phase, Clock::time_point now, int durationMs) 
   phaseEndsAt_ = now + std::chrono::milliseconds(durationMs);
 }
 
+void CampaignRoom::beginDraft(Clock::time_point now) {
+  // 每关开场允许换牌。补齐三枚以后，不再每一波都打断战斗。
+  if (!expedition_ || (wave_ > 0 && std::none_of(players_.begin(), players_.end(), [](const auto& p) {
+        return p.run.perks.active.size() < Expedition::capacity;
+      }))) return;
+  draftOpen_ = true;
+  earliestWave_ = phaseEndsAt_;
+  phaseEndsAt_ = now + std::chrono::milliseconds(Expedition::draftMs);
+  for (auto& p : players_) p.run.perks.deal(rng_);
+  ++runVersion_;
+}
+
+void CampaignRoom::pickPerk(const std::string& id, const std::string& key, double epoch, double wave,
+                            Clock::time_point now) {
+  if (!draftOpen_ || epoch != epoch_ || wave != wave_ || now >= phaseEndsAt_) return;
+  auto* p = findPlayer(id);
+  if (!p || !p->run.perks.choose(key)) return;
+  applyRun(*p);
+  // 全队提交后保留读秒反馈；不允许利用加入、离开或重复选牌延长截止时间。
+  if (std::none_of(players_.begin(), players_.end(), [](const auto& member) { return member.run.perks.pending(); })) {
+    phaseEndsAt_ = std::min(phaseEndsAt_, std::max(earliestWave_, now + std::chrono::milliseconds(1200)));
+  }
+  broadcastCampaignIfChanged();
+}
+
+void CampaignRoom::settleDraft() {
+  if (!draftOpen_) return;
+  draftOpen_ = false;
+  for (auto& p : players_) {
+    p.run.perks.settle();
+    applyRun(p);
+  }
+  for (auto& entry : disconnected_) entry.second.player.run.perks.settle();
+}
+
 void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
+  const bool retry = phase_ == Phase::Failed;
+  draftOpen_ = false;
+  for (auto& entry : disconnected_) {
+    auto& run = entry.second.player.run;
+    run.perks.beginLevel(retry);
+    run.loot.clear();
+  }
   secondWind_ = true;
   awaitingRevive_ = false;
   levelIndex_ = index;
@@ -171,6 +217,7 @@ void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
   nextZoneDamageAt_ = now + std::chrono::milliseconds(rules::kZoneTickMs);
   if (lv.feature == LevelFeature::Barrels) placeBarrels();
   for (Player& p : players_) {
+    p.run.perks.beginLevel(retry);
     p.run.ready = false;
     p.run.loot.clear();
     applyRun(p);
@@ -178,12 +225,15 @@ void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
     p.hp = p.maxHp;
     p.shieldUntil = p.rageUntil = p.lastAttackAt = {};
     p.shot = 0;
+    p.motion = {};
+    p.participation = {};
     p.moved = false;
     p.rescueMs = 0;
     p.sentRescueTenths = 0;
     if (phase_ != Phase::Failed) std::tie(p.x, p.y) = clearSpot(cx - 2, cx + 2, cy - 2, cy + 2);
   }
   setPhase(Phase::Intro, now, rules::kLevelIntroMs);
+  beginDraft(now);
   lastCampaignKey_ = campaignKey();
 
   json::Writer w;
@@ -206,6 +256,7 @@ void CampaignRoom::updatePhase(Clock::time_point now) {
   switch (phase_) {
     case Phase::Intro:
     case Phase::Break:
+      settleDraft();
       wave_++;
       spawnWave(now);
       beginTrial(now);
@@ -217,10 +268,6 @@ void CampaignRoom::updatePhase(Clock::time_point now) {
         setPhase(Phase::Complete, now);
         finishedAt_ = now;
         util::log("[闯关] " + label() + " 通关！");
-        // 从第 1 关一路打上来才有通关大奖，免得直接选最后一关来刷
-        if (startLevel_ == 0) {
-          for (Player& p : players_) reward(p, 0, gameConfig().rewards.campaignCompleteDiamonds, "通关全部关卡");
-        }
       }
       break;
     case Phase::Failed:
@@ -264,6 +311,7 @@ void CampaignRoom::checkOutcome(Clock::time_point now) {
   if (aliveMonsters() > 0) return;
   if (wave_ < static_cast<int>(level().waves.size())) {
     setPhase(Phase::Break, now, rules::kWaveBreakMs);
+    beginDraft(now);
     // 每波之间水晶回复一些
     if (crystal_) {
       const int regen = static_cast<int>(std::lround(crystal_->maxHp * rules::kCrystalRegenRatio));
@@ -433,8 +481,33 @@ bool CampaignRoom::hasPlayer(const std::string& name) const {
   return std::any_of(players_.begin(), players_.end(), [&](const Player& p) { return p.name == name; });
 }
 
-void CampaignRoom::onLeaving(const Player& p) {
-  disconnected_[p.name] = p.run;
+void CampaignRoom::expireSuspended(Clock::time_point wall) {
+  std::erase_if(disconnected_, [wall](const auto& entry) { return entry.second.expires <= wall; });
+}
+
+std::vector<std::string> CampaignRoom::reservedNames() const {
+  std::vector<std::string> names;
+  for (const auto& [name, entry] : disconnected_)
+    if (entry.reserved) names.push_back(name);
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+bool CampaignRoom::fullFor(const std::string& name) const {
+  size_t taken = playerCount();
+  for (const auto& [user, entry] : disconnected_)
+    if (entry.reserved && user != name) ++taken;
+  return taken >= static_cast<size_t>(rules::kPartyMaxPlayers);
+}
+
+void CampaignRoom::onLeaving(const Player& p, bool voluntary) {
+  const auto wall = Clock::now();
+  if (players_.size() == 1) emptySince_ = wall;
+  if (complete()) return;
+  const auto until = wall + std::chrono::milliseconds(rules::kRoomEmptyGraceMs);
+  auto& saved = disconnected_.insert_or_assign(p.name, Suspended{p, epoch_, until, !voluntary}).first->second.player;
+  saved.account = nullptr;
+  saved.conn = 0;
   if (p.name == host_) {
     host_.clear();
     for (const auto& q : players_) if (q.id != p.id) { host_ = q.name; break; }
@@ -469,11 +542,12 @@ auto CampaignRoom::runStats(Role id, const Run& r) -> RunStats {
   // 低伤高速职业的基础普攻只有 1。把整点加伤留到 3、7 级，其他等级只缩短间隔。
   const int bladeDamage = (r.bladeRank() + 1) / 4;
   const int bladeHaste = (r.bladeRank() - bladeDamage) * 2;
-  const int haste = (gear ? gear->haste : 0) + role.campaignHaste + r.windRank() * c.windHaste + bladeHaste;
+  const int haste = (gear ? gear->haste : 0) + role.campaignHaste + r.windRank() * c.windHaste + bladeHaste
+                    + (r.perks.has("wind") ? 12 : 0);
   return {
     (gear ? gear->hp : 0) + role.maxHp + role.campaignHp + r.armorRank() * c.armorHp + r.windRank() / 3,
     (gear ? gear->damage : 0) + bladeDamage,
-    std::min(55, (gear ? gear->skillHaste : 0) + r.focusRank() * c.focusHaste),
+    std::min(55, (gear ? gear->skillHaste : 0) + r.focusRank() * c.focusHaste + (r.perks.has("grace") ? 12 : 0)),
     std::max(50, role.cooldownMs * (100 - std::min(50, haste)) / 100)
   };
 }
@@ -517,8 +591,22 @@ int CampaignRoom::changeGear(Run& r, const std::string& key) {
 void CampaignRoom::writeRun(json::Writer& w, const Player& p) const {
   const auto& r = p.run;
   w.beginObject().key("name").string(p.name).key("shards").integer(r.shards);
+  if (phase_ == Phase::Cleared || phase_ == Phase::Complete) {
+    w.key("earnedClear").boolean(r.creditedEpoch == epoch_);
+    if (r.creditedEpoch == epoch_ && r.clearBatch > accounts().committedBatch()) w.key("rewardPending").boolean(true);
+  }
+  if (expedition_) {
+    w.key("perks").beginArray();
+    for (const auto& key : r.perks.active) w.string(key);
+    w.endArray();
+    if (draftOpen_) {
+      w.key("offers").beginArray();
+      for (const auto& key : r.perks.offers) w.string(key);
+      w.endArray().key("picked").string(r.perks.picked);
+    }
+  }
   w.key("relic").string(r.relic).key("loot").beginArray();
-  for (const auto& text : r.loot) w.string(text);
+  for (const auto& drop : r.loot) if (drop.batch <= accounts().committedBatch()) w.string(drop.text);
   w.endArray();
   w.key("revision").integer(r.revision).key("ready").boolean(r.ready);
   w.key("blade").integer(r.mainRank).key("focus").integer(r.mainRank);
@@ -554,7 +642,7 @@ void CampaignRoom::camp(const std::string& id, const std::string& action, const 
   auto& run = p->run;
   if (revision != run.revision) return;
   if (action == "next") {
-    if (p->name == host_) startLevel(levelIndex_ + 1, Clock::now());
+    if (p->name == host_) startLevel(levelIndex_ + 1, combatTime());
     return;
   }
   // 在副本上校验并结算，校验失败时既不扣款也不换装。
@@ -586,6 +674,7 @@ void CampaignRoom::camp(const std::string& id, const std::string& action, const 
 
 void CampaignRoom::afterSkill(Player& p, Clock::time_point now) {
   const auto& r = p.run;
+  if (r.perks.has("grace")) healPlayer(p, 1);
   if (r.pulse) explode({p.id, p.faction}, p.x, p.y, 125, pulseDamage(r), 18, now);
   if (r.bloom) {
     for (auto& ally : players_) {
@@ -607,11 +696,22 @@ void CampaignRoom::rewardLevelClear() {
   const int diamonds = clearDiamonds();
   const std::string reason = "完成第 " + std::to_string(levelIndex_ + 1) + " 关";
   for (Player& p : players_) {
-    p.run.shards += clearShards();
     p.run.ready = false;
+    if (!p.participation.eligible() || p.run.creditedEpoch == epoch_) continue;
+    ++p.run.earnedClears;
+    p.run.creditedEpoch = epoch_;
+    if (p.account) p.run.clearBatch = accounts().committedBatch() + 1;
+    p.run.shards += clearShards();
+    accounts().track(p.account, Milestone::Clear);
+    if (expedition_) accounts().track(p.account, Milestone::Expedition);
     reward(p, clearGold(), diamonds, reason);
     if (p.account && accounts().claimDailyBonus(*p.account)) reward(p, 0, rw.dailyFirstClearDiamonds, "今日首次通关");
+    // 尾关资格一经确认就与本关同批发奖，不在四秒后的胜利展示阶段重新取在线名单。
+    if (!startLevel_ && levelIndex_ + 1 == campaignLevels().size() &&
+        p.run.earnedClears == static_cast<int>(campaignLevels().size()))
+      reward(p, 0, rw.campaignCompleteDiamonds, "通关全部关卡");
   }
+  accounts().flushBattle();
 }
 
 void CampaignRoom::requestRestart(const std::string& playerId, Clock::time_point now) {
@@ -1129,11 +1229,55 @@ std::pair<double, double> CampaignRoom::spotNear(double x, double y, int radiusT
   return tileCenter(tx, ty);
 }
 
-void CampaignRoom::placeNewPlayer(Player& p, const JoinRequest& /*req*/) {
+void CampaignRoom::placeNewPlayer(Player& p, const JoinRequest& req) {
   p.faction = Faction::Heroes;
+  if (emptySince_) {
+    paused_ += Clock::now() - *emptySince_;
+    emptySince_.reset();
+    now_ = combatTime();
+  }
   if (host_.empty()) host_ = p.name;
+  bool sameLevel = false;
   if (auto it = disconnected_.find(p.name); it != disconnected_.end()) {
-    p.run = it->second;
+    auto& old = it->second.player;
+    // 续接成功但 welcome 丢失时，下一次重试仍能认领同一席位；普通进房重新签发。
+    if (!req.resumeKey.empty() && req.resumeKey == old.resumeKey) {
+      // 已射出的子弹、地雷仍引用原 id。大厅另一端换装不能改变本次续接的战斗配置。
+      p.id = old.id;
+      p.resumeKey = old.resumeKey;
+      p.role = old.role;
+      p.skills = old.skills;
+      p.skillReadyAt.resize(p.skills.size());
+      p.item = old.item;
+    }
+    p.run = std::move(old.run);
+    p.kills = old.kills;
+    p.itemReadyAt = old.itemReadyAt;
+    for (size_t i = 0; i < p.skills.size(); ++i) {
+      const auto pos = std::find(old.skills.begin(), old.skills.end(), p.skills[i]);
+      if (pos != old.skills.end()) p.skillReadyAt[i] = old.skillReadyAt[pos - old.skills.begin()];
+    }
+    sameLevel = it->second.epoch == epoch_;
+    if (sameLevel) {
+      p.x = old.x;
+      p.y = old.y;
+      p.hp = old.hp;
+      p.alive = old.alive;
+      p.downAt = old.downAt;
+      p.respawnAt = old.respawnAt;
+      if (!p.alive) {
+        p.rescueMs = old.rescueMs;
+        p.sentRescueTenths = old.sentRescueTenths;
+        p.rescuer = old.rescuer;
+      }
+      p.lastAttackAt = old.lastAttackAt;
+      p.healReadyAt = old.healReadyAt;
+      p.shieldUntil = old.shieldUntil;
+      p.rageUntil = old.rageUntil;
+      p.shot = old.shot;
+      p.motion = old.motion;
+      p.participation = old.participation;
+    }
     disconnected_.erase(it);
   } else {
     // 直接挑战高关或中途加入时给一套基础装备，重连不会反复领取。
@@ -1143,16 +1287,23 @@ void CampaignRoom::placeNewPlayer(Player& p, const JoinRequest& /*req*/) {
   p.run.ready = false;
   ++runVersion_;
   applyRun(p);
-  p.hp = p.maxHp;
-  std::tie(p.x, p.y) = respawnPoint(p);
+  if (sameLevel) {
+    p.hp = std::clamp(p.hp, 0, p.maxHp);
+  } else {
+    p.hp = p.maxHp;
+    std::tie(p.x, p.y) = respawnPoint(p);
+  }
   // 房主点开始之后，大家要从大厅跳到游戏页面再连进来，这期间房间是空的（tick 不推进）。
   // 第一个人进来时开场倒计时重新算，免得一进来怪物就出现
-  if (players_.empty() && phase_ == Phase::Intro && wave_ == 0) {
-    const auto now = Clock::now();
+  if (firstArrival_ && phase_ == Phase::Intro && wave_ == 0) {
+    firstArrival_ = false;
+    const auto now = combatTime();
     setPhase(Phase::Intro, now, rules::kLevelIntroMs);
+    beginDraft(now);
     nextMeteorAt_ = now + std::chrono::milliseconds(rules::kLevelIntroMs + rules::kMeteorIntervalMs);
     if (levelIndex_ == startLevel_) startedAt_ = now;
   }
+  if (draftOpen_ && p.run.perks.offers.empty()) p.run.perks.deal(rng_);
 }
 
 std::pair<double, double> CampaignRoom::respawnPoint(const Player& p) {
@@ -1232,6 +1383,7 @@ void CampaignRoom::updateRescues(double dt) {
       p.rescueMs = 0;
       p.sentRescueTenths = 0;
       // 原地站起来，回一半生命值
+      if (auto* rescuer = findPlayer(p.rescuer)) accounts().track(rescuer->account, Milestone::Rescue);
       revive(p, p.x, p.y, (p.maxHp + 1) / 2, p.rescuer);
       continue;
     }
@@ -1479,37 +1631,35 @@ void CampaignRoom::onMelee(const Attacker& attacker, double x, double y, double 
 
 // ---------------------------------------------------------------- 掉落
 
-void CampaignRoom::rollRelics(const Monster& m, Clock::time_point now) {
+void CampaignRoom::rollRelics(const Monster& m, Clock::time_point /*now*/) {
   const auto& cfg = gameConfig();
   const auto key = m.faust ? "faust" : m.stats->key;
   auto table = std::find_if(cfg.bossLoot.begin(), cfg.bossLoot.end(), [&](const auto& t) { return t.boss == key; });
   if (table == cfg.bossLoot.end()) return;
   std::uniform_int_distribution<int> percent(1, 100);
   for (auto& p : players_) {
-    if (!p.account || percent(rng_) > table->chance) continue;
+    if (!p.account || !p.participation.eligible() || percent(rng_) > table->chance) continue;
     int roll = percent(rng_);
     int tier = roll <= table->legend ? 3 : roll <= table->legend + table->epic ? 2 : 1;
     std::vector<const RelicConfig*> pool;
     for (const auto& gear : cfg.relics) {
-      if (gear.tier == tier && !p.account->ownsRelic(gear.id)) pool.push_back(&gear);
+      if (gear.tier == tier && !accounts().hasDrop(*p.account, gear.id)) pool.push_back(&gear);
     }
-    std::string text;
+    std::string relic, text;
     if (pool.empty()) {
       int refund = tier * 3;
       reward(p, 0, refund);
       text = "同品质已集齐 · 钻石 +" + std::to_string(refund);
     } else {
       const auto* gear = pool[std::uniform_int_distribution<size_t>(0, pool.size()-1)(rng_)];
-      accounts().grantRelic(*p.account, gear->id);
+      relic = gear->id;
       text = std::string(tier == 3 ? "传说" : tier == 2 ? "史诗" : "稀有") + " · " + gear->name + " 已入背包";
     }
-    p.run.loot.push_back(text);
+    accounts().queueDrop(*p.account, p.conn, relic, text);
+    p.run.loot.push_back({accounts().committedBatch() + 1, text});
     ++runVersion_;
-    json::Writer w;
-    w.beginObject().key("type").string("relicDrop").key("text").string(text).endObject();
-    send_(p.conn, w.str());
   }
-  accounts().flush(now, true);
+  accounts().flushBattle();
 }
 
 void CampaignRoom::dropLoot(const Monster& m, Clock::time_point now) {
@@ -1608,7 +1758,7 @@ void CampaignRoom::writeWelcomeExtras(json::Writer& w) const {
 void CampaignRoom::writeCampaign(json::Writer& w) const {
   using std::chrono::duration_cast;
   using std::chrono::milliseconds;
-  const auto now = Clock::now();
+  const auto now = combatTime();
   const LevelDef& lv = level();
   // 战斗阶段一般没有倒计时；坚守关卡的战斗阶段倒数到过关
   const bool timed = phase_ != Phase::Complete && (phase_ != Phase::Fighting || lv.surviveMs > 0);
@@ -1617,6 +1767,7 @@ void CampaignRoom::writeCampaign(json::Writer& w) const {
 
   w.beginObject();
   w.key("partyId").string(id_);
+  if (expedition_) w.key("expedition").boolean(true).key("draftOpen").boolean(draftOpen_);
   w.key("host").string(host_).key("epoch").integer(epoch_);
   w.key("gold").integer(clearGold()).key("diamonds").integer(clearDiamonds()).key("shards").integer(clearShards());
   w.key("runs").beginArray();
@@ -1673,6 +1824,12 @@ std::vector<std::string> CampaignRoom::playerNames() const {
 
 std::string CampaignRoom::campaignKey() const {
   std::string objective = std::to_string(timeSavedMs_) + "/";
+  // 即使停留在营地、没有任何操作，写锁解除后也要推送到账和掉落。
+  const auto batch = accounts().committedBatch();
+  for (const auto& p : players_) {
+    if (p.run.clearBatch > batch || (!p.run.loot.empty() && p.run.loot.back().batch > batch))
+      objective += "pending/";
+  }
   if (trial_.kind != LevelFeature::None) objective += std::to_string(trial_.version) + "/";
   for (const auto& b : beacons_) objective += std::to_string(20 * b.heldMs / gameConfig().campaign.beaconHoldMs) + "/";
   return objective + std::to_string(runVersion_) + "/" + std::to_string(levelIndex_) + "/" + std::to_string(wave_) + "/" + phaseName(phase_) + "/" +

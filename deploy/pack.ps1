@@ -16,7 +16,7 @@ try {
 Write-Host '== 压缩 =='
 $out = Join-Path $PSScriptRoot 'wilderness-deploy.tar.gz'
 # 服务端只带源码，到服务器上再编译；账号存档 server/data 不上传
-tar -czf $out -C $root server/src server/build.sh shared client/dist deploy/install.sh deploy/nginx.conf deploy/wilderness.service
+tar -czf $out -C $root server/src server/build.sh shared client/dist deploy/install.sh deploy/nginx.conf deploy/wilderness.service deploy/backup.py deploy/wilderness-backup.service deploy/wilderness-backup.timer deploy/README.md
 if ($LASTEXITCODE -ne 0) { throw '压缩失败' }
 
 Write-Host "完成：$out"

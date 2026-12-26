@@ -140,6 +140,22 @@ class Field {
   // 仅在入场时下发通往水晶的转角和下一跳，供选牌时预览行军路线。
   const std::vector<Corner>& approach() const { return routes_.front(); }
 
+  // 近敌隔墙时不能只凭距离停步。沿已有路点找最近的射角；走路要留身体宽度，射击只看视线。
+  Point guardAim(Point hero, Point enemy, double reach) const {
+    if (distance(hero, enemy) > reach) return enemy;
+    if (clear(hero, enemy)) return hero;
+    const Corner* angle = nullptr;
+    double best = std::numeric_limits<double>::infinity();
+    for (const auto& corner : approach()) {
+      const double d = distance(hero, corner.pos);
+      if (d >= best || distance(corner.pos, enemy) > reach || !clear(hero, corner.pos, kBody) ||
+          !clear(corner.pos, enemy)) continue;
+      best = d;
+      angle = &corner;
+    }
+    return angle ? angle->pos : towardCore(hero);
+  }
+
   Point towardPoint(Point p, Point goal) const {
     if (clear(p, goal, kBody)) return goal;
     const auto route = std::find_if(routes_.begin(), routes_.end(), [&](const auto& r) {

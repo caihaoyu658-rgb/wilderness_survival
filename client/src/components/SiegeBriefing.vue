@@ -18,6 +18,7 @@ import type { CardKind, SiegeCard, SiegeSpell } from '../../../shared/siege'
 import { buildings, monsters, skills, skillText, spellInfo, spellsFor, tips } from '@/game/siege/cards'
 import AppIcon from './AppIcon.vue'
 import SiegeIcon from './SiegeIcon.vue'
+import { archive, covenant, faction, letters, letterFor, postscript } from '@/game/siege/dawn'
 
 const props = defineProps<{
   map: 1 | 2
@@ -36,6 +37,10 @@ watch(() => props.attacking, side => { offense.value=side; magic.value=undefined
 const selected = computed(() => offense.value ? monster.value : building.value)
 const card = computed<SiegeCard>(()=>units[selected.value])
 const battlefield = computed(() => siegeMaps[props.map - 1])
+const expanded = ref(false)
+const found = ref(archive())
+const note = computed(() => letterFor(props.map, props.attacking))
+const collected = (id: string) => found.value.some(l => l.id === id)
 const spell = computed(()=>magic.value && spellInfo(magic.value,units))
 const numbers = computed(()=>{
   const k=selected.value, u=card.value
@@ -56,11 +61,44 @@ function preview(kind: CardKind) {
 
 <template>
   <div class="briefing" :class="{ offense }">
+    <div class="prologue">
+      <h3>借来的黎明</h3>
+      <p>{{ covenant }}</p>
+      <details @toggle="found = archive()">
+        <summary>两岸来信 · {{ found.length }}/4 <span>{{ found.length === 4 ? '第八夜已解锁' : '查看信匣' }}</span></summary>
+        <p>在两张地图各以攻守双方身份正常完赛，集齐四封信解锁「第八夜」。胜负都算，人机也可以。只保存在本浏览器，需新版主机支持。</p>
+        <div v-for="l in letters" :key="l.id" class="letter">
+          <small>{{ siegeMaps[l.map - 1].name }} · {{ faction(l.attack) }}</small>
+          <strong>{{ collected(l.id) ? l.title : '尚未抵达' }}</strong>
+          <p v-if="collected(l.id)">{{ l.text }}</p>
+        </div>
+        <div v-if="found.length === letters.length" class="letter"><b>尾声 · 第八夜</b><p>{{ postscript }}</p></div>
+      </details>
+    </div>
     <h2 id="siege-title">{{ locked ? '本局地图' : '选择地图' }}</h2>
     <div class="maps">
       <button v-for="m in siegeMaps" :key="m.id" class="map" :aria-pressed="m.id === map"
         :disabled="locked" @click="$emit('choose', m.id)">
-        <img :src="m.art" alt="" />
+        <img v-if="expanded" :src="m.art" alt="" decoding="async" />
+        <svg v-else viewBox="0 0 220 96" preserveAspectRatio="xMidYMid slice" aria-hidden="true" class="panorama">
+          <g v-if="m.id===1">
+            <path fill="#418397" d="M0 44 39 23 67 46 84 36 122 53 182 22 220 37V96H0Z"/>
+            <circle cx="135" cy="36" r="18" fill="#ffe1a7"/>
+            <path fill="#185069" d="M0 42 42 34 68 55H160L198 27 220 48V96H0Z"/>
+            <path fill="#44a3aa" d="M0 55H220V96H0Z"/>
+            <path stroke="#ffdda3" stroke-width="2" d="M122 57h26m-11 4h17m-42 4h24m-12 4h26"/>
+            <path fill="#102f48" d="M0 52 27 45 54 47 56 25H63L65 50 88 58 0 72ZM51 26 60 18 68 26ZM158 61 198 44 220 42V71Z"/>
+            <path fill="#ffdc89" d="M57 28h5v6h-5zM98 53h15l-4 4h-8zM104 39v12h-7z"/>
+          </g>
+          <g v-else>
+            <circle cx="128" cy="34" r="22" fill="#ffc580"/>
+            <path fill="#be513d" d="M0 35 50 45 72 28 107 58 160 43 181 22 220 41V96H0Z"/>
+            <path fill="#512941" d="M0 33 35 49 53 32 81 39 98 57 150 50 167 20 196 43 220 36V96H0Z"/>
+            <path fill="#ff9147" d="M67 38 79 45 76 49 100 62 142 56 162 44 165 33 173 47 161 48 154 56 113 66 162 74 101 90 46 75 92 64 71 55Z"/>
+            <path fill="#241d35" d="M0 45 50 54 68 70 97 79 0 96ZM220 50 190 53 172 67 132 88 220 96Z"/>
+            <path stroke="#291c30" stroke-width="2" fill="none" d="M43 37Q117 58 181 31M111 46v8h9v-9"/>
+          </g>
+        </svg>
         <small :class="{ lava: m.id === 2 }">
           <AppIcon :name="m.id === 1 ? 'waves' : 'flame'" :size="13" />{{ m.feature }}
         </small>
@@ -70,13 +108,19 @@ function preview(kind: CardKind) {
     </div>
     <p><b>{{battlefield.first}}先开放</b>{{ attacking ? battlefield.attack : battlefield.defend }}</p>
     <div class="objective" aria-live="polite">
-      <SiegeIcon :kind="map===1?'portal':'furnace'" class="emblem" />
+      <SiegeIcon v-if="expanded" :kind="map===1?'portal':'furnace'" class="emblem" />
+      <AppIcon v-else :name="attacking?'swords':'shield'" :size="24" />
       <div>
-        <strong>{{ attacking ? '进攻者 · 限时击碎水晶' : '守护者 · 守到倒计时结束' }}</strong>
-        <p v-if="attacking">在保护圈外召唤。用暗幕压制塔群，或等对方交掉守护再放陨星。</p>
-        <p v-else>采集{{battlefield.resource}}建塔，远端收益翻倍。分散布防，留生命源开守护挡陨星。</p>
+        <strong>{{ attacking ? '逐火人 · 限时击碎晨晶' : '守灯人 · 守到倒计时结束' }}</strong>
+        <p class="oath">“{{ note.oath }}”</p>
+        <p v-if="attacking">在保护圈外召唤。渡灯出现时，让怪物沿中路护送，抢下灯火可直接伤害晨晶。</p>
+        <p v-else>采集{{battlefield.resource}}建塔。渡灯出现时，跟住光圈夺取生命源，或留在晶旁开守护减伤。</p>
       </div>
     </div>
+    <button class="atlas-switch" :aria-expanded="expanded" @click="expanded=!expanded">
+      {{ expanded ? '收起实景与图鉴' : '查看实景地图与卡牌图鉴' }} {{ expanded ? '−' : '+' }}
+    </button>
+    <template v-if="expanded">
     <div class="tabs">
       <button v-for="side in [true,false]" :key="String(side)" :aria-pressed="side===offense"
         @click="offense=side; magic=undefined">{{side?'怪物':'建筑'}}图鉴</button>
@@ -112,6 +156,7 @@ function preview(kind: CardKind) {
         <p v-else-if="card.radius">命中后对半径 {{card.radius}} 内的其他怪物造成同等伤害</p>
       </template>
     </div>
+    </template>
   </div>
 </template>
 
@@ -121,6 +166,23 @@ function preview(kind: CardKind) {
   container-type: inline-size;
 }
 .offense { --side: #ffa087 }
+.prologue {
+  margin:0 0 16px; padding:14px 16px 10px; border:1px solid #d7995252; border-radius:12px;
+  background:radial-gradient(ellipse at 90% -50%,#e0a76c44,transparent 65%),linear-gradient(120deg,#1e243c,#0e2036);
+}
+.prologue h3 { margin:0; font:700 21px/1.3 Georgia,'Songti SC',SimSun,serif; letter-spacing:4px; color:#ffe4ac }
+.prologue h3::before { content:'◈'; margin-right:7px; color:var(--side) }
+.prologue p,.objective .oath { color:#f2e4c8 }
+.prologue details { margin-top:9px; border-top:1px solid #ffd59230 }
+.prologue summary { padding:9px 0 2px; cursor:pointer; font-size:13px; color:#ffd492 }
+.prologue summary span,.letter small { float:right; color:var(--side); font-size:12px }
+.letter { padding:10px 0; border-bottom:1px dashed #ffe0a338; font-size:14px }
+.letter p { line-height:1.8; text-wrap:pretty }
+.panorama { position:absolute; width:100%; height:100%; background:linear-gradient(#2f627f,#ffd59e) }
+.map:nth-child(2) .panorama { background:linear-gradient(#543456,#fe9c5b) }
+.map[aria-pressed=false] .panorama { opacity:.74 }
+.briefing .atlas-switch { display:block; width:100%; margin-bottom:14px; padding:9px; color:var(--side); font-size:13px }
+.objective > svg { flex:none; color:var(--side) }
 h2 {
   margin: 0 0 12px;
   font-size: 13px;

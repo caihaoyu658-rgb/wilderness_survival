@@ -25,18 +25,38 @@ namespace game {
 class GameServer : public net::WebSocketHandler {
  public:
   explicit GameServer(net::WebSocketServer& ws);
+  ~GameServer() override;
 
   void balanceChanged();
   void walletChanged(const Account& a);
+  void sendBalance(net::ConnId id, const Account& a);
   void onOpen(ConnId id) override;
   void onMessage(ConnId id, std::string_view text) override;
   void onClose(ConnId id) override;
 
   /** 每个逻辑帧调用一次 */
   void tick(double dt, Clock::time_point now);
+  void reportMetrics(long long maxTickLagMs);
 
  private:
+  struct AuthWindow {
+    Clock::time_point end{};
+    unsigned attempts = 0;
+    bool allow(Clock::time_point now, unsigned limit) {
+      if (now >= end) {
+        end = now + std::chrono::seconds(30);
+        attempts = 0;
+      }
+      if (attempts >= limit) return false;
+      ++attempts;
+      return true;
+    }
+  };
+
   struct Session {
+    AuthWindow auth;
+    AuthWindow goalRequests;
+    Clock::time_point nextGoalRefresh{};
     /** 认证过的账号；没登录（或令牌无效）时为空，不能建房间、进游戏 */
     Account* account = nullptr;
     /** 正在玩的游戏房间；还在大厅时为空 */
@@ -44,6 +64,7 @@ class GameServer : public net::WebSocketHandler {
     // 攻方没有 Player，攻防房间以连接为单位接收指令。
     SiegeRoom* siege = nullptr;
     std::string playerId;
+    bool actionEpoch = false;
     /** 在大厅里加入的、还没开始的闯关房间 id */
     std::string waitingRoom;
   };
@@ -75,6 +96,7 @@ class GameServer : public net::WebSocketHandler {
     size_t startLevel = 0;
     /** 开始之后的游戏；等待中为空 */
     std::unique_ptr<CampaignRoom> game;
+    bool expedition = false;
     size_t arenaSize = 0;
     std::unique_ptr<ArenaRoom> arena;
     size_t siegeSize = 0;
@@ -118,7 +140,15 @@ class GameServer : public net::WebSocketHandler {
   net::WebSocketServer& ws_;
   Room::SendFn send_;
   std::unordered_map<ConnId, Session> sessions_;
-  std::unique_ptr<TeamRoom> team_;
+  size_t received_ = 0;
+  size_t corrected_ = 0;
+  std::unordered_map<std::string, AuthWindow> authByName_;
+  Clock::time_point nextAuthSweep_{};
+  // 小房间全量广播，限制最坏单局开销；单账号跨分场仍然互斥。
+  static constexpr size_t teamLimit = 48;
+  std::vector<std::unique_ptr<TeamRoom>> teams_;
+  TeamRoom* nextTeam() const;
+  Clock::time_point nextLobby_{};
   std::vector<std::unique_ptr<Party>> parties_;
   int nextPartyId_ = 0;
   std::string lastLobby_;

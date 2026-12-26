@@ -1,13 +1,22 @@
 import type { CardKind, Point, SiegeCard, SiegeEffect, SiegeInit, SiegeSpell, SiegeState, SiegeUnit } from '../../../../shared/siege'
 import { blocked, buildings, core, distance, extraGuardian, flying, gateIndex, gateRadius, landing, onTerrain, price, region, spellInfo } from './cards'
+import { gateName, lensBox, placementLimit } from './aim'
 import { SiegeCamera } from './camera'
-import { firingArc, march } from './preview'
+import { firingArc, march, towerFocus } from './preview'
 import { paintTerrain } from './terrain'
 import { loadSiegeArt, type ArtProgress } from './art'
-import { feedback } from '../feedback'
+import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
+import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
+import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
+import { feedback, lightEffects } from '../feedback'
+import { presets, renderSize } from '../quality'
 
-type Motion = Point & { face: number; strike: number; hurt: number; moved: number; hp: number }
-type Burst = SiegeEffect & { at: number; source: string }
+type Motion = Point & {
+  face:number; strike:number; hurt:number; moved:number; hp:number
+  aimX:number; aimY:number; travel:number; step?:Point & {at:number}
+}
+type Burst = SiegeEffect & { at: number; source: string; total?: number }
+type Aim = { screen?:Point; gate?:Point; touch:boolean }
 const colors: Record<string,string> = {
   bolt:'#ffda62', frost:'#68deff', flare:'#ff812e', spring:'#58ffb2', hero:'#fff099',
   brute:'#ffcb5a', witch:'#d184ff', moth:'#e46cff', drake:'#ff743b', wisp:'#6fffdc',
@@ -28,16 +37,24 @@ export class SiegeField {
   private actors = new Map<string,Motion>()
   private drawOrder: SiegeUnit[] = []
   private bursts: Burst[] = []
+  private ruins:Ruin[]=[]
   private last = 0
-  private coreHit = 0
-  private hp?: number
+  private corePulse?: Pulse & {at:number}
   private state?: SiegeState
+  private quality = feedback.quality
+  private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
     this.c = canvas.getContext('2d', {alpha:false})!
     this.camera=new SiegeCamera(init)
-    canvas.width=1600
-    canvas.height=1000
+    this.resize()
+  }
+
+  private resize() {
+    this.quality=feedback.quality
+    const size=renderSize(1600,1000,this.quality)
+    this.c.canvas.width=size.width
+    this.c.canvas.height=size.height
   }
 
   async prepare(report: (progress: ArtProgress) => void) {
@@ -55,44 +72,62 @@ export class SiegeField {
     overview.fillRect(0,0,320,200)
   }
 
-  update(state: SiegeState) {
+  update(state: SiegeState, pulse?: Pulse) {
     const now=performance.now()
     const prev=this.state
     this.state=state
     // 纵坐标来自快照，帧间只插值显示位置，无需每帧复制并排序。
     this.drawOrder=[...state.units].sort((a,b)=>a.y-b.y)
-    if (this.hp !== undefined && this.hp>state.hp) this.coreHit=now
-    this.hp=state.hp
-    const present=new Set<string>()
+    if (state.phase!=='playing' || state.tides?.offers?.length) this.corePulse=undefined
+    else if (pulse) {
+      const old=this.corePulse
+      // 同批小怪的连击不覆盖首破和守护的起势。
+      if (!old || now-old.at>=220 || old.kind==='tap' || (pulse.kind!=='tap' && old.kind!=='first'))
+        this.corePulse={...pulse,at:now}
+    }
+    const present=new Map<string,SiegeUnit>()
     for (const u of state.units) {
       if (!u.hp) continue
-      present.add(u.id)
+      present.set(u.id,u)
       let a=this.actors.get(u.id)
       if (!a) {
-        a={x:u.x,y:u.y,face:u.x>800?-1:1,strike:0,hurt:0,moved:0,hp:u.hp}
+        a={x:u.x,y:u.y,face:u.x>800?-1:1,strike:0,hurt:0,moved:0,hp:u.hp,aimX:0,aimY:0,travel:0}
         this.actors.set(u.id,a)
       }
       if (u.hp<a.hp) a.hurt=now
       a.hp=u.hp
     }
     for (const id of this.actors.keys()) if (!present.has(id)) this.actors.delete(id)
+    const totals=state.effects.length?hitTotals(state.effects):undefined
     for (const fx of state.effects) {
       const actor=this.actors.get(fx.id)
       if (actor && (fx.kind==='attack' || fx.kind==='skill' || fx.kind==='heal' || fx.kind==='harvest')) {
         actor.strike=now
-        if (Math.abs(fx.tx-fx.x)>5) actor.face=Math.sign(fx.tx-fx.x)
+        const dx=fx.tx-fx.x, dy=fx.ty-fx.y
+        const d=Math.hypot(dx,dy)
+        if (Math.abs(dx)>5) actor.face=Math.sign(dx)
+        actor.aimX=d?dx/d:0
+        actor.aimY=d?dy/d:0
       }
-      const source=state.units.find(u=>u.id===fx.id)?.kind || prev?.units.find(u=>u.id===fx.id)?.kind || ''
-      this.bursts.push({...fx,at:now,source})
+      const source=present.get(fx.id)?.kind || prev?.units.find(u=>u.id===fx.id)?.kind || ''
+      if (fx.kind==='death' && buildings.some(k=>k===source) && !lightEffects()) {
+        this.ruins.push({x:fx.tx,y:fx.ty,kind:source,at:now})
+      }
+      this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
+    }
+    if (this.ruins.length) {
+      const occupied=state.units.filter(u=>u.hp && u.kind!=='hero' && buildings.includes(u.kind))
+      this.ruins=keepRuins(this.ruins,now,occupied)
     }
   }
 
-  private sprite(kind:string,x:number,y:number,size:number,frame=0,face=1) {
+  private sprite(kind:string,x:number,y:number,size:number,frame=0,face=1,stretch=1) {
     const c=this.c
     const guardian=extraGuardian(kind,frame)
     c.save()
-    c.translate(x,y)
-    c.scale(face,1)
+    // 脚底固定：待机呼吸和塔身压缩不改变实际坐标。
+    c.translate(x,y+(1-stretch)*size*.22)
+    c.scale(face,stretch)
     if (guardian) {
       c.imageSmoothingEnabled=false
       c.drawImage(guardian,-size/2,-size*.78,size,size)
@@ -134,17 +169,20 @@ export class SiegeField {
 
   private bar(x:number,y:number,w:number,ratio:number,color:string) {
     const c=this.c
+    const height=Math.max(6,2.4*this.pixel)
+    w=Math.max(w,12*this.pixel)
     c.fillStyle='#0c172be6'
     c.beginPath()
-    c.roundRect(x-w/2-2,y-2,w+4,10,4)
+    c.roundRect(x-w/2-2,y-2,w+4,height+4,4)
     c.fill()
     c.fillStyle=color
-    c.fillRect(x-w/2,y,ratio*w,6)
+    c.fillRect(x-w/2,y,ratio*w,height)
     c.fillStyle='#ffffff73'
     c.fillRect(x-w/2,y,ratio*w,2)
   }
 
   private arc(p:Point,r:number,angle:number,sweep:number,color:string,width:number) {
+    if (!(r>0)) return
     const c=this.c
     c.strokeStyle=color
     c.lineWidth=width
@@ -161,7 +199,21 @@ export class SiegeField {
     const warn=!water && !lava && s.lavaMs<=this.init.config.tactics.lavaWarnMs
     const pulse=.5+.5*Math.sin(now/100)
     c.save()
+    const cam=this.camera, simple=lightEffects()
     for (const z of this.init.zones) {
+      if (z.x>cam.left+cam.width+40 || z.x+z.w<cam.left-40 ||
+          z.y>cam.top+cam.height+80 || z.y+z.h<cam.top-40) continue
+      if (simple) {
+        // 低特效不逐点叠加渐变，仍明确区分预警、喷发和可通行的桥面。
+        if (warn || lava) {
+          c.fillStyle=warn?'#ffe87366':'#ff542b99'
+          c.fillRect(z.x,z.y,z.w,z.h)
+          c.strokeStyle=warn?'#ffe992':'#ffb668'
+          c.lineWidth=2*this.pixel
+          c.strokeRect(z.x,z.y,z.w,z.h)
+        }
+        continue
+      }
       const n=water?Math.round(z.h/14):Math.ceil(z.w/11)
       for(let j=0;j<n;j++) {
         const seed=(j*37+z.x+z.y)*.375
@@ -185,17 +237,43 @@ export class SiegeField {
     c.restore()
     // 用飘落的樱花和向上漂浮的火星区分两处外场，粒子只作环境提示。
     const b=this.camera.bounds
-    for(let i=0;i<72;i++) {
+    const count=simple?0:presets[this.quality].particles*(this.pixel>3?1:3)
+    for(let i=0;i<count;i++) {
       const offset=now/(water?9100:5700)+i*.618
       const t=offset%1, j=Math.floor(offset)
       const x=b.x+(i*163+j*71)%b.w + 35*Math.sin(i+4*t)
       const y=b.y+i*119%b.h + (water?1:-1)*210*(t-.5)
+      if (x<cam.left-18 || x>cam.left+cam.width+18 || y<cam.top-18 || y>cam.top+cam.height+18) continue
       c.save()
-      c.globalAlpha=Math.sin(t*Math.PI)*.84
+      c.globalAlpha=Math.sin(t*Math.PI)*.83
       c.translate(x,y)
-      c.rotate(t*6+i)
-      if(water) this.ellipse(0,0,5,'#ffd2e2','',0,2.4)
-      else this.ellipse(0,0,2.2,'#ffcf64','',0,4.3)
+      const scale=Math.min(1.8,Math.max(1,this.pixel*.64))
+      c.scale(scale,scale)
+      if (water) {
+        // 缺口与淡色折面使花瓣在翻转时保持轮廓，避开亮白的技能标记。
+        c.rotate(t*5+i)
+        c.scale(1,.64+.36*Math.cos(i+t*pi2))
+        c.beginPath()
+        c.moveTo(-7,0)
+        c.quadraticCurveTo(1,-8,7,-2)
+        c.lineTo(4,0)
+        c.lineTo(7,2)
+        c.quadraticCurveTo(1,8,-7,0)
+        c.fillStyle=i%2?'#ffc3d5':'#ffe0ed'
+        c.fill()
+        c.beginPath()
+        c.moveTo(-6,0)
+        c.quadraticCurveTo(0,5,4,0)
+        c.fillStyle='#ef8fbb'
+        c.fill()
+      } else {
+        c.rotate(Math.sin(4*t+i)*.42)
+        c.beginPath()
+        c.moveTo(0,8); c.lineTo(-2.5,-1); c.lineTo(0,-6); c.lineTo(2.5,-1)
+        c.fillStyle='#ff9b39'
+        c.fill()
+        this.ellipse(0,-2,1.5,'#fff4b6','',0,3)
+      }
       c.restore()
     }
     if (warn) {
@@ -242,6 +320,51 @@ export class SiegeField {
     }
   }
 
+  // 舟沿中路行驶，不参与碰撞。圈半径和位置全由快照给出，避免视觉与占领脱节。
+  private ferry(now:number, f:NonNullable<SiegeState['ferry']>) {
+    const c=this.c, {x,y,endX,radius:r}=f
+    const light=f.leader==='attack'?'#ff9766':f.leader==='defend'?'#65f5f2':'#ffe39a'
+    const still=lightEffects()
+    const motion=still?0:now
+    c.save()
+    c.lineCap='round'
+    c.strokeStyle=light
+    c.lineWidth=4
+    c.setLineDash([12,13])
+    c.lineDashOffset=-motion/50
+    c.beginPath()
+    c.moveTo(x,y)
+    c.lineTo(f.phase==='result' && f.leader==='attack'?core.x:endX,y)
+    c.stroke()
+    c.setLineDash([])
+    this.ellipse(endX,y,14,'#16182e',light,3)
+    if (f.phase!=='result') {
+      this.ellipse(x,y,r,light+'21','#122234aa',8)
+      this.ellipse(x,y,r,'',light,3)
+      ferryGauge(c,f)
+    }
+    // 黄铜船骨、双燕结和一盏随阵营变色的灯。
+    c.translate(x,y+Math.sin(motion/340)*3)
+    c.scale(x<core.x?1:-1,1)
+    if(!still) this.glow(0,-20,75,light+'9c')
+    c.fillStyle='#40233b'
+    c.strokeStyle='#ffe2a0'
+    c.lineWidth=3
+    c.beginPath()
+    c.moveTo(-44,-6); c.quadraticCurveTo(0,9,48,-12); c.lineTo(25,13); c.lineTo(-26,13)
+    c.closePath(); c.fill(); c.stroke()
+    c.beginPath()
+    c.moveTo(-18,1); c.lineTo(-18,-42); c.lineTo(14,-42); c.moveTo(0,-42); c.lineTo(0,-34)
+    c.stroke()
+    c.fillStyle=light
+    c.beginPath()
+    c.moveTo(0,-39); c.lineTo(14,-23); c.lineTo(0,-6); c.lineTo(-14,-23)
+    c.closePath(); c.fill(); c.stroke()
+    this.ellipse(0,-23,5,'#ffffe7')
+    swallowKnot(c,-18,-42,light)
+    c.restore()
+  }
+
   private landmarks(now:number,hover:number) {
     const water=this.init.map===1, c=this.c
     for(const [i,g] of (this.init.gates??[]).entries()) {
@@ -276,12 +399,29 @@ export class SiegeField {
       for(let j=0;j<6;j++) this.arc(g,r-6,now/1800+j*pi2/6,.53,'#fffab4',4)
       this.sprite(water?'portal':'furnace',g.x,g.y+41,174)
       this.glow(g.x,g.y-16,60+10*Math.sin(now/250),color+'9a')
-      for(let j=0;j<15;j++){
+      if (!lightEffects()) for(let j=0;j<15;j++){
         const t=(now/1700+.23*j)%1
         this.ellipse(g.x+Math.sin(j*4.3+t)*53,g.y-110*t,3*Math.sin(t*Math.PI),water?'#ecffff':'#ffef94')
       }
-      this.label(water?(i?'水门 → 南桥':'水门 → 北桥'):'熔炉 · 生命 +35%',g.x,g.y+82,water?'#b9ffff':'#fff4aa',22)
-      this.label('召唤八折',g.x,g.y+122,'#ffeda5',19)
+      if (this.pixel>2) {
+        const px=this.pixel
+        c.translate(g.x,g.y+r+11*px)
+        c.scale(px,px)
+        c.fillStyle=focus?'#603816':'#08172de8'
+        c.strokeStyle=color
+        c.lineWidth=1
+        c.beginPath()
+        c.roundRect(-30,-9,60,18,8)
+        c.fill()
+        c.stroke()
+        c.font='bold 11px "Microsoft YaHei", sans-serif'
+        c.textAlign='center'
+        c.fillStyle='#fff5cf'
+        c.fillText(gateName(this.init.map,i)+' · 八折',0,4)
+      } else {
+        this.label(water?(i?'水门 → 南桥':'水门 → 北桥'):'熔炉 · 生命 +35%',g.x,g.y+82,water?'#b9ffff':'#fff4aa',22)
+        this.label('召唤八折',g.x,g.y+122,'#ffeda5',19)
+      }
       c.restore()
     }
   }
@@ -290,7 +430,8 @@ export class SiegeField {
     const c=this.c, info=spellInfo(spell,this.init.config)
     const {radius:r,color}=info
     const attack=spell==='drum'||spell==='meteor'||spell==='veil'
-    const t=now/850
+    const simple=lightEffects()
+    const t=simple?0:now/850
     c.save()
     this.ellipse(p.x,p.y,r,color+'31','#15163692',6)
     this.ellipse(p.x,p.y,r,'',color,3)
@@ -300,7 +441,8 @@ export class SiegeField {
       this.ellipse(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r,4,'#ffffd2')
     }
     if (ms!==undefined) {
-      for (let i=0;i<22;i++) {
+      const motes=simple?0:this.pixel>3?8:22
+      for (let i=0;i<motes;i++) {
         const u=(t+i*.26)%1, a=i*2.4, radius=r*(.4+.5*Math.sin(i+1)**2)
         const x=p.x+Math.cos(a)*radius, y=p.y+Math.sin(a)*radius
         c.globalAlpha=Math.sin(u*Math.PI)
@@ -308,10 +450,11 @@ export class SiegeField {
       }
       c.globalAlpha=1
       if(spell==='meteor') {
-        const remaining=ms/info.ms
+        const remaining=Math.min(1,ms/Math.max(1,info.ms))
         this.ellipse(p.x,p.y,r*remaining,'#ff3c2642','#fff7bc',4)
-        this.glow(p.x,p.y,88+22*Math.sin(now/72),'#ff672995')
-        this.sprite(spell,p.x+104*remaining,p.y-204*remaining+20,100)
+        this.glow(p.x,p.y,simple?88:88+22*Math.sin(now/72),'#ff672995')
+        if (feedback.reduced) this.sprite(spell,p.x,p.y+20,70)
+        else this.sprite(spell,p.x+104*remaining,p.y-204*remaining+20,100)
       }
       const y=p.y-r<this.camera.top+48?p.y+r-9:p.y-r+3
       this.sprite(spell,p.x-58,y,38)
@@ -331,12 +474,16 @@ export class SiegeField {
     this.orderArea(p,spell,now)
     const monsterAura=spell==='drum'||spell==='ice'
     let count=0, healing=0
-    const mark=(at:Point)=>{
-      this.ellipse(at.x,at.y+3,40,color+'60','#0a152f',5,17)
-      this.ellipse(at.x,at.y+3,40,'',color,3,17)
+    const mark=(at:Point,tone=color)=>{
+      this.ellipse(at.x,at.y+3,40,tone+'60','#0a152f',5,17)
+      this.ellipse(at.x,at.y+3,40,'',tone,3,17)
       count++
     }
-    for(const u of s.units) {
+    const strike=spell==='meteor'?meteorWindow(p,rules.meteorMs,s.units,buildings,rules,s.orders?.defend):undefined
+    if (strike) {
+      for (const u of strike.exposed) mark(u)
+      for (const u of strike.guarded) mark(u,'#7af6ff')
+    } else for(const u of s.units) {
       if(!u.hp || distance(u,p)>radius) continue
       const building=u.kind!=='hero' && buildings.includes(u.kind)
       if(monsterAura !== (!building && u.kind!=='hero')) continue
@@ -349,11 +496,20 @@ export class SiegeField {
     }
     const crystal=spell==='ward' && distance(core,p)<=radius
     if(crystal) mark(core)
-    const caption=spell==='heal'?'预计回复 '+healing:spell==='veil'?'可停用 '+count+' 座':
-      spell==='meteor'?'圈内 '+count+' 个目标':(crystal?'含水晶 · ':'')+'覆盖 '+count+' 个目标'
+    let caption=strike?.label ?? (spell==='heal'?'预计回复 '+healing:spell==='veil'?'可停用 '+count+' 座':
+      (crystal?'含水晶 · ':'')+'覆盖 '+count+' 个目标')
+    const incoming=s.orders?.attack
+    if (spell==='ward' && incoming?.spell==='meteor' && incoming.ms>0 && meteorInTime(s.ms,incoming.ms)) {
+      const risk=meteorWindow(incoming,incoming.ms,s.units,buildings,rules,{...p,spell:'ward',ms:rules.wardMs})
+      if (risk.total && !risk.harmless) {
+        caption=rules.wardMs<=incoming.ms?'守护会提前失效':'落点内减伤 '+risk.guarded.length+'/'+risk.total
+        for (const u of risk.exposed) brackets(this.c,u,Math.max(35,7*this.pixel),'#ff9958',Math.max(3,1.5*this.pixel))
+      }
+    }
     const cam=this.camera, pad=128/cam.zoom
     const x=Math.max(cam.left+pad,Math.min(cam.left+cam.width-pad,p.x))
     this.label(caption,x,p.y-cam.top<radius+38?p.y+radius+24:p.y-radius-16,'#fffcde',20)
+    return caption
   }
 
   private gates(attack:boolean) {
@@ -388,13 +544,14 @@ export class SiegeField {
     c.moveTo(origin.x,origin.y)
     for(const p of path) c.lineTo(p.x,p.y)
     c.lineJoin='round'
+    const width=Math.max(4,1.5*this.pixel)
     c.strokeStyle='#182441aa'
-    c.lineWidth=8
+    c.lineWidth=width*2
     c.stroke()
     c.strokeStyle='#ffe7a4'
-    c.lineWidth=4
-    c.setLineDash([12,9])
-    c.lineDashOffset=-now/30
+    c.lineWidth=width
+    c.setLineDash([width*3,width*2])
+    c.lineDashOffset=feedback.reduced?0:-now/30
     c.stroke()
     c.restore()
     let prev=origin
@@ -408,25 +565,46 @@ export class SiegeField {
       }
       prev=p
     }
-    this.ellipse(prev.x,prev.y,15,'','#ffefad',4)
+    brackets(c,prev,prev===core?72:Math.max(35,7*this.pixel),'#ffefad',Math.max(3,1.5*this.pixel))
   }
 
   private crystal(now:number) {
     const c=this.c
-    const flash=this.coreHit>0 && now-this.coreHit<180
-    const pulse=feedback.reduced ? 0 : Math.sin(now/460)
-    this.glow(800,462,104,flash?'#ff6655':'#85fffe95')
-    this.ellipse(800,500,60,'#00517055','#beffff',3,29)
+    const hit=this.corePulse, sinceHit=hit?Math.max(0,now-hit.at):0
+    const active=hit && sinceHit<impactMs[hit.kind]
+    const tone=hit?.kind==='ward'?'#69fdef':hit?.kind==='first'?'#ffe59b':'#ff9965'
+    const level=fractureLevel(this.state!.hp,this.init.config.core.maxHp)
+    const critical=level===3
+    const hue=critical?'#ff977f':'#8cffff'
+    const reduced=lightEffects()
+    const pulse=reduced ? 0 : Math.sin(now/460)
+    if (this.state!.tides?.surgeMs) {
+      const attack=this.init.self===this.init.attacker
+      const hue=attack?'#ff9456':'#8affec'
+      this.ellipse(800,500,96+5*pulse,hue+'24',hue,4,54)
+      this.ellipse(800,500,116+7*pulse,'transparent',hue+'90',2,66)
+    }
+    this.glow(800,462,104,active && sinceHit<150 && !reduced?tone+'c4':hue+'95')
+    this.ellipse(800,500,60,'#00517055',hue,3,29)
+    seal(c,core,73+2*pulse,hue,reduced?0:now/7100,Math.max(2.6,this.pixel))
     c.save()
     if(this.state!.units.some(u=>u.hp && Math.abs(u.x-800)<48 && u.y>=405 && u.y<500)) c.globalAlpha=.52
-    this.sprite('core',800+(flash && !feedback.reduced?Math.sin(now/11)*5:0),486+4*pulse,137)
+    const shift=active && !reduced?recoil(hit.kind,sinceHit):0
+    const angle=active?impactAngle[hit.side]:0
+    const x=800-shift*Math.cos(angle), y=486+4*pulse-shift*Math.sin(angle)
+    this.sprite('core',x,y,137)
+    crystalScars(c,x,y,level)
     c.restore()
-    const motes=feedback.reduced?0:10
+    const motes=reduced?0:10
     for (let i=0;i<motes;i++) {
       const t=(i*.3+now/2100)%1
       this.ellipse(800+56*Math.cos(i*4.8+now/1130),507-130*t,1+2*Math.sin(t*Math.PI),'#e9ffff')
     }
-    this.bar(800,365,110,this.state!.hp/this.init.config.core.maxHp,flash?'#ff8968':'#4decff')
+    if (active) {
+      crystalImpact(c,core,hit.kind,angle,sinceHit/impactMs[hit.kind],tone,reduced)
+      if (hit.kind==='first') this.label('首破',800,347,tone,23)
+    }
+    this.bar(800,365,110,this.state!.hp/this.init.config.core.maxHp,active?tone:critical?'#ff8968':'#4decff')
   }
 
   private unit(u:SiegeUnit,a:Motion,now:number,selected:boolean) {
@@ -438,9 +616,11 @@ export class SiegeField {
     const attacking=a.strike && now-a.strike<260
     const moving=now-a.moved<130 && a.moved>0
     const airborne=flying(kind)
-    const beat=now/(airborne?90:125)+Number(u.id.slice(1))
+    const heavy=kind==='ram' || kind==='brute'
+    const seed=Number(u.id.slice(1))||0
+    const beat=feedback.reduced?0:airborne?now/90+seed:a.travel/(heavy?26:18)
     const stride=moving||airborne?Math.floor(beat)%2:0
-    const lift=airborne?10+6*Math.sin(beat*1.5):moving?Math.abs(Math.sin(beat*Math.PI))*6:0
+    const lift=airborne?10+6*Math.sin(beat*1.5):moving?Math.abs(Math.sin(beat*Math.PI))*(heavy?3:6):0
     const frame=hero && attacking?1:stride
     const color=mine?'#ffef77':hero || tower?'#63eaff':'#ff8062'
     if (selected) {
@@ -455,16 +635,22 @@ export class SiegeField {
       }
       if (card?.skillRadius) this.ellipse(x,y,card.skillRadius,'#d473f522','#e3acff',3)
     }
+    if (a.step && !lightEffects()) {
+      const t=Math.max(0,now-a.step.at)/335
+      if (t<1) footDust(c,a.step,t)
+    }
     this.ellipse(x,y+5,size*.39,'#1f142663',selected||mine?'#ffec78':color,selected?5:2,size*.16)
     if (this.init.map===1 && !airborne && onTerrain(a,this.init)) {
-      const ripple=now%820/820
+      const ripple=feedback.reduced ? .35 : now%820/820
       this.ellipse(x,y,24+ripple*24,'','#d0ffffcc',2,8+9*ripple)
     }
     if (u.slowMs) this.ellipse(x,y,32,'#97fbff7f','#aaffff',3,13)
-    const recoil=attacking?Math.sin((now-a.strike)/260*Math.PI):0
+    const push=attacking && !feedback.reduced && kind!=='spring'?attackPush(kind,now-a.strike):0
+    const idle=!moving && !airborne && !tower && !attacking && !lightEffects()
+    const stretch=idle?1+.023*Math.sin(now/(heavy?490:360)+seed*1.73):1+Math.min(0,push)*.011
     c.save()
-    if (a.hurt>0 && now-a.hurt<135) c.filter='brightness(1.8)'
-    this.sprite(u.role??kind,x+(tower?0:recoil*9*a.face),y-lift-(tower?recoil*6:0),size,frame,tower?1:a.face)
+    if (!lightEffects() && a.hurt>0 && now-a.hurt<135) c.filter='brightness(1.55)'
+    this.sprite(u.role??kind,x+push*a.aimX,y-lift+push*a.aimY,size,frame,tower?1:a.face,stretch)
     c.restore()
     if (u.shieldMs) this.ellipse(x,y-24,51,'#ffe47d44','#ffdf6b',4)
     if (u.stats?.suppressed) {
@@ -495,12 +681,18 @@ export class SiegeField {
 
   private effect(e:Burst,now:number) {
     const c=this.c
-    const t=(now-e.at)/640
+    // rAF 的时间戳偶尔早于刚到的网络帧，避免第一帧出现负半径。
+    const age=Math.max(0,(now-e.at)/640)
+    const t=feedback.reduced ? .55 : age
     const heal=e.kind==='heal'
     const color=heal?'#70ffb6':colors[e.source] || '#ff8958'
     const {tx,ty}=e
+    // 省去视野外的光晕和粒子；有起止点的弹道仍保留，避免裁断跨屏攻击。
+    const cam=this.camera, margin=Math.max(200,e.radius*1.6)
+    if (Math.max(tx,e.x)<cam.left-margin || Math.min(tx,e.x)>cam.left+cam.width+margin ||
+        Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
-    c.globalAlpha=Math.min(1,(1-t)*2)
+    c.globalAlpha=Math.min(1,(1-age)*2)
     if(e.kind==='life') {
       this.label((e.amount>0?'+':'')+e.amount,tx,ty-36-52*t,e.amount>0?'#95ffba':'#ffac7a',24)
     } else if (e.kind==='lava' || e.kind==='upgrade' || e.kind==='sell' || e.kind==='capture') {
@@ -517,32 +709,73 @@ export class SiegeField {
       this.glow(tx,ty,r*1.3,tone)
       this.ellipse(tx,ty,r*Math.sqrt(t),tone+'42','#fff4d0',6)
       if(gate) this.ellipse(e.x,e.y,r*(1-t),'',tone,8)
-      const sparks=feedback.reduced?5:24
+      const sparks=lightEffects()?0:this.pixel>3?8:24
       for(let j=0;j<sparks;j++) {
         const a=j*2.4, d=r*(.4+.6*Math.sin(j)**2)*(meteor?Math.sqrt(t):1)
         this.ellipse(tx+d*Math.cos(a),ty+d*Math.sin(a)-t*48,5*(1-t),'#fffbee','',0,8*(1-t))
       }
       this.label(meteor?'陨星':gate?(this.init.map===1?'越海突袭':'熔炉强化'):'复苏',tx,ty-70-t*55,'#fff6bc',25)
+    } else if (e.kind==='skill') {
+      // 岩甲只作用于自身，不把光环画成群体护盾。
+      const shield=e.source==='brute'
+      const radius=shield?48:e.radius
+      const reach=radius*(.35+.65*Math.min(1,t*2.5))
+      this.ellipse(tx,ty,reach,color+'28',color,3,shield?reach*.6:reach)
+      if (!lightEffects()) {
+        seal(c,e,reach*.82,color,(e.source==='witch'?-1:1)*t*.78,3)
+        if (!shield) {
+          this.arc(e,reach,-Math.PI+t*2,.92,'#fffada',5)
+          this.arc(e,reach,t*2,.92,'#fffada',5)
+        }
+      }
+    } else if (e.kind==='spawn' && e.source!=='hero') {
+      const tone=buildings.some(k=>k===e.source)?'#95fff1':'#ffd78b'
+      const r=38+24*Math.sin(t*Math.PI)
+      seal(c,e,r,tone,t*.6,Math.max(3,this.pixel*1.3))
+      if (!lightEffects()) this.glow(tx,ty-14,60*(1-t),tone+'99')
     } else if (e.kind==='order') {
       this.ellipse(tx,ty,e.radius*Math.min(1,t*1.35),'',e.id==='attack'?'#ffcc68':'#b7ffff',5)
     } else if (e.kind==='attack'||heal) {
-      const p=Math.min(1,t*3)
+      const melee=!heal && (e.source==='wolf' || e.source==='imp' || e.source==='brute' || e.source==='ram')
+      const style=strikeStyle(e.source)
+      const p=Math.min(1,t*640/style.travel)
       const h=buildings.some(k=>k===e.source)?50:26
-      const x=e.x+(tx-e.x)*p, y=e.y-h+(ty-22-e.y+h)*p - 31*Math.sin(p*Math.PI)
-      if (p<1) {
-        c.strokeStyle=color
-        c.lineWidth=5
-        c.lineCap='round'
-        c.beginPath()
-        c.moveTo(x-(tx-e.x)*.14,y-(ty-e.y)*.14)
-        c.lineTo(x,y)
-        c.stroke()
-        this.glow(x,y,24,color)
-        this.ellipse(x,y,6,'#fffbe2')
+      const dx=tx-e.x, dy=ty-22-e.y+h
+      const x=e.x+dx*p, y=e.y-h+dy*p-style.arc*Math.sin(p*Math.PI)
+      if (melee && p<1) {
+        slash(c,e,{x:tx,y:ty},p,color)
+      } else if (p<1) {
+        if (!lightEffects()) this.glow(x,y,24,color)
+        if (e.source==='frost' || e.source==='bolt' || e.source==='flare') {
+          shot(c,x,y,dx,dy-style.arc*Math.PI*Math.cos(p*Math.PI),e.source,color)
+        } else {
+          c.strokeStyle=color
+          c.lineWidth=5
+          c.lineCap='round'
+          c.beginPath()
+          c.moveTo(x-dx*.14,y-dy*.14)
+          c.lineTo(x,y)
+          c.stroke()
+          this.ellipse(x,y,6,'#fffbe2')
+        }
       } else {
-        this.glow(tx,ty-22,33,color)
+        // 强调实际重击，不伪造暴击或在低动态模式中抖屏。
+        const heavy=!heal && e.amount>=12
+        this.glow(tx,ty-22,heavy?50:33,color)
+        if(heavy && e.total!==undefined && !lightEffects()) {
+          this.ellipse(tx,ty-15,14+t*38,'transparent','#ffe9aa',3)
+          for(let i=0;i<6;i++) {
+            const a=i*pi2/6
+            this.ellipse(tx+Math.cos(a)*t*60,ty-15+Math.sin(a)*t*60,3,'#ffb659')
+          }
+        }
         if (e.radius) this.ellipse(tx,ty,e.radius*(p+t)/2,color+'35',color,3)
-        this.label(e.amount?(heal?'+':'−')+e.amount:'抵挡',tx,ty-42-t*55,heal?'#83ffb5':'#fff0c3',22)
+        if (e.total!==undefined) {
+          const big=!heal && e.total>=12
+          const size=Math.max(big?28:22,Math.min(54,10*this.pixel*this.camera.zoom))
+          const lift=heal?56+size:42
+          this.label(e.total?(heal?'+':'−')+e.total:'抵挡',tx,ty-lift-t*55,heal?'#83ffb5':big?'#ffb890':'#fff0c3',size)
+        }
       }
     } else if (e.kind==='income'||e.kind==='harvest') {
       this.label('+'+e.amount+' 生命源',e.x,e.y-50-t*55,'#90ffcb',24)
@@ -551,7 +784,15 @@ export class SiegeField {
       const r=(e.radius||54)*Math.sin(Math.min(t*1.6,1)*Math.PI/2)
       const shade=e.kind==='death'?'#ffbe8c':e.kind==='spawn'?'#fff0a5':color
       this.ellipse(tx,ty,r,shade+'32',shade,4)
-      const sparks=feedback.reduced?4:13
+      if(e.kind==='death' && buildings.some(k=>k===e.source) && !lightEffects()) {
+        for(let i=0;i<7;i++) {
+          const a=i*pi2/7
+          const x=tx+Math.cos(a)*t*74, y=ty-20+Math.sin(a)*t*30-58*Math.sin(t*Math.PI)
+          c.fillStyle=i%2?'#f5c077':'#82604d'
+          c.fillRect(x,y,12*(1-t),9*(1-t))
+        }
+      }
+      const sparks=lightEffects()?0:this.pixel>3?5:13
       for(let i=0;i<sparks;i++){
         const a=pi2*i/sparks+t*.5
         this.ellipse(tx+Math.cos(a)*r,ty+Math.sin(a)*r-t*29,5*(1-t),'#fffac8')
@@ -591,9 +832,19 @@ export class SiegeField {
       if(!u.hp) continue
       if(u.kind==='hero') dot(u,36,u.name===this.init.self?'#fff76b':'#aae6ff','#fff')
       else if(buildings.includes(u.kind)) dot(u,22,'#58ecff')
-      else dot(u,24,'#ff664d')
+      else if (u.forged) {
+        dot(u,42,'#ffb545','#391923')
+        dot(u,23,'#b32c25','#fff1ac')
+      } else dot(u,24,'#ff664d')
     }
     dot(core,41,'#36e9ff','#e9ffff')
+    if(s.ferry) {
+      const f=s.ferry
+      ctx.strokeStyle='#ffe1a0'; ctx.lineWidth=12
+      ctx.beginPath(); ctx.moveTo(f.x,f.y); ctx.lineTo(f.endX,f.y); ctx.stroke()
+      dot(f,62,f.leader==='attack'?'#ff824b':f.leader?'#63fff0':'#fff1a3','#291c39')
+      dot(f,25,'#fffbd1','#805125')
+    }
     if(s.orders) for(const [i,o] of [s.orders.attack,s.orders.defend].entries()) {
       if(!o.ms) continue
       const {radius,color}=spellInfo(o.spell||(i?'ice':'drum'),this.init.config)
@@ -605,7 +856,47 @@ export class SiegeField {
     ctx.restore()
   }
 
-  draw(now:number,card:CardKind|undefined,cursor:Point|undefined,focus:string,aiming:SiegeSpell|''='') {
+  // 在本帧绘制完成后从画布另一侧取样，不读回像素、不改变相机和实际落点。
+  private lens(at:Point,caption:string,invalid:boolean) {
+    const c=this.c, canvas=c.canvas
+    const box=lensBox(at,canvas.clientWidth)
+    if (!box) return
+    const {x,y,size,sx,sy,sw,sh,dx,dy,zoom}=box
+    const scale=canvas.width/1600, unit=size/100
+    const color=invalid?'#ff9378':'#91ffe2'
+    c.save()
+    c.setTransform(scale,0,0,scale,0,0)
+    c.beginPath()
+    c.roundRect(x,y,size,size,12*unit)
+    c.clip()
+    c.fillStyle='#081629'
+    c.fillRect(x,y,size,size)
+    c.drawImage(canvas,sx*scale,sy*scale,sw*scale,sh*scale,dx,dy,sw*zoom,sh*zoom)
+    c.strokeStyle=color
+    c.lineWidth=4*unit
+    c.stroke()
+    c.translate(x,y)
+    c.scale(unit,unit)
+    c.fillStyle='#081629ec'
+    c.fillRect(2,76,96,22)
+    c.fillStyle=color
+    c.textAlign='center'
+    c.font='bold 12px "Microsoft YaHei", sans-serif'
+    c.fillText(caption,50,91,90)
+    c.beginPath()
+    c.arc(50,50,7,0,pi2)
+    c.moveTo(38,50); c.lineTo(62,50)
+    c.moveTo(50,38); c.lineTo(50,62)
+    c.lineWidth=4
+    c.strokeStyle='#081629'
+    c.stroke()
+    c.lineWidth=2
+    c.strokeStyle=color
+    c.stroke()
+    c.restore()
+  }
+
+  draw(now:number,card:CardKind|undefined,aim:Aim,focus:string,aiming:SiegeSpell|''='',skill?:ReturnType<typeof skillWindow>) {
     const s=this.state
     if (!s || !this.art.atlas) return
     const c=this.c
@@ -614,18 +905,29 @@ export class SiegeField {
     this.last=now
     const cam=this.camera,b=cam.bounds
     const attack=this.init.self===this.init.attacker
-    if(!attack) {
-      const hero=s.units.find(u=>u.kind==='hero'&&u.name===this.init.self)
-      if(hero) cam.track(hero.hp?hero:core,dt)
-    }
-    c.setTransform(cam.zoom,0,0,cam.zoom,-cam.left*cam.zoom,-cam.top*cam.zoom)
+    const touchAim=aim.touch ? aim.screen : undefined
+    const hero=!attack && !touchAim ? s.units.find(u=>u.kind==='hero' && u.name===this.init.self) : undefined
+    const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
+    // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
+    if (this.quality!==feedback.quality) this.resize()
+    this.pixel=1600/(c.canvas.clientWidth || 1600)/cam.zoom
+    const scale=cam.zoom*presets[this.quality].scale
+    c.setTransform(scale,0,0,scale,-cam.left*scale,-cam.top*scale)
     c.drawImage(this.terrain,b.x,b.y)
     if (s.objective) {
-      this.landscape(now,s)
-      this.landmarks(now,card && attack && cursor?gateIndex(cursor,this.init):-1)
-      this.altars(now,s)
+      const ambient=feedback.reduced?0:now
+      this.landscape(ambient,s)
+      this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)
+      this.altars(ambient,s)
+    }
+    if (this.ruins.length && !lightEffects()) {
+      for (const mark of this.ruins) {
+        const t=(now-mark.at)/ruinLifetime
+        if (t>0 && t<1) rubble(c,mark,colors[mark.kind]??'#eca86a',t)
+      }
     }
     if (card) this.gates(attack)
+    if (s.ferry) this.ferry(now,s.ferry)
     if (s.orders) {
       if(s.orders.attack.ms) this.orderArea(s.orders.attack,s.orders.attack.spell||'drum',now,s.orders.attack.ms)
       if(s.orders.defend.ms) this.orderArea(s.orders.defend,s.orders.defend.spell||'ice',now,s.orders.defend.ms)
@@ -655,38 +957,82 @@ export class SiegeField {
       }
       const a=this.actors.get(u.id)
       if (!a) continue
-      if (distance(u,a)>2) {
+      const delta=distance(u,a)
+      if (delta>2) {
         a.moved=now
         if (Math.abs(u.x-a.x)>2 && now-a.strike>250) a.face=Math.sign(u.x-a.x)
       }
       a.x+=(u.x-a.x)*rate
       a.y+=(u.y-a.y)*rate
-      this.unit(u,a,now,u.id===focus && !card)
+      // 按插值后真实走过的距离换步，掉帧和重定位时不补发尘土。
+      const before=a.travel
+      a.travel+=delta*rate
+      if ((u.kind==='brute' || u.kind==='ram') && !lightEffects() && dt<160 && delta<60 &&
+          Math.floor(a.travel/26)!==Math.floor(before/26) && !onTerrain(a,this.init)) {
+        a.step={x:a.x,y:a.y,at:now}
+      }
+      const selected=u.id===focus && !card
+      // 仍插值画外单位；镜头移动时不会从旧位置瞬移。选中单位可能有射程圈跨进画面。
+      if (!selected && (a.x<cam.left-170 || a.x>cam.left+cam.width+170 ||
+          a.y<cam.top-120 || a.y>cam.top+cam.height+170)) continue
+      this.unit(u,a,now,selected)
     }
     if(!crystalDrawn) this.crystal(now)
+    if (skill) for (const p of skill.targets) {
+      brackets(c,p,p===core?72:Math.max(35,7*this.pixel),skill.color,Math.max(4,1.7*this.pixel))
+    }
     this.bursts=this.bursts.filter(e=>now-e.at<640)
     for(const e of this.bursts) this.effect(e,now)
-    if(aiming && cursor) this.spellPreview(cursor,aiming,s,now)
+    if(aiming && cursor) {
+      const caption=this.spellPreview(cursor,aiming,s,now)
+      if (touchAim) this.lens(touchAim,caption,false)
+    }
     if (card && cursor) {
-      const reason=blocked(cursor,this.init,s)
-      const color=reason?'#ff725d':'#aeffe1'
+      const reason=placementLimit(this.init,s.units,buildings) || blocked(cursor,this.init,s)
+      const cost=price(card,cursor,this.init)
+      const short=cost-(attack?s.attackSource:s.defendSource)
+      const warning=reason || (short>0?'还差 '+short+' 生命源':'')
+      const color=warning?'#ff725d':'#aeffe1'
       const stats: SiegeCard=this.init.config[card]
       const range=attack?stats.sight:stats.range
       const spawn=attack?landing(cursor,this.init):cursor
-      if(range && !attack && !reason && card!=='spring') firingArc(c,cursor,range,this.init.obstacles,color)
-      else if(range) this.ellipse(spawn.x,spawn.y,range,color+'24',color)
+      if (range && !attack && !reason && card!=='spring') {
+        firingArc(c,cursor,range,this.init.obstacles,color)
+        const first=towerFocus(cursor,range,this.init,s)
+        if (first) brackets(c,first,Math.max(35,7*this.pixel),'#ffed9c',Math.max(3,1.5*this.pixel))
+      } else if (range) this.ellipse(spawn.x,spawn.y,range,color+'24',color)
       if(attack && !reason) this.forecast(spawn,card,now)
       this.ellipse(cursor.x,cursor.y,29,color+'77',color,4,15)
+      const r=Math.max(46,10*this.pixel)
+      seal(c,cursor,r,color,lightEffects()?0:now/3500,Math.max(3,1.4*this.pixel))
+      if (spawn!==cursor) seal(c,spawn,r,color,0,Math.max(3,1.4*this.pixel))
       c.globalAlpha=.79
       this.sprite(card,spawn.x,spawn.y,sizes[card]!)
       c.globalAlpha=1
+      if (warning) {
+        c.save()
+        c.translate(cursor.x,cursor.y)
+        const d=r*.29
+        c.beginPath()
+        c.moveTo(-d,-d); c.lineTo(d,d)
+        c.moveTo(d,-d); c.lineTo(-d,d)
+        c.lineWidth=Math.max(5,this.pixel*2)
+        c.lineCap='round'
+        c.strokeStyle='#ff725d'
+        c.stroke()
+        c.restore()
+      }
       const remote=attack && gateIndex(cursor,this.init)>=0
-      if(reason || remote) {
+      if (touchAim) {
+        const message=reason.length>8?'落点受阻':warning
+        this.lens(touchAim,message || ((remote?'八折 · ':'')+cost+' 生命源'),!!warning)
+      } else if(warning || remote) {
         const pad=135/cam.zoom
-        this.label(reason || ('八折 · '+price(card,cursor,this.init)+' 生命源'),
+        this.label(warning || ('八折 · '+cost+' 生命源'),
           Math.max(cam.left+pad,Math.min(cam.left+cam.width-pad,cursor.x)),
-          cursor.y<cam.top+100?cursor.y+52:cursor.y-88,reason?'#ffcac3':'#fff18d',20)
+          cursor.y<cam.top+100?cursor.y+52:cursor.y-88,warning?'#ffcac3':'#fff18d',20)
       }
     }
+    return cursor
   }
 }

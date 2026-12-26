@@ -44,6 +44,7 @@ void TeamRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_poin
   Player* killer = findPlayer(by.id);
   if (killer) {
     killer->kills++;
+    if (killer->account != victim.account) accounts().track(killer->account, Milestone::Kill);
     reward(*killer, gameConfig().rewards.playerKill, 0);
   }
 

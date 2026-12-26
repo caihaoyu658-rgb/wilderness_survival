@@ -135,6 +135,8 @@ class HostEditor final : public net::WebSocketHandler {
     }
     w.endArray().key("players");
     accounts().writeBalances(w);
+    w.key("operations");
+    accounts().writeOperations(w);
     socket_.send(id, w.endObject().str());
   }
 

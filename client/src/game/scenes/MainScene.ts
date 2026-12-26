@@ -14,7 +14,8 @@
  * 这里调用 scene.restart 用新地图重建整个场景；注意 restart 复用同一个实例，所以 init 里要把所有状态清空。
  */
 import Phaser from 'phaser'
-import { feedback, playCue, sampleFrame } from '../feedback'
+import { lightEffects, playCue, sampleFrame } from '../feedback'
+import { createAtmosphere } from '../atmosphere'
 import { Tile, BLOCKING_TILES, blocksBullet, generateMap, type TileMap } from '../../../../shared/map'
 import { regionOf, createRegionAtlas, decorateRegion } from '../regions'
 import {
@@ -54,10 +55,11 @@ import type {
   WorldConfig,
 } from '../../../../shared/protocol'
 import { GAME_CONFIG } from '../../../../shared/config'
-import { drawBeacons, drawMonsterHalo, fillRing, shatterMonster, warnAttack } from '../encounterEffects'
+import { drawBeacons, drawMonsterHalo, encounterSeal, fillRing, shatterMonster, warnAttack } from '../encounterEffects'
+import { effectiveDamage } from '../battleLog'
 import { heroKey } from '../heroes'
 import { objectives, paintTrial } from '../trials'
-import { drawAegis, drawStrike } from '../heroEffects'
+import { drawAegis, drawSignature, drawStrike } from '../heroEffects'
 import type { VirtualInput } from '../input'
 import { MONSTER_COLORS, WING_FRAMES, hasWings, monsterTextureKey } from '../monsters'
 import { isCaster, roleInfo } from '../roles'
@@ -138,6 +140,8 @@ export type RewardInfo = Extract<ServerMessage, { type: 'reward' }>
 export interface SceneHooks {
   onStats?: (stats: HudStats) => void
   onElimination?: () => void
+  onDamage?: (amount: number, source?: string) => void
+  onRescuedAlly?: () => void
   onArena?: (state: ArenaState) => void
   onScores?: (scores: TeamScores) => void
   onBossArrival?: (name: string) => void
@@ -188,11 +192,8 @@ const MONSTER_DISPLAY_SCALE = 2.5
 const DASH_MS = 90
 /** 冲刺技能持续多久（毫秒），距离见配置 */
 const SKILL_DASH_MS = 160
-/** 各种光环的颜色：护盾、狂热、减速、疾风 */
-const SHIELD_COLOR = 0xf2d36b
-const RAGE_COLOR = 0xff6b5b
-const SLOW_COLOR = 0x8fd4ff
-const HASTE_COLOR = 0x9be37a
+const AURA_COLORS = { shield: 0xf2d36b, aegis: 0x82ffdf, rage: 0xff6b5b, slow: 0x8fd4ff, haste: 0x9be37a }
+type AuraKind = keyof typeof AURA_COLORS
 /** 毒圈的颜色 */
 const ZONE_COLOR = 0x7ac943
 /** 精英怪：显示放大的倍数和脚下光圈的颜色 */
@@ -321,18 +322,20 @@ interface Bullet {
 }
 
 export class MainScene extends Phaser.Scene {
+  private atmosphere!: ReturnType<typeof createAtmosphere>
   private client!: GameClient
   private hooks: SceneHooks = {}
   private virtualInput!: VirtualInput
   private arenaLive = false
   private mode: GameMode = 'team'
-  /** 闯关模式的关卡编号，附带在移动消息里 */
+  /** 闯关模式的关卡编号，随移动、攻击、技能和道具一起发送 */
   private epoch: number | undefined
   private world!: WorldConfig
   private map!: TileMap
   private self!: PlayerState
   private initialPlayers: PlayerState[] = []
   private initialMonsters: MonsterState[] = []
+  private initialBullets: BulletState[] = []
   private campaign: CampaignState | undefined
 
   /** 自己的碰撞体（不可见），外观由 selfView 绘制 */
@@ -370,9 +373,6 @@ export class MainScene extends Phaser.Scene {
   private aimDir = new Phaser.Math.Vector2(1, 0)
   /** 电脑上鼠标移到过画面里：之后用鼠标瞄准 */
   private mouseAim = false
-  /** 已经处理过的攻击摇杆轻点次数 */
-  private handledTaps = 0
-  private handledFlicks = 0
   private pendingShot?: { until: number; dir?: Phaser.Math.Vector2 }
   private trails!: Phaser.GameObjects.Graphics
   /** 瞄准预览（近战扇形 / 射击方向），每帧重画 */
@@ -388,10 +388,6 @@ export class MainScene extends Phaser.Scene {
   private handledItemTaps = 0
   /** 跟着某个玩家或怪物走的光环（护盾、狂热、减速、疾风）：键是"id:种类"，结束时刻是场景时钟 */
   private auras = new Map<string, { id: string; arc: Phaser.GameObjects.Arc; until: number }>()
-  /** 自己的狂热、减速、疾风持续到什么时候（场景时钟），以及疾风的速度倍率 */
-  private rageUntil = 0
-  private slowUntil = 0
-  private hasteUntil = 0
   private mines = new Map<number, Phaser.GameObjects.Image>()
   private initialMines: MineState[] = []
   private barrels = new Map<number, Phaser.GameObjects.Image>()
@@ -426,6 +422,7 @@ export class MainScene extends Phaser.Scene {
     this.self = { ...welcome.players.find((p) => p.id === welcome.selfId)! }
     this.initialPlayers = welcome.players.filter((p) => p.id !== welcome.selfId)
     this.initialMonsters = welcome.monsters ?? []
+    this.initialBullets = welcome.bullets ?? []
     this.initialPickups = welcome.pickups ?? []
     this.campaign = welcome.campaign
 
@@ -439,15 +436,13 @@ export class MainScene extends Phaser.Scene {
     this.alive = this.self.alive
     this.facing = new Phaser.Math.Vector2(1, 0)
     this.aimDir = new Phaser.Math.Vector2(1, 0)
-    this.handledTaps = input.taps
-    this.handledFlicks = input.flicks
+    input.shot = undefined
     this.pendingShot = undefined
     this.mouseAim = false
     this.handledSkillTaps = [...input.skillTaps]
     this.handledItemTaps = input.itemTaps
     this.actions = actions ?? actionsFrom(welcome.loadout)
     this.auras = new Map()
-    this.rageUntil = this.slowUntil = this.hasteUntil = 0
     this.mines = new Map()
     this.initialMines = welcome.mines ?? []
     this.barrels = new Map()
@@ -469,6 +464,7 @@ export class MainScene extends Phaser.Scene {
   create() {
     createTextures(this, this.world.tileSize)
     const layer = this.createMap()
+    this.atmosphere = createAtmosphere(this, this.world, this.map)
     this.createPlayer()
     this.physics.add.collider(this.player, layer)
 
@@ -509,8 +505,11 @@ export class MainScene extends Phaser.Scene {
       this.input.on(Phaser.Input.Events.POINTER_MOVE, () => (this.mouseAim = true))
     }
 
+    this.restorePlayerState(this.self)
     this.initialPlayers.forEach((p) => this.addRemote(p))
     this.initialMonsters.forEach((m) => this.addMonster(m))
+    this.initialBullets.forEach((b) => this.addBullet(b, true))
+    this.initialBullets = []
     this.initialPickups.forEach((p) => this.addPickup(p))
     if (this.campaign?.objective) this.createCrystal(this.campaign.objective)
     this.initialMines.forEach((m) => this.addMine(m))
@@ -521,12 +520,6 @@ export class MainScene extends Phaser.Scene {
     }
     // 角色都创建好之后再算缩放：顺带把它们的名字放大到合适的大小
     this.updateZoom()
-    // 中途加入时已经倒下的队友（以及刚加入就倒下的自己）在原地显示救援标记
-    if (this.mode === 'campaign') {
-      for (const p of [this.self, ...this.initialPlayers]) {
-        if (!p.alive) this.addDownMarker(p.id, p.x, p.y)
-      }
-    }
     this.client.setHandler((msg) => this.onServerMessage(msg))
     if (this.mode === 'arena') this.client.send({ type: 'ready' })
     // 切换关卡（restart）或游戏销毁时停止接收消息，之后到达的消息先缓存在 GameClient 里
@@ -544,18 +537,22 @@ export class MainScene extends Phaser.Scene {
 
   update(time: number, delta: number) {
     sampleFrame(time)
+    this.atmosphere(time, this.player, this.alive)
     // 顿帧结束，恢复物理世界
     if (this.hitStopUntil && time >= this.hitStopUntil) {
       this.hitStopUntil = 0
       this.physics.world.resume()
     }
 
+    this.updateShields(time)
     const phase = this.campaign?.phase
-    if ((this.mode === 'arena' && !this.arenaLive) || phase === 'cleared' || phase === 'failed' || phase === 'complete') {
+    if (this.campaign?.draftOpen || (this.mode === 'arena' && !this.arenaLive) || phase === 'cleared' || phase === 'failed' || phase === 'complete') {
       this.handledItemTaps = this.virtualInput.itemTaps
       this.player.setVelocity(0)
       this.handledSkillTaps = [...this.virtualInput.skillTaps]
       this.discardAttacks()
+      this.skillKeys.forEach(key => Phaser.Input.Keyboard.JustDown(key))
+      Phaser.Input.Keyboard.JustDown(this.itemKey)
       this.updateAim()
       return
     }
@@ -579,8 +576,6 @@ export class MainScene extends Phaser.Scene {
     const itemTapped = this.virtualInput.itemTaps !== this.handledItemTaps
     this.handledItemTaps = this.virtualInput.itemTaps
     if (Phaser.Input.Keyboard.JustDown(this.itemKey) || itemTapped) this.useItem()
-    this.updateShields(time)
-
     this.drawAimPreview()
     this.updateRemotes(delta)
     this.updateMonsters(delta)
@@ -607,7 +602,8 @@ export class MainScene extends Phaser.Scene {
    * 拉远后名字、伤害数字会变得很小，所以给文字一个放大倍数抵消一部分
    */
   private updateZoom() {
-    const { width, height } = this.scale.gameSize
+    const { width, height } = this.scale.canvasBounds
+    if (!width || !height) return
     const fit = Math.min(width, height) / 2 / MONSTER_AGGRO_RANGE
     this.zoom = this.touch ? Phaser.Math.Clamp(fit, MIN_TOUCH_ZOOM, 1) : 1
     if (this.mode === 'arena') {
@@ -618,7 +614,7 @@ export class MainScene extends Phaser.Scene {
       this.cameras.main.setBounds(-padX, -padY, w + padX * 2, h + padY * 2)
     }
     this.textScale = Phaser.Math.Clamp(TEXT_ZOOM_COMPENSATION / this.zoom, 1, 1.5)
-    this.cameras.main.setZoom(this.zoom)
+    this.cameras.main.setZoom(this.zoom * this.scale.gameSize.width / width)
     for (const view of [this.selfView, ...this.remotes.values()]) view.label.setScale(this.textScale)
   }
 
@@ -654,7 +650,8 @@ export class MainScene extends Phaser.Scene {
       })
     }
     if (this.crystal) marks.push({ x: this.crystal.image.x, y: this.crystal.image.y, size: 1.4, color: CRYSTAL_COLOR, alpha: 0.9 })
-    const compassRadius = Math.min(108, this.scale.height * .225, this.scale.width * .25) / this.zoom
+    const bounds = this.scale.canvasBounds
+    const compassRadius = Math.min(108, bounds.height * .225, bounds.width * .25) / this.zoom
     const trial = this.campaign?.phase === 'fighting' && this.campaign.trial
     const targets = trial ? objectives(trial,this.self.id,this.player,id=>this.positionOf(id)) :
       this.campaign?.beacons?.filter(lamp=>lamp.progress<100) ?? []
@@ -742,7 +739,7 @@ export class MainScene extends Phaser.Scene {
     // 冲刺朝移动方向（没在移动就朝瞄准方向），其他技能用瞄准方向
     const moving = this.player.body.velocity.lengthSq() > 1
     const dir = s.id === 'dash' && moving ? this.facing.clone() : this.aimDir.clone()
-    this.client.send({ type: 'skill', slot, dirX: dir.x, dirY: dir.y, x: this.player.x, y: this.player.y })
+    this.client.send({ type: 'skill', slot, epoch: this.epoch, dirX: dir.x, dirY: dir.y, x: this.player.x, y: this.player.y })
     // 先按本地估计开始冷却，服务端的 skillUsed 回来再校准
     s.readyAt = Date.now() + s.cooldown
     if (s.id === 'dash') {
@@ -777,7 +774,7 @@ export class MainScene extends Phaser.Scene {
         dy *= range
       }
     }
-    this.client.send({ type: 'useItem', dirX: dx, dirY: dy, x: this.player.x, y: this.player.y })
+    this.client.send({ type: 'useItem', epoch: this.epoch, dirX: dx, dirY: dy, x: this.player.x, y: this.player.y })
     it.readyAt = Date.now() + ITEM_COOLDOWN
     this.emitActions()
   }
@@ -813,20 +810,19 @@ export class MainScene extends Phaser.Scene {
         break
       }
       case 'shield':
-        this.addAura(id, 'shield', SHIELD_COLOR, ms ?? 0)
+        this.addAura(id, 'shield', ms)
         break
       case 'aegis':
         drawAegis(this, x, y, SKILL_STATS.aegis.radius ?? 185)
-        for (const ally of msg.allies ?? []) this.addAura(ally, 'aegis', 0x82ffdf, ms ?? 0)
+        for (const ally of msg.allies ?? []) this.addAura(ally, 'aegis', ms)
         break
       case 'rage':
-        this.addAura(id, 'rage', RAGE_COLOR, ms ?? 0)
-        if (id === this.self.id) this.rageUntil = this.time.now + (ms ?? 0)
+        this.addAura(id, 'rage', ms)
         break
       case 'frost': {
         // 冰霜新星：一圈冰蓝色向外扩散（伤害是随后的 explosion，减速是 slowed）
         const r = SKILL_STATS.frost.radius ?? 100
-        const ring = this.add.circle(x, y, r, SLOW_COLOR, 0.22).setStrokeStyle(4, 0xe0f6ff, 0.95).setDepth(6.9).setScale(0.15)
+        const ring = this.add.circle(x, y, r, AURA_COLORS.slow, 0.22).setStrokeStyle(4, 0xe0f6ff, 0.95).setDepth(6.9).setScale(0.15)
         this.tweens.add({ targets: ring, scale: 1, alpha: 0, duration: 450, ease: 'Cubic.easeOut', onComplete: () => ring.destroy() })
         break
       }
@@ -846,17 +842,49 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** 给一个玩家或怪物套一个闪烁的光环，持续 ms 毫秒；同一种光环重复套会续上 */
-  private addAura(id: string, kind: string, color: number, ms: number) {
+  /** welcome 和 playerJoined 都可能携带倒地或剩余增益，不能等下一次战斗事件。 */
+  private restorePlayerState(p: PlayerState) {
+    if (!p.alive && this.mode === 'campaign') {
+      this.addDownMarker(p.id, p.x, p.y, p.rescueProgress)
+      if (p.id !== this.self.id && p.respawnMs != null) this.respawnAt.set(p.id, Date.now() + p.respawnMs)
+    }
+    this.addAura(p.id, 'rage', p.rageMs)
+    this.addAura(p.id, 'haste', p.hasteMs)
+    this.addAura(p.id, 'slow', p.slowMs)
+    this.addAura(p.id, 'shield', p.shieldMs)
+  }
+
+  /** 本地移速、攻速和光环共用同一个截止时间，续期不再新建无限循环的补间。 */
+  private hasAura(kind: AuraKind, time: number) {
+    return this.auras.size > 0 && time < (this.auras.get(`${this.self.id}:${kind}`)?.until ?? 0)
+  }
+
+  private addAura(id: string, kind: AuraKind, ms?: number) {
+    if (!ms || ms <= 0) return
     const key = `${id}:${kind}`
-    this.auras.get(key)?.arc.destroy()
+    // 网络事件可能在首帧前或标签页挂起时到达，不能从上一帧的 time.now 起算。
+    const until = performance.now() + ms
+    const active = this.auras.get(key)
+    if (active) {
+      active.until = kind === 'shield' || kind === 'aegis' ? Math.max(active.until, until) : until
+      return
+    }
+    const color = AURA_COLORS[kind]
     const monster = this.monsters.get(id)
     const radius = monster ? monster.size / 2 + 4 : HERO_DISPLAY_SIZE / 2 + 9
     const arc = this.add.circle(0, 0, radius, color, 0.14).setStrokeStyle(3, color, 0.9).setDepth(9.6)
     this.tweens.add({ targets: arc, alpha: 0.55, duration: 300, yoyo: true, repeat: -1 })
-    this.auras.set(key, { id, arc, until: this.time.now + ms })
+    this.auras.set(key, { id, arc, until })
     const p = this.positionOf(id)
     if (p) arc.setPosition(p.x, p.y)
+  }
+
+  private removeAura(key: string) {
+    const aura = this.auras.get(key)
+    if (!aura) return
+    this.tweens.killTweensOf(aura.arc)
+    aura.arc.destroy()
+    this.auras.delete(key)
   }
 
   /** 光环跟着人走，时间到了（或者人没了）就消失 */
@@ -864,10 +892,10 @@ export class MainScene extends Phaser.Scene {
     for (const [key, a] of this.auras) {
       const p = this.positionOf(a.id)
       if (!p || time >= a.until) {
-        a.arc.destroy()
-        this.auras.delete(key)
+        this.removeAura(key)
       } else {
-        a.arc.setPosition(p.x, p.y)
+        const alive = a.id === this.self.id ? this.alive : this.remotes.get(a.id)?.alive ?? true
+        a.arc.setVisible(alive).setPosition(p.x, p.y)
       }
     }
   }
@@ -933,7 +961,7 @@ export class MainScene extends Phaser.Scene {
   private onItemUsed(msg: Extract<ServerMessage, { type: 'itemUsed' }>) {
     const { id, item, x, y, tx, ty, left } = msg
     if (id === this.self.id) {
-      const it = this.actions.find((a) => a.kind === 'item')
+      const it = this.actions.find((a) => a.kind === 'item' && a.id === item)
       if (it) {
         it.count = left
         this.emitActions()
@@ -944,9 +972,7 @@ export class MainScene extends Phaser.Scene {
       const bomb = this.add.circle(x, y, 6, 0x2a2a2a).setStrokeStyle(2, 0xff8a3a).setDepth(13)
       this.tweens.add({ targets: bomb, x: tx, y: ty, duration: 160, ease: 'Quad.easeOut', onComplete: () => bomb.destroy() })
     } else if (item === 'haste') {
-      const ms = ITEM_STATS.haste.duration ?? 0
-      this.addAura(id, 'haste', HASTE_COLOR, ms)
-      if (id === this.self.id) this.hasteUntil = this.time.now + ms
+      this.addAura(id, 'haste', ITEM_STATS.haste.duration)
     } else if (item === 'revive') {
       this.hooks.onNotice?.(id === this.self.id ? '你用复活十字站了起来' : `${this.nameOf(id)} 用复活十字站了起来`)
     }
@@ -991,7 +1017,7 @@ export class MainScene extends Phaser.Scene {
     if (dir.lengthSq() > 0) this.facing.copy(dir).normalize()
     // 归一化，避免斜向移动更快；不同职业的移动速度倍率不同（刺客 1.5 倍）
     // 被冰霜新星减速、喝了疾风药剂时速度跟着变（移动由本地计算）
-    const effects = (time < this.slowUntil ? SLOW_FACTOR : 1) * (time < this.hasteUntil ? (ITEM_STATS.haste.speed ?? 1) : 1)
+    const effects = (this.hasAura('slow', time) ? SLOW_FACTOR : 1) * (this.hasAura('haste', time) ? (ITEM_STATS.haste.speed ?? 1) : 1)
     const speed = PLAYER_SPEED * ROLE_STATS[this.self.role].speed * effects
     dir.normalize().scale(speed * speedScale)
     if (time < this.dashUntil) {
@@ -1007,23 +1033,22 @@ export class MainScene extends Phaser.Scene {
 
   private discardAttacks() {
     this.pendingShot = undefined
-    this.handledTaps = this.virtualInput.taps
-    this.handledFlicks = this.virtualInput.flicks
+    this.virtualInput.shot = undefined
     this.attackKeys.forEach(k => Phaser.Input.Keyboard.JustDown(k))
   }
 
   private readAttack(time: number) {
     const input = this.virtualInput
+    const shot = input.shot
+    input.shot = undefined
+    if (shot === 'cancel') this.pendingShot = undefined
     // 只缓存最后一次明确按下的动作，按住连射不会在松开后补发。
     for (const key of this.attackKeys) {
       if (Phaser.Input.Keyboard.JustDown(key)) this.pendingShot = { until: time + 180, dir: this.aimDir.clone() }
     }
-    if (input.flicks !== this.handledFlicks) {
-      this.handledFlicks = input.flicks
+    if (shot === 'flick') {
       this.pendingShot = { until: time + 180, dir: new Phaser.Math.Vector2(input.aimX, input.aimY).normalize() }
-    }
-    if (input.taps !== this.handledTaps) {
-      this.handledTaps = input.taps
+    } else if (shot === 'tap') {
       this.pendingShot = { until: time + 180 }
     }
     if (this.pendingShot && time > this.pendingShot.until) this.pendingShot = undefined
@@ -1122,7 +1147,7 @@ export class MainScene extends Phaser.Scene {
    */
   private tryAttack(time: number, dir: Phaser.Math.Vector2) {
     const stats = ROLE_STATS[this.self.role]
-    const cooldown = (this.self.attackMs ?? stats.cooldown) * (time < this.rageUntil ? RAGE_COOLDOWN_SCALE : 1)
+    const cooldown = (this.self.attackMs ?? stats.cooldown) * (this.hasAura('rage', time) ? RAGE_COOLDOWN_SCALE : 1)
     if (time - this.lastAttackAt < cooldown) return
     this.pendingShot = undefined
     this.lastAttackAt = time
@@ -1130,6 +1155,7 @@ export class MainScene extends Phaser.Scene {
     const { x, y } = this.player
     this.client.send({
       type: 'attack',
+      epoch: this.epoch,
       dirX: Math.round(dir.x * 1000) / 1000,
       dirY: Math.round(dir.y * 1000) / 1000,
       x: Math.round(x * 10) / 10,
@@ -1354,10 +1380,16 @@ export class MainScene extends Phaser.Scene {
       case 'playerLeft': {
         const name = this.remotes.get(msg.id)?.name
         this.removeRemote(msg.id)
-        this.removeDownMarker(msg.id)
         if (name) this.hooks.onNotice?.(`${name} 离开了`)
         break
       }
+      case 'positionCorrection':
+        if (!this.alive || msg.epoch !== (this.epoch ?? 0)) break
+        this.dashUntil = this.knockUntil = 0
+        this.player.body.reset(msg.x, msg.y)
+        this.lastSentX = msg.x
+        this.lastSentY = msg.y
+        break
       case 'positions':
         for (const p of msg.players) {
           const r = this.remotes.get(p.id)
@@ -1375,7 +1407,6 @@ export class MainScene extends Phaser.Scene {
         }
         break
       case 'bulletFired':
-        if (msg.bullet.ownerId === this.self.id) playCue('shot')
         this.addBullet(msg.bullet)
         break
       case 'bulletRemoved':
@@ -1384,9 +1415,18 @@ export class MainScene extends Phaser.Scene {
       case 'melee':
         this.onMelee(msg)
         break
-      case 'damaged':
+      case 'damaged': {
+        const hitSelf = msg.id === this.self.id
+        if (hitSelf || msg.by === this.self.id) {
+          const victim = hitSelf ? this.self : this.remotes.get(msg.id) ?? this.monsters.get(msg.id)
+          if (victim) {
+            const amount = effectiveDamage(msg.amount, victim.hp, msg.hp)
+            this.hooks.onDamage?.(amount, hitSelf ? this.nameOf(msg.by) : undefined)
+          }
+        }
         this.onDamaged(msg.id, msg.hp, msg.amount, msg.kx ?? 0, msg.ky ?? 0)
         break
+      }
       case 'explosion':
         this.onExplosion(msg)
         break
@@ -1398,6 +1438,7 @@ export class MainScene extends Phaser.Scene {
         this.onPlayerKilled(msg.id, msg.killerId, msg.respawnMs)
         break
       case 'playerRespawned':
+        if (msg.by === this.self.id && msg.id !== this.self.id) this.hooks.onRescuedAlly?.()
         this.onPlayerRespawned(msg.id, msg.x, msg.y, msg.hp, msg.by)
         break
       case 'respawnTimer':
@@ -1430,6 +1471,10 @@ export class MainScene extends Phaser.Scene {
         this.emitParty()
         break
       case 'relicDrop':
+        if (msg.text.startsWith('传说 · ')) {
+          playCue('legend')
+          if (!lightEffects()) encounterSeal(this, this.player.x, this.player.y, 'legend')
+        }
         this.hooks.onNotice?.('首领掉落 · ' + msg.text)
         this.floatText(this.player.x, this.player.y - 66, msg.text, '#ffdc88', 15)
         break
@@ -1461,7 +1506,10 @@ export class MainScene extends Phaser.Scene {
       }
       case 'monsterSpawned':
         this.addMonster(msg.monster, true)
-        if (msg.monster.boss) this.hooks.onBossArrival?.(msg.monster.name)
+        if (msg.monster.boss) {
+          if (!lightEffects()) encounterSeal(this, msg.monster.x, msg.monster.y, 'arrival')
+          this.hooks.onBossArrival?.(msg.monster.name)
+        }
         break
       case 'monsterKilled':
         this.onMonsterKilled(msg.id, msg.killerId)
@@ -1486,8 +1534,7 @@ export class MainScene extends Phaser.Scene {
         break
       }
       case 'slowed':
-        this.addAura(msg.id, 'slow', SLOW_COLOR, msg.ms)
-        if (msg.id === this.self.id) this.slowUntil = this.time.now + msg.ms
+        this.addAura(msg.id, 'slow', msg.ms)
         break
       case 'mineSpawned':
         this.addMine(msg.mine)
@@ -1498,6 +1545,17 @@ export class MainScene extends Phaser.Scene {
       case 'itemUsed':
         this.onItemUsed(msg)
         break
+      case 'itemStock': {
+        // 道具可能被另一局消耗，拒绝使用时也要撤销本地预估的冷却。
+        const it = this.actions.find(a => a.kind === 'item' && a.id === msg.item)
+        if (it) {
+          it.count = msg.count
+          it.readyAt = msg.remainingMs > 0 ? Date.now() + msg.remainingMs : 0
+          this.emitActions()
+        }
+        if (msg.reason) this.hooks.onNotice?.(msg.reason)
+        break
+      }
       case 'healed':
         this.onHealed(msg.id, msg.hp, msg.amount)
         break
@@ -1509,6 +1567,9 @@ export class MainScene extends Phaser.Scene {
         break
       case 'campaign': {
         const previous = this.campaign
+        // 选牌可能改变攻速；服务端和本地普攻预览必须使用同一间隔。
+        const run = msg.campaign.runs?.find(p => p.name === this.self.name)
+        if (run && run.attackMs > 0) this.self.attackMs = run.attackMs
         const t = msg.campaign.trial
         if (t?.kind === 'pearls' && t.progress > (previous?.trial?.progress ?? 0)) {
           const altar = t.points[0]
@@ -1516,16 +1577,18 @@ export class MainScene extends Phaser.Scene {
           this.floatText(altar.x,altar.y-60,'珍珠归位 · 全队治疗','#92ffdf')
         }
         if (t?.kind === 'chain' && t.cycle > (previous?.trial?.cycle ?? 0)) {
-          this.floatText(this.player.x,this.player.y-60,'四连击 · 雷霆落下','#fff191',18)
-          const g = this.add.graphics().setDepth(11)
-          for (const {image} of this.monsters.values()) {
-            for (const [width,color] of [[8,0x65b3fa],[2,0xe6ffff]]) {
-              g.lineStyle(width,color,width===8 ? .47 : 1).beginPath()
-                .moveTo(image.x+8,image.y-112).lineTo(image.x-10,image.y-42)
-                .lineTo(image.x+6,image.y-54).lineTo(image.x,image.y).strokePath()
+          this.floatText(this.player.x,this.player.y-60,'团队雷击 · 全场落雷','#fff191',18)
+          if (!lightEffects()) {
+            const g = this.add.graphics().setDepth(11)
+            for (const {image} of this.monsters.values()) {
+              for (const [width,color] of [[8,0x65b3fa],[2,0xe6ffff]]) {
+                g.lineStyle(width,color,width===8 ? .47 : 1).beginPath()
+                  .moveTo(image.x+8,image.y-112).lineTo(image.x-10,image.y-42)
+                  .lineTo(image.x+6,image.y-54).lineTo(image.x,image.y).strokePath()
+              }
             }
+            this.tweens.add({targets:g,alpha:0,duration:340,onComplete:()=>g.destroy()})
           }
-          this.tweens.add({targets:g,alpha:0,duration:340,onComplete:()=>g.destroy()})
         }
         msg.campaign.beacons?.forEach((lamp, i) => {
           if (lamp.progress === 100 && previous?.beacons?.[i]?.progress !== 100) {
@@ -1598,7 +1661,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   private shake(ms: number, intensity: number) {
-    if (!feedback.reduced) this.cameras.main.shake(ms, intensity)
+    if (!lightEffects()) this.cameras.main.shake(ms, intensity)
   }
 
   private positionOf(id: string): { x: number; y: number } | null {
@@ -1780,10 +1843,12 @@ export class MainScene extends Phaser.Scene {
   private onPlayerRespawned(id: string, x: number, y: number, hp: number, by?: string) {
     this.removeDownMarker(id)
     this.respawnAt.delete(id)
-    if (this.mode === 'campaign') this.addAura(id, 'shield', SHIELD_COLOR, GAME_CONFIG.campaign.protectionMs)
+    this.removeAura(`${id}:haste`)
+    this.removeAura(`${id}:slow`)
+    if (this.mode === 'campaign') this.addAura(id, 'shield', GAME_CONFIG.campaign.protectionMs)
     if (this.mode === 'arena') {
-      this.addAura(id, 'shield', SHIELD_COLOR, GAME_CONFIG.arena.protectionMs)
-      if (id === this.self.id) this.rageUntil = this.slowUntil = 0
+      this.removeAura(`${id}:rage`)
+      this.addAura(id, 'shield', GAME_CONFIG.arena.protectionMs)
     }
     if (by) {
       // 被队友原地救起
@@ -1794,6 +1859,7 @@ export class MainScene extends Phaser.Scene {
       this.healEffect(x, y)
     }
     if (id === this.self.id) {
+      this.dashUntil = this.knockUntil = 0
       this.player.body.reset(x, y)
       // 复活点可能在地图另一头，镜头直接跳过去而不是平移
       this.cameras.main.centerOn(x, y)
@@ -1829,9 +1895,10 @@ export class MainScene extends Phaser.Scene {
     }
     const m = this.monsters.get(id)
     if (!m) return
-    if (!feedback.reduced) shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
+    if (!lightEffects()) shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
     if (m.type === 'splitter' && killerId) this.floatText(m.image.x, m.image.y - 22, '分裂', '#edd2ff', 14)
     if (m.boss) {
+      if (!lightEffects()) encounterSeal(this, m.image.x, m.image.y, 'defeat')
       this.shake(320, 0.012)
       this.hooks.onNotice?.(`首领 ${m.name} 被击败了！`)
     }
@@ -1875,14 +1942,14 @@ export class MainScene extends Phaser.Scene {
     if (monster?.type === 'moth') return MONSTER_COLORS.moth
     if (monster?.type === 'astrarch') return 0xff5478
     if (monster?.type === 'lich') return 0xe581ff
-    if (monster) return ENEMY_BULLET_COLOR
+    if (monster || ownerId.startsWith('m')) return ENEMY_BULLET_COLOR
     const team = this.teamOf(ownerId)
     return team ? BULLET_COLORS[team] : ALLY_BULLET_COLOR
   }
 
   /** 击败特效：一圈色块向外炸开并淡出 */
   private burst(x: number, y: number, color: number, scale = 1) {
-    const count = Math.round((feedback.reduced ? 3 : 12) * scale)
+    const count = Math.round((lightEffects() ? 3 : 12) * scale)
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2
       const dist = Phaser.Math.Between(24, 40) * scale
@@ -1900,13 +1967,17 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private addBullet(b: BulletState) {
+  private addBullet(b: BulletState, fromSnapshot = false) {
     if (this.bullets.has(b.id)) return
     const monster = this.monsters.get(b.ownerId)
-    const enemy = !!monster
-    if (monster) monster.attackAt = this.time.now
+    const enemy = !!monster || b.ownerId.startsWith('m')
     const remote = this.remotes.get(b.ownerId)
-    if (remote?.alive) this.strike(remote, b.vx, b.vy)
+    // 在途弹体从当前位置继续飞行，不能重播开火音效、后坐和起手动作。
+    if (!fromSnapshot) {
+      if (b.ownerId === this.self.id) playCue('shot')
+      if (monster) monster.attackAt = this.time.now
+      if (remote?.alive) this.strike(remote, b.vx, b.vy)
+    }
     const role = b.ownerId === this.self.id ? this.self.role : remote?.role
     if (b.blast) {
       // 团队对战用队伍色；闯关模式用发射者的职业色（法师蓝、炮手铜色）
@@ -1919,7 +1990,7 @@ export class MainScene extends Phaser.Scene {
       if (empowered) sprite.setTint(0xffd074).setScale(1.45)
       // 法球一边飞一边脉动
       this.tweens.add({ targets: sprite, scale: empowered ? 1.8 : 1.25, duration: 160, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' })
-      this.bullets.set(b.id, { sprite, vx: b.vx, vy: b.vy })
+      this.bullets.set(b.id, { sprite, vx: b.vx, vy: b.vy, enemy })
       return
     }
     const arrow = role === 'shooter' || role === 'sniper' || role === 'fox'
@@ -2125,7 +2196,7 @@ export class MainScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- 倒下的标记和救援
 
-  private addDownMarker(id: string, x: number, y: number) {
+  private addDownMarker(id: string, x: number, y: number, progress = 0) {
     this.removeDownMarker(id)
     const graphics = this.add.graphics().setDepth(7)
     const icon = this.add
@@ -2133,7 +2204,7 @@ export class MainScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(7.1)
     this.tweens.add({ targets: icon, alpha: 0.35, duration: 700, yoyo: true, repeat: -1 })
-    const marker: DownMarker = { x, y, progress: 0, graphics, icon }
+    const marker: DownMarker = { x, y, progress, graphics, icon }
     this.downMarkers.set(id, marker)
     this.drawDownMarker(marker)
   }
@@ -2164,6 +2235,7 @@ export class MainScene extends Phaser.Scene {
     const m = this.downMarkers.get(id)
     if (!m) return
     m.graphics.destroy()
+    this.tweens.killTweensOf(m.icon)
     m.icon.destroy()
     this.downMarkers.delete(id)
   }
@@ -2194,9 +2266,13 @@ export class MainScene extends Phaser.Scene {
     }
     this.remotes.set(p.id, remote)
     if (!p.alive) this.setViewVisible(remote, false)
+    this.restorePlayerState(p)
   }
 
   private removeRemote(id: string) {
+    this.removeDownMarker(id)
+    this.respawnAt.delete(id)
+    for (const [key, aura] of this.auras) if (aura.id === id) this.removeAura(key)
     const r = this.remotes.get(id)
     if (!r) return
     for (const obj of [r.image, r.ring, r.shadow, r.label, r.hpBar.bg, r.hpBar.fill]) obj.destroy()
@@ -2435,7 +2511,7 @@ export class MainScene extends Phaser.Scene {
       const step = Math.floor(view.stride / 29)
       view.stride += distance
       if (!striking && Math.abs(dx) > .1) image.setFlipX(dx < 0)
-      if (step !== Math.floor(view.stride / 29) && this.cameras.main.worldView.contains(x,y)) {
+      if (step !== Math.floor(view.stride / 29) && !lightEffects() && this.cameras.main.worldView.contains(x,y)) {
         const dust = this.add.ellipse(x + (step % 2 ? 6 : -6), y + 18, 8, 4, 0xffedb5, .52).setDepth(7)
         this.tweens.add({ targets: dust, y: y + 10, scale: 1.6, alpha: 0, duration: 240, onComplete: () => dust.destroy() })
       }
@@ -2456,14 +2532,17 @@ export class MainScene extends Phaser.Scene {
     view.image.setFrame('pose8')
     const {x, y} = view.image
     const color = roleInfo(view.role).color
+    const detailed = !lightEffects()
+    if (detailed && view === this.selfView) drawSignature(this, view.role, view.image, Math.atan2(dy, dx), color)
     if (ROLE_STATS[view.role].attack === 'melee') {
-      if (view.role === 'assassin' || view.role === 'lancer') {
+      if (detailed && (view.role === 'assassin' || view.role === 'lancer')) {
         const ghost = this.add.image(x, y, heroKey(view.role), 'pose9').setFlipX(view.image.flipX)
           .setScale(view.image.scaleX).setDepth(8).setTintFill(color).setAlpha(.6)
         this.tweens.add({targets:ghost, alpha:0, duration:200, onComplete:()=>ghost.destroy()})
       }
       return
     }
+    if (!detailed) return
     const angle = Math.atan2(dy, dx)
     const fx = this.add.graphics().setDepth(12).setRotation(angle)
       .setPosition(x + 22 * Math.cos(angle), y + 22 * Math.sin(angle))
@@ -2505,10 +2584,11 @@ function actionsFrom(loadout: LoadoutState | undefined): ActionSlot[] {
     id: s.id,
     key: i === 0 ? 'Q' : 'E',
     cooldown: s.cooldown,
-    readyAt: 0,
+    readyAt: s.remainingMs ? Date.now() + s.remainingMs : 0,
   }))
   if (loadout?.item) {
-    slots.push({ kind: 'item', id: loadout.item.id, key: 'F', cooldown: ITEM_COOLDOWN, readyAt: 0, count: loadout.item.count })
+    const { id, count, remainingMs } = loadout.item
+    slots.push({ kind: 'item', id, key: 'F', cooldown: ITEM_COOLDOWN, readyAt: remainingMs ? Date.now() + remainingMs : 0, count })
   }
   return slots
 }

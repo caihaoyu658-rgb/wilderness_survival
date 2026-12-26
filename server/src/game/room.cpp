@@ -5,6 +5,7 @@
 #include <numbers>
 
 #include "../util/log.hpp"
+#include "../util/crypto.hpp"
 #include "pathfinding.hpp"
 
 namespace game {
@@ -88,10 +89,28 @@ std::string Room::join(ConnId conn, const JoinRequest& req) {
   }
   p.skillReadyAt.assign(p.skills.size(), Clock::time_point{});
   placeNewPlayer(p, req);
+  if (mode_ == "campaign" && p.resumeKey.empty()) p.resumeKey = util::randomHex(16);
   players_.push_back(p);
+  sendWelcome(p);
+  announceJoin(p);
+  return p.id;
+}
 
+bool Room::rebind(const std::string& playerId, ConnId oldConn, ConnId newConn, std::string_view key) {
+  Player* p = findPlayer(playerId);
+  if (!p || key.empty() || key != p->resumeKey || p->conn != oldConn) return false;
+  p->conn = newConn;
+  sendWelcome(*p);
+  return true;
+}
+
+void Room::sendWelcome(const Player& p) const {
   json::Writer w;
   w.beginObject().key("type").string("welcome").key("selfId").string(p.id).key("mode").string(mode_);
+  if (!p.resumeKey.empty()) w.key("resumeKey").string(p.resumeKey);
+  w.key("bullets").beginArray();
+  for (const auto& b : bullets_) writeBullet(w, b);
+  w.endArray();
   w.key("world");
   writeWorld(w);
   w.key("players").beginArray();
@@ -112,8 +131,11 @@ std::string Room::join(ConnId conn, const JoinRequest& req) {
   w.key("loadout");
   writeLoadout(w, p);
   w.endObject();
-  send_(conn, w.str());
+  send_(p.conn, w.str());
+}
 
+void Room::announceJoin(const Player& p) {
+  const auto conn = p.conn;
   json::Writer joined;
   joined.beginObject().key("type").string("playerJoined").key("player");
   writePlayer(joined, p);
@@ -125,14 +147,13 @@ std::string Room::join(ConnId conn, const JoinRequest& req) {
   if (p.faction == Faction::Blue) where += "·蓝队";
   util::log("[加入] " + p.name + "（" + roleConfig(p.role).name + "）→ " + where + "，共 " +
             std::to_string(players_.size()) + " 人");
-  return p.id;
 }
 
-void Room::leave(const std::string& playerId) {
+void Room::leave(const std::string& playerId, bool voluntary) {
   auto it = std::find_if(players_.begin(), players_.end(), [&](const Player& p) { return p.id == playerId; });
   if (it == players_.end()) return;
   std::string name = it->name;
-  onLeaving(*it);
+  onLeaving(*it, voluntary);
   players_.erase(it);
 
   json::Writer w;
@@ -141,16 +162,45 @@ void Room::leave(const std::string& playerId) {
   util::log("[离开] " + name + " ← " + label() + "，剩 " + std::to_string(players_.size()) + " 人");
 }
 
-void Room::move(const std::string& playerId, double x, double y, std::optional<double> epoch) {
+bool Room::move(const std::string& playerId, double x, double y, std::optional<double> epoch) {
   // 切换关卡前发出、切换之后才到达的移动消息，坐标属于旧地图，直接丢弃
-  if (epoch && *epoch != epoch_) return;
+  if (epoch && *epoch != epoch_) return true;
   Player* p = findPlayer(playerId);
   // 已被击败的玩家上报的位置一律忽略
-  if (!p || !p->alive) return;
-  // 移动与碰撞由客户端计算，服务端只做边界限制
+  if (!p || !p->alive) return true;
+  const double cost = std::hypot(x - p->x, y - p->y);
+  double walking = cost;
+#ifndef WS_TEST_POSITIONS
+  auto& motion = p->motion;
+  const auto now = combatTime();
+  const auto& cfg = gameConfig();
+  const double speed = cfg.playerSpeed * roleConfig(p->role).speed *
+      (now < motion.hasteUntil ? itemConfig(ItemType::Haste).speedScale : 1.0) *
+      (now < motion.slowUntil ? rules::kSlowFactor : 1.0);
+  // 最多累计 320ms 的移动，容纳弱网合包和小数舍入；不能靠高频小包叠加容差。
+  const double elapsed = std::chrono::duration<double>(now - motion.checkedAt).count();
+  motion.checkedAt = now;
+  motion.credit = std::min(speed * .32 + 2, motion.credit + elapsed * speed * 1.025);
+  if (now >= motion.extraUntil) motion.extra = 0;
+  const double radius = std::max(1.0, cfg.playerRadius - 1.0);
+  if (!std::isfinite(cost) || cost > motion.credit + motion.extra ||
+      !clearPath(map_, p->x, p->y, x, y, radius, world_.tileSize)) {
+    json::Writer w;
+    w.beginObject().key("type").string("positionCorrection").key("epoch").integer(epoch_)
+        .key("x").number(p->x).key("y").number(p->y).endObject();
+    send_(p->conn, w.str());
+    return false;
+  }
+  const double bonus = std::min(cost, motion.extra);
+  walking -= bonus;  // 扣掉服务端击退等额外位移，不能被怪物推着刷奖励。
+  motion.extra -= bonus;
+  motion.credit -= cost - bonus;
+#endif
+  if (countsParticipation()) p->participation.walked += walking;
   p->x = std::clamp(x, 0.0, world_.width * world_.tileSize);
   p->y = std::clamp(y, 0.0, world_.height * world_.tileSize);
   p->moved = true;
+  return true;
 }
 
 void Room::attack(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
@@ -167,6 +217,7 @@ void Room::attack(const std::string& playerId, double dirX, double dirY, std::op
   double len = std::sqrt(dirX * dirX + dirY * dirY);
   if (len < 1e-6) return;
   p->lastAttackAt = std::max(now, ready);
+  if (countsParticipation()) p->participation.acted = true;
 
   auto [x, y] = actionOrigin(*p, fromX, fromY);
   const Attacker self{p->id, p->faction};
@@ -174,7 +225,24 @@ void Room::attack(const std::string& playerId, double dirX, double dirY, std::op
   const double radius = gameConfig().playerRadius;
   const bool third = mode_ == "campaign" && ++p->shot % 3 == 0;
   const auto* gear = third ? relicByKey(p->run.relic) : nullptr;
-  const int damage = role.damage + p->bonusDamage + (gear ? gear->thirdDamage : 0);
+  const auto& perks = p->run.perks;
+  const int damage = role.damage + p->bonusDamage + (gear ? gear->thirdDamage : 0)
+                     + (third && perks.has("ember") ? 2 : 0);
+  // 只在通过冷却检查的普攻入口触发。副箭、连锁、技能和关卡雷击均不再次计数。
+  if (third && perks.has("frost")) {
+    const auto until = now + std::chrono::milliseconds(1200);
+    for (auto& m : monsters_) {
+      if (!m.alive || m.stats->boss || m.slowUntil >= until || std::hypot(m.x - x, m.y - y) > 190 ||
+          !lineOfSight(map_, x, y, m.x, m.y, world_.tileSize)) continue;
+      m.slowUntil = until;
+      json::Writer slow;
+      slow.beginObject().key("type").string("slowed").key("id").string(m.id).key("ms").integer(1200).endObject();
+      broadcast(slow.str());
+    }
+  }
+  if (mode_ == "campaign" && p->shot % 4 == 0 && perks.has("storm")) {
+    strikePath(self, x, y, dx, dy, {200, 115, 2, 3}, now);
+  }
   if (role.ranged) {
     if (third && p->role == Role::Sol) {
       strikePath(self, x, y, dx, dy, {role.bulletRange, 13, damage + 2}, now);
@@ -196,7 +264,10 @@ void Room::attack(const std::string& playerId, double dirX, double dirY, std::op
     return;
   }
   // 出手时向前突进的职业（刺客），判定位置跟着客户端的突进一起前移，遇到障碍物就停下
-  if (role.lunge > 0) std::tie(x, y) = slide(x, y, radius, dx * role.lunge, dy * role.lunge);
+  if (role.lunge > 0) {
+    p->motion.grant(role.lunge, now);
+    std::tie(x, y) = slide(x, y, radius, dx * role.lunge, dy * role.lunge);
+  }
   meleeAttack(self, x, y, radius, dx, dy, role.range, role.arcDeg, damage, role.knockback, now);
   if (third && p->role == Role::Smith) strikePath(self, x, y, dx, dy, {145, 125, 2, 4}, now);
 }
@@ -271,7 +342,15 @@ std::pair<double, double> Room::actionOrigin(const Player& p, std::optional<doub
   // 但相差太远说明数据不可信（或是切换关卡前的旧消息），这时用服务端记录的位置
   if (fromX && fromY) {
     const double ddx = *fromX - p.x, ddy = *fromY - p.y;
-    if (ddx * ddx + ddy * ddy <= rules::kMaxAttackOriginDrift * rules::kMaxAttackOriginDrift) return {*fromX, *fromY};
+    double limit = rules::kMaxAttackOriginDrift;
+#ifndef WS_TEST_POSITIONS
+    limit = std::min(limit, gameConfig().playerSpeed * roleConfig(p.role).speed * .12 + 2);
+    if (std::hypot(ddx, ddy) <= limit &&
+        clearPath(map_, p.x, p.y, *fromX, *fromY, std::max(1.0, gameConfig().playerRadius - 1), world_.tileSize))
+#else
+    if (std::hypot(ddx, ddy) <= limit)
+#endif
+      return {*fromX, *fromY};
   }
   return {p.x, p.y};
 }
@@ -285,6 +364,7 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
   const SkillConfig& sk = skillConfig(type);
   const int cooldown = sk.cooldownMs * (100 - p->skillHaste) / 100;
   p->skillReadyAt[slot] = now + std::chrono::milliseconds(cooldown);
+  if (countsParticipation()) p->participation.acted = true;
   auto [x, y] = actionOrigin(*p, fromX, fromY);
   double len = std::sqrt(dirX * dirX + dirY * dirY);
   if (len < 1e-6) {
@@ -330,7 +410,7 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
       });
       break;
     case SkillType::Dash:
-      // 移动由客户端计算，冲刺也是：服务端只负责冷却
+      p->motion.grant(sk.distance, now);
       break;
     case SkillType::Heal:
       for (Player& q : players_) {
@@ -373,7 +453,10 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
         return dx * dx + dy * dy <= (sk.radius + r) * (sk.radius + r);
       };
       for (Player& q : players_) {
-        if (q.alive && q.faction != p->faction && inside(q.x, q.y, gameConfig().playerRadius)) slow(q.id);
+        if (q.alive && q.faction != p->faction && inside(q.x, q.y, gameConfig().playerRadius)) {
+          q.motion.slowUntil = until;
+          slow(q.id);
+        }
       }
       for (Monster& m : monsters_) {
         if (m.alive && inside(m.x, m.y, m.stats->radius)) {
@@ -389,16 +472,17 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
   afterSkill(*p, now);
 }
 
-void Room::useItem(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
+bool Room::useItem(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
                    std::optional<double> fromY, Clock::time_point now) {
   Player* p = findPlayer(playerId);
-  if (!p || !p->account || !p->item || now < p->itemReadyAt) return;
+  if (!p || !p->account || !p->item || now < p->itemReadyAt) return false;
   const ItemType type = *p->item;
   const ItemConfig& it = itemConfig(type);
   // 复活十字只能倒下时用（全队覆没、等待重开本关时不行）；其他道具只能活着时用，药水满血时不浪费
-  if (type == ItemType::Revive ? (p->alive || !canRespawn()) : !p->alive) return;
-  if (type == ItemType::Potion && p->hp >= p->maxHp) return;
-  if (!accounts().consumeItem(*p->account, type)) return;
+  if (type == ItemType::Revive ? (p->alive || !canRespawn()) : !p->alive) return false;
+  if (type == ItemType::Potion && p->hp >= p->maxHp) return false;
+  if (!accounts().consumeItem(*p->account, type)) return false;
+  if (countsParticipation()) p->participation.acted = true;
   p->itemReadyAt = now + std::chrono::milliseconds(rules::kItemCooldownMs);
 
   auto [x, y] = p->alive ? actionOrigin(*p, fromX, fromY) : std::pair{p->x, p->y};
@@ -429,12 +513,13 @@ void Room::useItem(const std::string& playerId, double dirX, double dirY, std::o
       revive(*p, p->x, p->y, p->maxHp);
       break;
     case ItemType::Haste:
-      // 移动由客户端计算：客户端收到自己的 itemUsed 后加速，服务端不用做什么
+      p->motion.hasteUntil = now + std::chrono::milliseconds(it.durationMs);
       break;
     case ItemType::Mine:
       placeMine(*p, x, y, now);
       break;
   }
+  return true;
 }
 
 void Room::placeMine(Player& p, double x, double y, Clock::time_point now) {
@@ -505,7 +590,7 @@ void Room::healOnHit(const Attacker& by) {
   if (by.faction == Faction::Monsters || by.faction == Faction::Nature) return;
   auto* caster = findPlayer(by.id);
   if (!caster || !caster->alive || caster->role != Role::Druid) return;
-  const auto now = Clock::now();
+  const auto now = combatTime();
   if (now < caster->healReadyAt) return;
   const auto& stats = roleConfig(caster->role);
   Player* target = nullptr;
@@ -533,24 +618,38 @@ void Room::healPlayer(Player& p, int amount) {
 
 void Room::reward(Player& p, long long gold, long long diamonds, const std::string& reason) {
   if (!p.account || (gold <= 0 && diamonds <= 0)) return;
-  accounts().addCurrency(*p.account, gold, diamonds);
+  accounts().queueReward(*p.account, p.conn, gold, diamonds, reason);
+}
+
+void Room::syncItem(const std::string& playerId, std::string_view reason) {
+  auto* p = findPlayer(playerId);
+  if (!p || !p->item || !p->account) return;
   json::Writer w;
-  w.beginObject().key("type").string("reward").key("gold").integer(gold).key("diamonds").integer(diamonds);
-  w.key("totalGold").integer(p.account->gold).key("totalDiamonds").integer(p.account->diamonds);
+  const auto left = std::chrono::ceil<std::chrono::milliseconds>(p->itemReadyAt - combatTime()).count();
+  w.beginObject().key("type").string("itemStock").key("item").string(itemConfig(*p->item).key);
+  w.key("count").integer(p->account->itemCount(*p->item)).key("remainingMs").integer(std::max<long long>(0, left));
   if (!reason.empty()) w.key("reason").string(reason);
-  w.endObject();
-  send_(p.conn, w.str());
+  send_(p->conn, w.endObject().str());
 }
 
 void Room::writeLoadout(json::Writer& w, const Player& p) const {
+  const auto now = combatTime();
+  const auto remaining = [&](Clock::time_point ready) {
+    if (ready > now) w.key("remainingMs").integer(std::chrono::duration_cast<std::chrono::milliseconds>(ready - now).count());
+  };
   w.beginObject().key("skills").beginArray();
-  for (SkillType s : p.skills) {
-    w.beginObject().key("id").string(skillConfig(s).key).key("cooldown").integer(skillConfig(s).cooldownMs).endObject();
+  for (size_t i = 0; i < p.skills.size(); ++i) {
+    const auto& skill = skillConfig(p.skills[i]);
+    w.beginObject().key("id").string(skill.key).key("cooldown").integer(skill.cooldownMs);
+    remaining(p.skillReadyAt[i]);
+    w.endObject();
   }
   w.endArray();
   if (p.item && p.account) {
     w.key("item").beginObject().key("id").string(itemConfig(*p.item).key);
-    w.key("count").integer(p.account->itemCount(*p.item)).endObject();
+    w.key("count").integer(p.account->itemCount(*p.item));
+    remaining(p.itemReadyAt);
+    w.endObject();
   }
   if (p.account) w.key("gold").integer(p.account->gold).key("diamonds").integer(p.account->diamonds);
   w.endObject();
@@ -587,13 +686,19 @@ void Room::fireBullet(const Attacker& owner, double x, double y, double dirX, do
   bullets_.push_back(b);
 
   json::Writer w;
-  w.beginObject().key("type").string("bulletFired").key("bullet").beginObject();
+  w.beginObject().key("type").string("bulletFired").key("bullet");
+  writeBullet(w, b);
+  w.endObject();
+  broadcast(w.str());
+}
+
+void Room::writeBullet(json::Writer& w, const Bullet& b) {
+  w.beginObject();
   w.key("id").integer(b.id).key("ownerId").string(b.owner.id);
   w.key("x").number(round1(b.x)).key("y").number(round1(b.y));
   w.key("vx").number(round1(b.vx)).key("vy").number(round1(b.vy));
   if (b.blastRadius > 0) w.key("blast").number(b.blastRadius);
-  w.endObject().endObject();
-  broadcast(w.str());
+  w.endObject();
 }
 
 void Room::explode(const Attacker& attacker, double x, double y, double radius, int damage, double knockback,
@@ -725,6 +830,7 @@ void Room::damagePlayer(Player& victim, int amount, const Attacker& by, Clock::t
   // 护盾期间不受伤害，也不被击退
   if (now < victim.shieldUntil) return;
   victim.hp = std::max(0, victim.hp - amount);
+  if (kx || ky) victim.motion.grant(std::hypot(kx, ky), now);
   healOnHit(by);
 
   json::Writer w;
@@ -768,6 +874,8 @@ void Room::killMonster(Monster& victim, const std::string& killerId) {
   victim.killedBy = killerId;
   if (Player* killer = findPlayer(killerId)) {
     killer->kills++;
+    accounts().track(killer->account, Milestone::Kill);
+    if (killer->kills % 4 == 0 && killer->run.perks.has("harvest")) healPlayer(*killer, 1);
     if (killer->kills % 3 == 0) {
       if (const auto* gear = relicByKey(killer->run.relic)) healPlayer(*killer, gear->harvestHeal);
     }
@@ -783,11 +891,12 @@ void Room::killMonster(Monster& victim, const std::string& killerId) {
 }
 
 void Room::revive(Player& p, double x, double y, int hp, const std::string& by) {
+  p.motion = {};
   p.x = x;
   p.y = y;
   p.alive = true;
   p.hp = std::clamp(hp, 1, p.maxHp);
-  if (mode_ == "campaign") p.shieldUntil = Clock::now() + std::chrono::milliseconds(gameConfig().campaign.protectionMs);
+  if (mode_ == "campaign") p.shieldUntil = combatTime() + std::chrono::milliseconds(gameConfig().campaign.protectionMs);
 
   json::Writer w;
   w.beginObject().key("type").string("playerRespawned").key("id").string(p.id);
@@ -945,6 +1054,19 @@ void Room::writePlayer(json::Writer& w, const Player& p) const {
   if (mode_ == "campaign") w.key("attackMs").integer(p.attackMs);
   w.key("hp").integer(p.hp).key("maxHp").integer(p.maxHp);
   w.key("alive").boolean(p.alive).key("kills").integer(p.kills);
+  const auto now = combatTime();
+  auto timer = [&](const char* key, Clock::time_point until) {
+    if (until > now) w.key(key).integer(std::chrono::ceil<std::chrono::milliseconds>(until - now).count());
+  };
+  timer("hasteMs", p.motion.hasteUntil);
+  timer("slowMs", p.motion.slowUntil);
+  timer("rageMs", p.rageUntil);
+  timer("shieldMs", p.shieldUntil);
+  if (mode_ == "campaign" && !p.alive) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(p.respawnAt - combatTime());
+    w.key("respawnMs").integer(std::max<long long>(0, left.count()));
+    if (p.sentRescueTenths) w.key("rescueProgress").number(p.sentRescueTenths / 10.0);
+  }
   w.endObject();
 }
 
@@ -971,7 +1093,7 @@ void Room::writeMonster(json::Writer& w, const Monster& m) const {
   if (m.faust) w.key("faust").boolean(true);
   if (m.enraged) w.key("enraged").boolean(true);
   if (m.windup) {
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(m.windup->firesAt - Clock::now()).count();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(m.windup->firesAt - combatTime()).count();
     if (ms > 0) {
       w.key("warning");
       writeMonsterWarning(w, m, static_cast<int>(ms));

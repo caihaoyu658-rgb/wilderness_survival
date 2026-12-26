@@ -33,6 +33,12 @@ Object.assign(spells, {
 // 让雾巫停在西侧，只靠技能伤害同时制造英雄、建筑与水晶的缺血状态。
 Object.assign(witch, { speed: 1, maxHp: 1000, power: 0, sight: 0, skillPower: 20, skillRadius: 450 })
 spring.intervalMs = bloom.intervalMs = 800
+const ferryOnly = process.argv.includes('--ferry')
+if (ferryOnly) {
+  core.durationMs = 42000
+  if (process.argv.includes('--full-ward')) spells.wardPower = 100
+  Object.assign(moth, { speed: 1, maxHp: 10000 })
+}
 
 const reservation = createServer()
 reservation.listen(0, '127.0.0.1')
@@ -47,7 +53,7 @@ async function start() {
   const file = join(dir, 'config.json')
   writeFileSync(file, JSON.stringify(config))
   server = spawn(exe, ['--config', file, '--data', join(dir, 'accounts.json')], {
-    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0' }, windowsHide: true,
+    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0', WS_LOOPBACK_ONLY: '1' }, windowsHide: true,
   })
   let log = ''
   server.stdout.on('data', chunk => { log += chunk })
@@ -125,6 +131,8 @@ async function match(label, map, size = 2, role = 'tank') {
     p.send('ready')
   }))
   const first = await d.frame(m => m.phase === 'playing')
+  assert.equal(d.init.ferry, ferryOnly)
+  assert.equal(first.ferry, undefined)
   assert.equal(first.objective.owner, '')
   assert.equal(first.objective.progress, 0)
   assert.equal(first.orders.attack.cooldownMs, 0)
@@ -536,9 +544,62 @@ async function terrain(map) {
   console.log('熔岩禁建、预警、连续伤害与休眠通过')
 }
 
+// 必须走真实部署、移动和施法消息；不向服务端上报分数或占领结果。
+async function ferries(map, ward) {
+  const { a, d, first } = await match('light' + map + Number(ward), map)
+  const west = map === 1
+  const preview = await d.frame(m => m.ferry?.phase === 'warning', 8500)
+  const f = preview.ferry
+  assert.equal(f.round, 1)
+  assert.equal(f.x, west ? 240 : 1360)
+  assert.equal(f.endX, west ? 595 : 1005)
+  assert.equal(f.charge, 0)
+  a.send('siegePlace', { kind: 'moth', x: f.x, y: f.y })
+  const waiting = await d.frame(m => unit(m, 'moth'))
+  assert.equal(waiting.ferry.charge, 0)
+  if (!west) {
+    await walk(d, waiting, { x: 1200, y: 500 }, m => unit(m, 'hero').x >= 1190)
+    const held = await d.frame(m => m.ferry?.contested, 6500)
+    assert.equal(held.ferry.leader, 'attack')
+    const next = await d.frame(m => m.ms < held.ms - 300)
+    assert.equal(next.ferry.charge, held.ferry.charge)
+    assert.equal(next.ferry.contested, true)
+  } else if (ward) {
+    await d.frame(m => m.ferry?.phase === 'crossing' && m.ferry.ms < 1600, 15500)
+    d.send('siegeOrder', { spell: 'ward', ...atCore })
+  }
+  const result = await d.frame(m => m.ferry?.phase === 'result', 16500)
+  assert.equal(result.ferry.leader, west ? 'attack' : 'defend')
+  const damage = west ? (ward ? Math.round(600*(100-spells.wardPower)/100) : 600) : 0
+  const prevented = west ? 600-damage : 0
+  if (west) assert.deepEqual(result.coreHit, {seq:1,kind:'ferry',skill:false,side:'west',amount:damage,prevented})
+  else assert.equal(result.coreHit, undefined)
+  assert.equal(result.hp, first.hp - damage)
+  assert.equal(result.ferry.amount, west ? damage : economy.harvest)
+  const other = await a.frame(m => m.ferry?.phase === 'result')
+  assert.deepEqual(other.ferry, result.ferry)
+  const second = await d.frame(m => m.ferry?.round === 2, 7000)
+  assert.equal(second.ferry.x, 1600 - f.x)
+  assert.equal(second.coreHit, undefined, '旧的伤害提示应已过期')
+  assert.equal(second.ferry.charge, 0)
+  if (west) await walk(d, second, { x: 1170, y: 500 }, m => unit(m, 'hero').x >= 1160)
+  const secondResult = await d.frame(m => m.ferry?.round === 2 && m.ferry.phase === 'result', 16000)
+  assert.equal(secondResult.ferry.leader, west ? 'defend' : '')
+  const end = await d.frame(m => m.phase === 'finished', 7500)
+  assert.equal(end.concluded, true)
+  assert.deepEqual(end.crossings, west ? ['attack', 'defend'] : ['defend', ''])
+  assert.equal(end.hp, first.hp - damage)
+  assert.equal(end.turns.prevented, prevented)
+  assert.deepEqual(end.turns.sources, damage ? [{kind:'ferry',skill:false,amount:damage}] : [])
+  assert.equal(end.turns.first<0, damage===0, '完全抵挡不算破防')
+  assert.equal(end.defendSource, first.defendSource + economy.harvest - (ward ? spells.wardCost : 0))
+  console.log('渡灯：地图', map, '守护', ward, end.crossings, '水晶受损', damage, '通过')
+}
+
 try {
   await start()
-  await Promise.all([
+  if (ferryOnly) await Promise.all([ferries(1, false), ferries(1, true), ferries(2, false)])
+  else await Promise.all([
     orders(), buildings(), altar(false), altar(true), terrain(1), terrain(2),
     gates(1), gates(2), richHarvest(), damageSpells(false), damageSpells(true), veil(),
   ])

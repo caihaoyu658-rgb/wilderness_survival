@@ -137,6 +137,30 @@ export function drawMonsterHalo(g: Graphics, x: number, y: number, size: number,
   g.restore()
 }
 
+/** 只缩放装饰层，不暂停物理、怪物行动或网络收包。 */
+export function encounterSeal(scene: Phaser.Scene, x: number, y: number, event: 'arrival' | 'defeat' | 'legend') {
+  const rising = event === 'arrival'
+  const legendary = event === 'legend'
+  const color = rising ? 0xff7660 : 0xffce58
+  const g = scene.add.graphics().setDepth(5).setPosition(x, y)
+  const r = legendary ? 32 : 62
+  g.lineStyle(2, color, .95).strokeEllipse(0, 0, r * 2, r * .86)
+  g.lineStyle(1, 0xfff4b9, .82).strokeEllipse(0, 0, r * 1.75, r * .72)
+  for (let i = 0; i < 10; i++) {
+    const a = i * TAU / 10
+    const u = r * Math.cos(a), v = r * .43 * Math.sin(a)
+    g.fillStyle(color, .75).fillTriangle(u - 3, v, u + 3, v, u, v - (i % 2 ? 11 : 22))
+  }
+  if (legendary) {
+    for (const w of [18, 8, 3]) g.fillStyle(0xffe383, .22).fillTriangle(-w, -168, w, -168, 0, 0)
+  }
+  g.setScale(rising ? 1.6 : .55)
+  scene.tweens.add({
+    targets: g, scale: rising ? .55 : 1.45, alpha: 0, duration: legendary ? 1050 : 680,
+    ease: 'Sine.easeInOut', onComplete: () => g.destroy(),
+  })
+}
+
 /** 碎晶沿着不同抛物线下坠。每次击败只创建一张画布和一个补间。 */
 export function shatterMonster(scene: Phaser.Scene, x: number, y: number, color: number, boss: boolean) {
   const g = scene.add.graphics().setDepth(13).setPosition(x, y)

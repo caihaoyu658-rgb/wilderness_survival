@@ -63,7 +63,7 @@ struct WebSocketServer::Connection {
   Clock::time_point since = Clock::now();
 
   std::string in;
-  std::string out;
+  Outbox out;
   /** 分片消息的拼接缓冲区及其类型（0 表示当前没有未完成的消息） */
   std::string message;
   uint8_t messageOpcode = 0;
@@ -85,8 +85,8 @@ bool WebSocketServer::listenLocal(uint16_t port, std::string& error, std::string
   return listener_ != kInvalidSocket;
 }
 
-bool WebSocketServer::listen(uint16_t port, std::string& error) {
-  listener_ = listenTcp(port, error);
+bool WebSocketServer::listen(uint16_t port, std::string& error, bool loopback) {
+  listener_ = listenTcp(port, error, loopback);
   return listener_ != kInvalidSocket;
 }
 
@@ -173,18 +173,19 @@ void WebSocketServer::handleReadable(Connection& c) {
 void WebSocketServer::handleHandshake(Connection& c) {
   size_t end = c.in.find("\r\n\r\n");
   auto respond = [&](std::string_view status, std::string_view body, bool html = false) {
-    c.out += "HTTP/1.1 ";
-    c.out += status;
+    auto& out = c.out.begin();
+    out += "HTTP/1.1 ";
+    out += status;
     if (html) {
-      c.out += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "
+      out += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "
                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
                "style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src ws://" + localHost_;
     }
-    c.out += html ? "\r\nContent-Type: text/html" : "\r\nContent-Type: text/plain";
-    c.out += "; charset=utf-8\r\nContent-Length: ";
-    c.out += std::to_string(body.size());
-    c.out += "\r\nConnection: close\r\n\r\n";
-    c.out += body;
+    out += html ? "\r\nContent-Type: text/html" : "\r\nContent-Type: text/plain";
+    out += "; charset=utf-8\r\nContent-Length: ";
+    out += std::to_string(body.size());
+    out += "\r\nConnection: close\r\n\r\n";
+    out += body;
     c.state = Connection::State::Closing;
     c.closeAfterFlush = true;
     c.since = Clock::now();
@@ -248,9 +249,10 @@ void WebSocketServer::handleHandshake(Connection& c) {
   }
 
   auto digest = util::sha1(key + kWebSocketGuid);
-  c.out += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
-  c.out += util::base64Encode(digest.data(), digest.size());
-  c.out += "\r\n\r\n";
+  auto& out = c.out.begin();
+  out += "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ";
+  out += util::base64Encode(digest.data(), digest.size());
+  out += "\r\n\r\n";
   c.in.erase(0, end + 4);
   c.state = Connection::State::Open;
   c.opened = true;
@@ -344,10 +346,10 @@ void WebSocketServer::handleFrames(Connection& c) {
   if (c.state == Connection::State::Open) c.in.erase(0, pos);
 }
 
-void WebSocketServer::send(ConnId id, std::string_view text) {
+void WebSocketServer::send(ConnId id, std::string_view text, Delivery mode) {
   auto it = conns_.find(id);
   if (it == conns_.end() || it->second->state != Connection::State::Open) return;
-  sendFrame(*it->second, kText, text);
+  sendFrame(*it->second, kText, text, mode);
 }
 
 void WebSocketServer::close(ConnId id, uint16_t code) {
@@ -355,22 +357,23 @@ void WebSocketServer::close(ConnId id, uint16_t code) {
   if (it != conns_.end()) startClose(*it->second, code);
 }
 
-void WebSocketServer::sendFrame(Connection& c, uint8_t opcode, std::string_view payload) {
+void WebSocketServer::sendFrame(Connection& c, uint8_t opcode, std::string_view payload, Delivery mode) {
   if (c.state == Connection::State::Dropped) return;
+  auto& out = c.out.begin(mode);
   size_t n = payload.size();
-  c.out += static_cast<char>(0x80 | opcode);  // FIN + 操作码，服务端发出的帧不加掩码
+  out += static_cast<char>(0x80 | opcode);  // FIN + 操作码，服务端发出的帧不加掩码
   if (n < 126) {
-    c.out += static_cast<char>(n);
+    out += static_cast<char>(n);
   } else if (n <= 0xFFFF) {
-    c.out += static_cast<char>(126);
-    c.out += static_cast<char>((n >> 8) & 0xFF);
-    c.out += static_cast<char>(n & 0xFF);
+    out += static_cast<char>(126);
+    out += static_cast<char>((n >> 8) & 0xFF);
+    out += static_cast<char>(n & 0xFF);
   } else {
-    c.out += static_cast<char>(127);
-    for (int i = 7; i >= 0; i--) c.out += static_cast<char>((uint64_t(n) >> (i * 8)) & 0xFF);
+    out += static_cast<char>(127);
+    for (int i = 7; i >= 0; i--) out += static_cast<char>((uint64_t(n) >> (i * 8)) & 0xFF);
   }
-  c.out += payload;
-  if (c.out.size() > kMaxOutBuffer) {
+  out += payload;
+  if (c.out.pending().size() > kMaxOutBuffer) {
     drop(c);
     return;
   }
@@ -379,9 +382,10 @@ void WebSocketServer::sendFrame(Connection& c, uint8_t opcode, std::string_view 
 
 void WebSocketServer::flush(Connection& c) {
   while (!c.out.empty()) {
-    long n = sendSome(c.sock, c.out.data(), c.out.size());
+    const auto pending = c.out.pending();
+    long n = sendSome(c.sock, pending.data(), pending.size());
     if (n > 0) {
-      c.out.erase(0, static_cast<size_t>(n));
+      c.out.consume(static_cast<size_t>(n));
       continue;
     }
     if (n < 0 && lastErrorWouldBlock()) return;  // 等 POLLOUT 后继续发送
@@ -401,9 +405,10 @@ void WebSocketServer::startClose(Connection& c, uint16_t code) {
   c.state = Connection::State::Closing;
   c.closeAfterFlush = true;
   c.since = Clock::now();
-  c.out += static_cast<char>(0x80 | kClose);
-  c.out += static_cast<char>(payload.size());
-  c.out += payload;
+  auto& out = c.out.begin();
+  out += static_cast<char>(0x80 | kClose);
+  out += static_cast<char>(payload.size());
+  out += payload;
   flush(c);
 }
 

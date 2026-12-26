@@ -1,10 +1,15 @@
 #include "accounts.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <sqlite3.h>
 #include <ctime>
 #include <fstream>
 #include <sstream>
 #include <type_traits>
+#ifdef _WIN32
+#include <thread>
+#endif
 
 #include "../util/crypto.hpp"
 #include "../util/log.hpp"
@@ -20,8 +25,7 @@ namespace fs = std::filesystem;
 constexpr size_t kMinPasswordLength = 4;
 /** 每个账号保留最近几次登录的令牌（几个浏览器标签页、几台设备同时登录） */
 constexpr size_t kMaxTokens = 8;
-/** 一次最多买几个道具、每种道具最多存多少个 */
-constexpr int kMaxBuyCount = 99;
+/** 每种道具最多存多少个 */
 constexpr int kMaxItemStack = 999;
 /** 密码哈希的迭代次数：让暴力猜密码变慢，一次登录的耗时仍然只有几毫秒 */
 constexpr int kHashRounds = 10000;
@@ -38,20 +42,6 @@ std::string hashPassword(const std::string& salt, const std::string& password) {
     digest = util::sha256(input + salt);
   }
   return util::toHex(digest.data(), digest.size());
-}
-
-/** 服务端本地时间的今天，YYYY-MM-DD */
-std::string today() {
-  std::time_t t = std::time(nullptr);
-  std::tm tm{};
-#ifdef _WIN32
-  localtime_s(&tm, &t);
-#else
-  localtime_r(&t, &tm);
-#endif
-  char buf[16];
-  std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
-  return buf;
 }
 
 std::string str(const json::Value* v) {
@@ -108,12 +98,116 @@ int Account::itemCount(ItemType item) const {
   return i < items.size() ? items[i] : 0;
 }
 
+namespace {
+
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+
+Statement prepare(sqlite3* db, const char* sql) {
+  sqlite3_stmt* stmt = nullptr;
+  sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+  return Statement(stmt, sqlite3_finalize);
+}
+
+bool execute(sqlite3* db, const char* sql, std::string& error) {
+  if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+  error = sqlite3_errmsg(db);
+  return false;
+}
+
+std::string column(sqlite3_stmt* stmt, int index) {
+  const auto* text = sqlite3_column_text(stmt, index);
+  return text ? std::string(reinterpret_cast<const char*>(text), sqlite3_column_bytes(stmt, index)) : "";
+}
+
+}  // namespace
+
+AccountStore::~AccountStore() {
+  if (writer_.valid()) writer_.wait();
+  if (db_) sqlite3_close(db_);
+}
+
 bool AccountStore::load(const fs::path& file, std::string& error) {
   file_ = file;
-  accounts_.clear();
   std::error_code ec;
-  if (!fs::exists(file, ec)) return true;
+  const bool exists = fs::exists(file, ec);
+  if (ec) { error = ec.message(); return false; }
+  if (file.extension() == ".json") return !exists || loadJson(file, error);
+  if (file.extension() != ".sqlite3") { error = "请指定 .sqlite3 或旧版 .json 存档"; return false; }
+  if (!exists) {
+    auto legacy = file;
+    legacy.replace_extension(".json");
+    if (fs::exists(legacy, ec) || ec) {
+      error = "存在旧存档或无法确认状态，请停服备份后用 --import-json <旧档> --data <新库> 离线迁移";
+      return false;
+    }
+  }
+  return openDatabase(!exists, error);
+}
 
+bool AccountStore::importJson(const fs::path& source, const fs::path& target, std::string& error) {
+  std::error_code ec;
+  if (source.extension() != ".json" || target.extension() != ".sqlite3" || fs::exists(target, ec) || ec) {
+    error = "迁移要求源文件为 .json，目标为不存在的 .sqlite3，禁止覆盖现有库";
+    return false;
+  }
+  if (!loadJson(source, error)) return false;
+  file_ = target;
+  for (const auto& a : accounts_) markDirty(*a);
+  return openDatabase(true, error);
+}
+
+bool AccountStore::loadReport(const fs::path& file, std::string& error) {
+  file_ = file;
+  return openDatabase(false, error, true);
+}
+
+bool AccountStore::openDatabase(bool create, std::string& error, bool readOnly) {
+  std::error_code ec;
+  if (create) fs::create_directories(file_.parent_path(), ec);
+  if (ec) { error = ec.message(); return false; }
+  const auto path = file_.u8string();
+  const int flags = readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0));
+  if (sqlite3_open_v2(reinterpret_cast<const char*>(path.c_str()), &db_, flags, nullptr) != SQLITE_OK) {
+    error = sqlite3_errmsg(db_);
+    return false;
+  }
+  // 主循环还负责战斗，写锁冲突时快速失败；flush 保留脏标记供重试。
+  sqlite3_busy_timeout(db_, 4); // 写锁快速失败；批次重试，不把整个 tick 用于等锁
+  if (!readOnly && !execute(db_, "PRAGMA synchronous=FULL", error)) return false;
+  if (create) {
+    if (!execute(db_, "BEGIN IMMEDIATE", error)) return false;
+    if (!execute(db_, "CREATE TABLE accounts(username TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);"
+                      "PRAGMA user_version=1", error) ||
+        !writeRows(db_, snapshot(), error) || !execute(db_, "COMMIT", error)) {
+      sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+      return false;
+    }
+    dirty_.clear();
+    return true;
+  }
+  auto version = prepare(db_, "PRAGMA user_version");
+  auto check = prepare(db_, "PRAGMA quick_check");
+  if (!version || sqlite3_step(version.get()) != SQLITE_ROW || sqlite3_column_int(version.get(), 0) != 1 ||
+      !check || sqlite3_step(check.get()) != SQLITE_ROW || column(check.get(), 0) != "ok") {
+    error = "数据库版本错误或完整性检查失败，拒绝空档启动";
+    return false;
+  }
+  auto rows = prepare(db_, "SELECT username,payload FROM accounts");
+  if (!rows) { error = sqlite3_errmsg(db_); return false; }
+  int rc;
+  while ((rc = sqlite3_step(rows.get())) == SQLITE_ROW) {
+    auto value = json::parse(column(rows.get(), 1));
+    if (!value || str(value->get("username")) != column(rows.get(), 0)) {
+      error = "账号记录损坏或主键不一致";
+      return false;
+    }
+    if (!readRecord(*value, error)) return false;
+  }
+  if (rc != SQLITE_DONE) { error = sqlite3_errmsg(db_); return false; }
+  return true;
+}
+
+bool AccountStore::loadJson(const fs::path& file, std::string& error) {
   std::ifstream in(file, std::ios::binary);
   if (!in) {
     error = "无法打开文件";
@@ -124,48 +218,108 @@ bool AccountStore::load(const fs::path& file, std::string& error) {
   auto root = json::parse(buffer.str());
   const auto* list = root ? root->get("accounts") : nullptr;
   if (!list || !list->array()) {
-    error = "不是合法的账号存档（可以先把它改名备份，服务端会从空白开始）";
+    error = "不是合法的账号存档，拒绝导入或覆盖";
     return false;
   }
 
-  for (const json::Value& v : *list->array()) {
-    auto a = std::make_unique<Account>();
-    a->username = str(v.get("username"));
-    a->salt = str(v.get("salt"));
-    a->passwordHash = str(v.get("hash"));
-    if (a->username.empty() || a->salt.empty() || a->passwordHash.empty()) continue;
-    a->gold = std::max(0LL, integer(v.get("gold")));
-    a->diamonds = std::max(0LL, integer(v.get("diamonds")));
-    if (auto list = v.get("relics"); list && list->array()) {
-      for (const auto& value : *list->array()) {
-        auto id = str(&value);
-        if (relicByKey(id) && !a->ownsRelic(id)) a->relics.push_back(id);
-      }
-    }
-    auto selected = str(v.get("equippedRelic"));
-    if (a->ownsRelic(selected)) a->equippedRelic = selected;
-    a->roles = keysOf<Role>(v.get("roles"), roleByKey);
-    a->skills = keysOf<SkillType>(v.get("skills"), skillByKey);
-    a->items.assign(kItemCount, 0);
-    if (const json::Value* items = v.get("items")) {
-      for (size_t i = 0; i < kItemCount; i++) {
-        const std::string& key = itemConfig(static_cast<ItemType>(i)).key;
-        a->items[i] = static_cast<int>(std::clamp<long long>(integer(items->get(key)), 0, kMaxItemStack));
-      }
-    }
-    if (const json::Value* loadout = v.get("loadout")) {
-      a->loadoutSkills = keysOf<SkillType>(loadout->get("skills"), skillByKey);
-      if (a->loadoutSkills.size() > rules::kMaxLoadoutSkills) a->loadoutSkills.resize(rules::kMaxLoadoutSkills);
-      a->loadoutItem = itemByKey(str(loadout->get("item")));
-    }
-    a->dailyBonusDate = str(v.get("dailyBonus"));
-    if (const auto* tokens = v.get("tokens") ? v.get("tokens")->array() : nullptr) {
-      for (const json::Value& t : *tokens) {
-        if (t.string()) a->tokens.push_back(*t.string());
-      }
-    }
-    accounts_.push_back(std::move(a));
+  if (root->get("version") && root->get("version")->number() != 1) {
+    error = "不支持的 JSON 存档版本";
+    return false;
   }
+  for (const auto& v : *list->array()) if (!readRecord(v, error)) return false;
+  return true;
+}
+
+bool AccountStore::readRecord(const json::Value& v, std::string& error) {
+  auto a = std::make_unique<Account>();
+  a->username = str(v.get("username"));
+  a->salt = str(v.get("salt"));
+  a->passwordHash = str(v.get("hash"));
+  if (a->username.empty() || a->salt.empty() || a->passwordHash.empty() || names_.contains(a->username)) {
+    error = "账号名重复或必需字段缺失";
+    return false;
+  }
+  for (const char* field : {"gold", "diamonds"}) {
+    const auto* vnum = v.get(field);
+    const auto n = vnum ? vnum->number() : std::nullopt;
+    if (!n || *n < 0 || *n > 9007199254740991.0 || std::trunc(*n) != *n) {
+      error = "账号余额无效";
+      return false;
+    }
+  }
+  a->gold = std::max(0LL, integer(v.get("gold")));
+  a->diamonds = std::max(0LL, integer(v.get("diamonds")));
+  if (auto list = v.get("relics"); list && list->array()) {
+    for (const auto& value : *list->array()) {
+      auto id = str(&value);
+      if (!relicByKey(id) || a->ownsRelic(id)) {
+        error = "装备不存在或重复，检查存档与配置版本";
+        return false;
+      }
+      a->relics.push_back(id);
+    }
+  }
+  auto selected = str(v.get("equippedRelic"));
+  if (!selected.empty() && !a->ownsRelic(selected)) {
+    error = "已穿戴的装备不在背包";
+    return false;
+  }
+  if (a->ownsRelic(selected)) a->equippedRelic = selected;
+  a->roles = keysOf<Role>(v.get("roles"), roleByKey);
+  a->skills = keysOf<SkillType>(v.get("skills"), skillByKey);
+  const auto listMatches = [](const json::Value* value, size_t size) {
+    return !value || (value->array() && value->array()->size() == size);
+  };
+  if (!listMatches(v.get("roles"), a->roles.size()) || !listMatches(v.get("skills"), a->skills.size()) ||
+      !listMatches(v.get("relics"), a->relics.size())) {
+    error = "角色、技能或装备列表无效";
+    return false;
+  }
+  a->items.assign(kItemCount, 0);
+  if (const json::Value* items = v.get("items")) {
+    if (!items->isObject()) { error = "背包格式无效"; return false; }
+    for (size_t i = 0; i < kItemCount; i++) {
+      const std::string& key = itemConfig(static_cast<ItemType>(i)).key;
+      const auto* field = items->get(key);
+      if (!field) continue;
+      const auto count = field->number();
+      if (!count || *count < 0 || *count > kMaxItemStack || std::trunc(*count) != *count) {
+        error = "背包数量无效";
+        return false;
+      }
+      a->items[i] = static_cast<int>(*count);
+    }
+  }
+  if (const json::Value* loadout = v.get("loadout")) {
+    a->loadoutSkills = keysOf<SkillType>(loadout->get("skills"), skillByKey);
+    a->loadoutItem = itemByKey(str(loadout->get("item")));
+    if (!loadout->isObject() || !listMatches(loadout->get("skills"), a->loadoutSkills.size()) ||
+        a->loadoutSkills.size() > rules::kMaxLoadoutSkills ||
+        (!str(loadout->get("item")).empty() && !a->loadoutItem)) {
+      error = "出战栏配置无效";
+      return false;
+    }
+    // 旧存档可能仍选着已耗尽的道具；否则下一次只换技能也会因库存为零而失败。
+    if (a->loadoutItem && !a->itemCount(*a->loadoutItem)) a->loadoutItem.reset();
+  }
+  a->dailyBonusDate = str(v.get("dailyBonus"));
+  if (const auto* value = v.get("journey"); value && !a->journey.load(*value)) {
+    error = "任务与成就数据无效，拒绝重置已领取记录";
+    return false;
+  }
+  if (const auto* field = v.get("tokens")) {
+    const auto* tokens = field->array();
+    if (!tokens || tokens->size() > kMaxTokens) { error = "账号会话列表无效"; return false; }
+    for (const json::Value& t : *tokens) {
+      if (!t.string() || t.string()->empty() || !tokenIndex_.emplace(*t.string(), a.get()).second) {
+        error = "账号会话无效或重复";
+        return false;
+      }
+      a->tokens.push_back(*t.string());
+    }
+  }
+  names_.emplace(a->username, a.get());
+  accounts_.push_back(std::move(a));
   return true;
 }
 
@@ -179,17 +333,77 @@ bool Account::ownsRelic(std::string_view id) const {
   return std::find(relics.begin(), relics.end(), id) != relics.end();
 }
 
-bool AccountStore::grantRelic(Account& a, const std::string& id) {
-  if (!relicByKey(id) || a.ownsRelic(id)) return false;
-  a.relics.push_back(id);
-  markDirty();
-  return true;
+void AccountStore::queueReward(const Account& a, net::ConnId conn, long long gold, long long diamonds,
+                               const std::string& reason) {
+  auto& batch = receipts_[a.username];
+  // 连续击杀、拾取及写锁期间的同类回执合并，不为每只小怪单独写盘。
+  for (auto& r : batch) {
+    if (r.conn != conn || !r.drop.empty() || r.reason != reason) continue;
+    r.gold += gold;
+    r.diamonds += diamonds;
+    return;
+  }
+  batch.push_back({conn, gold, diamonds, reason, {}, {}});
+  markDirty(a);
+}
+
+bool AccountStore::hasDrop(const Account& a, const std::string& id) const {
+  if (a.ownsRelic(id)) return true;
+  auto it = receipts_.find(a.username);
+  return it != receipts_.end() && std::any_of(it->second.begin(), it->second.end(),
+      [&](const Receipt& r) { return r.relic == id; });
+}
+
+void AccountStore::queueDrop(const Account& a, net::ConnId conn, const std::string& id, const std::string& text) {
+  receipts_[a.username].push_back({conn, 0, 0, {}, id, text});
+  markDirty(a);
+}
+
+// 只在单线程保存窗口内将奖励写入账号，失败时撤回本批增量，不覆盖同期的商店、任务等操作。
+void AccountStore::settleReceipts(bool apply) {
+  for (const auto& [name, batch] : receipts_) {
+    auto& a = *names_.at(name);
+    for (const auto& r : batch) {
+      a.gold += apply ? r.gold : -r.gold;
+      a.diamonds += apply ? r.diamonds : -r.diamonds;
+      if (r.relic.empty()) continue;
+      if (apply) a.relics.push_back(r.relic);
+      else a.relics.pop_back();
+    }
+  }
+}
+
+void AccountStore::notifyReceipts() {
+  auto committed = std::move(receipts_);
+  receipts_.clear();
+  if (!receiptSender_) return;
+  for (const auto& [name, batch] : committed) {
+    const auto& a = *names_.at(name);
+    for (const auto& r : batch) {
+      json::Writer w;
+      if (!r.drop.empty()) {
+        w.beginObject().key("type").string("relicDrop").key("text").string(r.drop);
+      } else {
+        // 总额取本次实际提交的最终余额，避免并发购买或领奖后又显示旧余额。
+        w.beginObject().key("type").string("reward").key("gold").integer(r.gold).key("diamonds").integer(r.diamonds);
+        w.key("totalGold").integer(a.gold).key("totalDiamonds").integer(a.diamonds);
+        if (!r.reason.empty()) w.key("reason").string(r.reason);
+      }
+      settled_[&a] = r.conn;
+      receiptSender_(r.conn, w.endObject().str());
+    }
+  }
+}
+
+void AccountStore::flushBattle() {
+  // 关卡与首领需要及时确认；若有写锁，等主循环统一重试，不让每个房间重复阻塞。
+  if (!retryPending_) flush(net::Clock::now(), true);
 }
 
 std::optional<std::string> AccountStore::equipRelic(Account& a, const std::string& id) {
   if (!id.empty() && !a.ownsRelic(id)) return "尚未获得这件装备";
   a.equippedRelic = id;
-  markDirty();
+  markDirty(a);
   return std::nullopt;
 }
 
@@ -203,40 +417,80 @@ void AccountStore::writeBalances(json::Writer& w) const {
 }
 
 bool AccountStore::setWallet(Account& a, long long gold, long long diamonds) {
+  if (receipts_.contains(a.username) && !flush(net::Clock::now(), true)) return false;
   auto oldGold = a.gold, oldDiamonds = a.diamonds;
   a.gold = gold;
   a.diamonds = diamonds;
-  std::string error;
-  if (save(error)) return true;
+  markDirty(a);
+  if (flush(net::Clock::now(), true)) return true;
   a.gold = oldGold;
   a.diamonds = oldDiamonds;
   return false;
 }
 
+static void writeRecord(json::Writer& w, const Account* a) {
+  w.beginObject();
+  w.key("username").string(a->username).key("salt").string(a->salt).key("hash").string(a->passwordHash);
+  writeRelics(w, *a);
+  w.key("gold").integer(a->gold).key("diamonds").integer(a->diamonds);
+  w.key("roles").beginArray();
+  for (Role r : a->roles) w.string(roleConfig(r).key);
+  w.endArray().key("skills").beginArray();
+  for (SkillType s : a->skills) w.string(skillConfig(s).key);
+  w.endArray().key("items").beginObject();
+  for (size_t i = 0; i < a->items.size(); i++) w.key(itemConfig(static_cast<ItemType>(i)).key).integer(a->items[i]);
+  w.endObject().key("loadout").beginObject().key("skills").beginArray();
+  for (SkillType s : a->loadoutSkills) w.string(skillConfig(s).key);
+  w.endArray();
+  if (a->loadoutItem) w.key("item").string(itemConfig(*a->loadoutItem).key);
+  w.endObject();
+  w.key("dailyBonus").string(a->dailyBonusDate);
+  w.key("journey");
+  a->journey.save(w);
+  w.key("tokens").beginArray();
+  for (const std::string& t : a->tokens) w.string(t);
+  w.endArray().endObject();
+}
+
+AccountStore::Rows AccountStore::snapshot() const {
+  Rows rows;
+  rows.reserve(dirty_.size());
+  for (const auto* a : dirty_) {
+    json::Writer w;
+    writeRecord(w, a);
+    rows.emplace_back(a->username, w.str());
+  }
+  return rows;
+}
+
+bool AccountStore::writeRows(sqlite3* db, const Rows& rows, std::string& error) {
+  auto upsert = prepare(db, "INSERT INTO accounts(username,payload) VALUES(?,?) "
+                            "ON CONFLICT(username) DO UPDATE SET payload=excluded.payload");
+  if (!upsert) { error = sqlite3_errmsg(db); return false; }
+  for (const auto& [name, data] : rows) {
+    auto* s = upsert.get();
+    if (sqlite3_bind_text(s, 1, name.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_text(s, 2, data.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_step(s) != SQLITE_DONE || sqlite3_reset(s) != SQLITE_OK) {
+      error = sqlite3_errmsg(db);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool AccountStore::commit(sqlite3* db, const Rows& rows, std::string& error) {
+  if (!execute(db, "BEGIN IMMEDIATE", error)) return false;
+  if (writeRows(db, rows, error) && execute(db, "COMMIT", error)) return true;
+  sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+  return false;
+}
+
 bool AccountStore::save(std::string& error) const {
+  if (db_) return commit(db_, snapshot(), error);
   json::Writer w;
   w.beginObject().key("version").integer(1).key("accounts").beginArray();
-  for (const auto& a : accounts_) {
-    w.beginObject();
-    w.key("username").string(a->username).key("salt").string(a->salt).key("hash").string(a->passwordHash);
-    writeRelics(w, *a);
-    w.key("gold").integer(a->gold).key("diamonds").integer(a->diamonds);
-    w.key("roles").beginArray();
-    for (Role r : a->roles) w.string(roleConfig(r).key);
-    w.endArray().key("skills").beginArray();
-    for (SkillType s : a->skills) w.string(skillConfig(s).key);
-    w.endArray().key("items").beginObject();
-    for (size_t i = 0; i < a->items.size(); i++) w.key(itemConfig(static_cast<ItemType>(i)).key).integer(a->items[i]);
-    w.endObject().key("loadout").beginObject().key("skills").beginArray();
-    for (SkillType s : a->loadoutSkills) w.string(skillConfig(s).key);
-    w.endArray();
-    if (a->loadoutItem) w.key("item").string(itemConfig(*a->loadoutItem).key);
-    w.endObject();
-    w.key("dailyBonus").string(a->dailyBonusDate);
-    w.key("tokens").beginArray();
-    for (const std::string& t : a->tokens) w.string(t);
-    w.endArray().endObject();
-  }
+  for (const auto& a : accounts_) writeRecord(w, a.get());
   w.endArray().endObject();
 
   // 先写临时文件，写完再替换正式文件：写到一半出问题，原来的存档还在
@@ -247,12 +501,22 @@ bool AccountStore::save(std::string& error) const {
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     out << w.str();
+    out.close();
     if (!out) {
       error = "写入临时文件失败";
       return false;
     }
   }
   fs::rename(tmp, file_, ec);
+#ifdef _WIN32
+  // Windows 中短暂的文件占用也可能表现为访问被拒。只重试同一次原子替换，
+  // 不删除原档、不重放交易，不对 SQLite 或持续失败无限等待。
+  for (int retry = 0; retry < 2 &&
+       (ec == std::errc::permission_denied || ec == std::errc::device_or_resource_busy); ++retry) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    fs::rename(tmp, file_, ec);
+  }
+#endif
   if (ec) {
     error = "替换存档失败：" + ec.message();
     return false;
@@ -260,24 +524,72 @@ bool AccountStore::save(std::string& error) const {
   return true;
 }
 
-void AccountStore::flush(net::Clock::time_point now, bool force) {
-  if (!dirty_ || (!force && now - lastSave_ < std::chrono::seconds(1))) return;
+bool AccountStore::finishWrite(bool wait) {
+  if (!writer_.valid()) return true;
+  if (!wait && writer_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+  const auto error = writer_.get();
+  if (!error.empty()) {
+    dirty_.insert(writing_.begin(), writing_.end());
+    retryPending_ = true;
+    ++saveErrors_;
+    util::log("[账号] 后台保存失败：" + error);
+  } else {
+    retryPending_ = false;
+  }
+  writing_.clear();
+  return true;
+}
+
+void AccountStore::pump(net::Clock::time_point now) {
+  if (!finishWrite(false) || dirty_.empty() || now - lastSave_ < std::chrono::seconds(1)) return;
+  // 回执确认、JSON 兼容库仍在主线程完成。后台只持有独占的连接和不可变快照，
+  // 从不读写 Account、会话或回调。提交期间产生的新脏记录随下一批次写入。
+  if (!db_ || !receipts_.empty() || !sqlite3_threadsafe()) {
+    flush(now);
+    return;
+  }
+  try {
+    writer_ = std::async(std::launch::async, [db = db_, rows = snapshot()] {
+      std::string error;
+      if (!commit(db, rows, error) && error.empty()) error = "SQLite commit failed";
+      return error;
+    });
+  } catch (const std::system_error&) {
+    flush(now); // 资源紧张时仍可同步保存
+    return;
+  }
+  writing_.swap(dirty_);
+  lastSave_ = now;
+}
+
+bool AccountStore::flush(net::Clock::time_point now, bool force) {
+  finishWrite(true); // 交易、关服均须等先前快照完成，防止旧值覆盖新值。
+  if (dirty_.empty() || (!force && now - lastSave_ < std::chrono::seconds(1))) return true;
   std::string error;
+  settleReceipts(true);
   if (save(error)) {
-    dirty_ = false;
+    dirty_.clear();
     lastSave_ = now;
+    retryPending_ = false;
+    ++committedBatch_;
+    notifyReceipts();
   } else {
     // 下次再试；只在失败时打日志，避免刷屏
+    settleReceipts(false);
+    retryPending_ = true;
     lastSave_ = now;
+    ++saveErrors_;
     util::log("[账号] 保存失败：" + error);
+    return false;
   }
+  return true;
 }
 
 std::string AccountStore::newToken(Account& account) {
   std::string token = util::randomHex(16);
   account.tokens.push_back(token);
   if (account.tokens.size() > kMaxTokens) account.tokens.erase(account.tokens.begin());
-  markDirty();
+  markDirty(account);
   return token;
 }
 
@@ -288,6 +600,7 @@ std::optional<std::string> AccountStore::registerUser(const std::string& usernam
   if (find(username)) return "这个账号名已经被注册了，换一个吧";
   auto a = std::make_unique<Account>();
   a->username = username;
+  a->journey.registered = journeyDate();
   a->salt = util::randomHex(16);
   a->passwordHash = hashPassword(a->salt, password);
   // 新账号送一些货币，进来就能去商店逛逛
@@ -297,6 +610,14 @@ std::optional<std::string> AccountStore::registerUser(const std::string& usernam
   a->skills = a->loadoutSkills = {SkillType::Dash, SkillType::Star};
   token = newToken(*a);
   accounts_.push_back(std::move(a));
+  if (!flush(net::Clock::now(), true)) {
+    dirty_.erase(accounts_.back().get());
+    accounts_.pop_back();
+    token.clear();
+    return "存档暂不可用，注册未完成，请稍后重试";
+  }
+  names_.emplace(username, accounts_.back().get());
+  tokenIndex_.emplace(token, accounts_.back().get());
   util::log("[账号] 注册：" + username);
   return std::nullopt;
 }
@@ -306,36 +627,41 @@ std::optional<std::string> AccountStore::login(const std::string& username, cons
   Account* a = find(username);
   // 不区分"账号不存在"和"密码错误"，免得别人试出哪些账号名存在
   if (!a || hashPassword(a->salt, password) != a->passwordHash) return "账号或密码不对";
+  auto previous = a->tokens;
   token = newToken(*a);
+  if (!flush(net::Clock::now(), true)) {
+    a->tokens = std::move(previous);
+    token.clear();
+    return "存档暂不可用，请稍后再登录";
+  }
+  for (const auto& old : previous) tokenIndex_.erase(old);
+  for (const auto& current : a->tokens) tokenIndex_.emplace(current, a);
   return std::nullopt;
 }
 
 Account* AccountStore::byToken(std::string_view token) {
   if (token.empty()) return nullptr;
-  for (auto& a : accounts_) {
-    if (std::find(a->tokens.begin(), a->tokens.end(), token) != a->tokens.end()) return a.get();
-  }
-  return nullptr;
+  auto it = tokenIndex_.find(std::string(token));
+  return it == tokenIndex_.end() ? nullptr : it->second;
 }
 
 Account* AccountStore::find(std::string_view username) {
-  for (auto& a : accounts_) {
-    if (a->username == username) return a.get();
-  }
-  return nullptr;
+  auto it = names_.find(std::string(username));
+  return it == names_.end() ? nullptr : it->second;
 }
 
 void AccountStore::addCurrency(Account& account, long long gold, long long diamonds) {
   account.gold = std::max(0LL, account.gold + gold);
   account.diamonds = std::max(0LL, account.diamonds + diamonds);
-  markDirty();
+  markDirty(account);
 }
 
 bool AccountStore::consumeItem(Account& account, ItemType item) {
   const auto i = static_cast<size_t>(item);
   if (i >= account.items.size() || account.items[i] <= 0) return false;
   account.items[i]--;
-  markDirty();
+  if (!account.items[i] && account.loadoutItem == item) account.loadoutItem.reset();
+  markDirty(account);
   return true;
 }
 
@@ -343,9 +669,9 @@ std::optional<std::string> AccountStore::buy(Account& account, std::string_view 
   if (kind == "relic") {
     auto item = relicByKey(key);
     if (!item || count != 1) return "请选择一件有效装备";
-    if (account.ownsRelic(key)) return "已经拥有这件装备";
+    if (hasDrop(account, item->id)) return "已经拥有或正在保存这件装备";
     if (auto error = pay(account, Price{0, item->diamonds}, 1)) return error;
-    grantRelic(account, item->id);
+    account.relics.push_back(item->id);
   } else if (kind == "role") {
     auto role = roleByKey(key);
     if (!role || !roleConfig(*role).special) return "没有这个角色";
@@ -368,7 +694,7 @@ std::optional<std::string> AccountStore::buy(Account& account, std::string_view 
   } else {
     return "不认识的商品";
   }
-  markDirty();
+  markDirty(account);
   util::log("[商店] " + account.username + " 买了 " + std::string(key) + (kind == "item" ? " ×" + std::to_string(count) : ""));
   return std::nullopt;
 }
@@ -390,20 +716,22 @@ std::optional<std::string> AccountStore::setLoadout(Account& account, const std:
   }
   account.loadoutSkills = std::move(chosen);
   account.loadoutItem = chosenItem;
-  markDirty();
+  markDirty(account);
   return std::nullopt;
 }
 
 bool AccountStore::claimDailyBonus(Account& account) {
-  const std::string date = today();
+  const std::string date = journeyDate();
   if (account.dailyBonusDate == date) return false;
   account.dailyBonusDate = date;
-  markDirty();
+  markDirty(account);
   return true;
 }
 
 void AccountStore::writeAccount(json::Writer& w, const Account& a) {
   w.beginObject();
+  w.key("journey");
+  a.journey.writeGoals(w);
   writeRelics(w, a);
   w.key("username").string(a.username).key("gold").integer(a.gold).key("diamonds").integer(a.diamonds);
   w.key("roles").beginArray();

@@ -23,7 +23,7 @@ export function trialHint(t: TrialState, left: number, self: string) {
     case 'mirror': return '入阵反弹敌弹'
     case 'bounty': return '击杀金冠回血'
     case 'buds': return '踩花回血 · 躲开爆裂'
-    case 'chain': return '连杀 ' + t.progress + '/4' + (t.progress ? ' · ' + wait : '')
+    case 'chain': return '团队雷击 ' + t.progress + '/4' + (t.progress ? ' · 剩 ' + (left/1000).toFixed(1) + ' 秒' : ' · 5 秒内')
     case 'turrets': return '驻守炮台开火'
   }
 }

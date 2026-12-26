@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <random>
@@ -11,6 +12,7 @@
 #include "../util/json.hpp"
 #include "accounts.hpp"
 #include "config.hpp"
+#include "expedition.hpp"
 #include "map.hpp"
 #include "rules.hpp"
 
@@ -29,6 +31,12 @@ enum class Faction { Red, Blue, Gold, Heroes, Monsters, Nature };
 /** 协议中的队伍名（"red" / "blue"），只对 Red、Blue 有意义 */
 const char* teamName(Faction faction);
 
+// 只记录服务端接受的主动操作。短距离坐标舍入、加载、心跳和被动攻击不算参战。
+struct Participation {
+  double walked = 0;
+  bool acted = false;
+  bool eligible() const { return acted || walked >= 32; }
+};
 
 struct JoinRequest {
   std::string name;
@@ -39,6 +47,7 @@ struct JoinRequest {
   Account* account = nullptr;
   /** 只由攻防房间分配的人机席位，不绑定账号或连接。 */
   bool bot = false;
+  std::string resumeKey{};
 };
 
 /** 造成伤害的一方：玩家或怪物的 id 和阵营。攻击者离开房间后，飞行中的子弹仍按阵营结算 */
@@ -64,9 +73,14 @@ class Room {
 
   /** 加入房间并返回玩家 id；向新玩家发送 welcome，向其他人广播 playerJoined */
   std::string join(ConnId conn, const JoinRequest& req);
-  void leave(const std::string& playerId);
+  void leave(const std::string& playerId, bool voluntary = false);
+  // 账号验证后仍需本局凭据；原地换连接，不触发离房、重生或再次发奖。
+  bool rebind(const std::string& playerId, ConnId oldConn, ConnId newConn, std::string_view key);
+  void syncItem(const std::string& playerId, std::string_view reason = {});
+  bool acceptsEpoch(double epoch) const { return epoch == epoch_; }
+  Clock::time_point combatTime(Clock::time_point wall = Clock::now()) const { return wall - paused_; }
   /** epoch 是客户端附带的关卡编号，与当前不一致说明是切换关卡前发出的过期消息 */
-  void move(const std::string& playerId, double x, double y, std::optional<double> epoch);
+  bool move(const std::string& playerId, double x, double y, std::optional<double> epoch);
   /**
    * 按职业攻击：射手发射子弹，法师发射会爆炸的法球，坦克和刺客近战。
    * (fromX, fromY) 是客户端上报的出手位置，比服务端记录的位置新；相差太远时不采信
@@ -82,10 +96,11 @@ class Room {
    * 使用出战栏里的道具。(dirX, dirY) 是从自己指向瞄准点的向量（炸弹扔到那里，最远 range），
    * 复活十字只能在倒下时用，其他道具只能活着时用
    */
-  void useItem(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
+  bool useItem(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
                std::optional<double> fromY, Clock::time_point now);
   /** 玩家请求重新开始；只有闯关模式在通关后响应 */
   virtual void camp(const std::string&, const std::string&, const std::string&, double, double) {}
+  virtual void pickPerk(const std::string&, const std::string&, double, double, Clock::time_point) {}
   virtual void ready(const std::string&) {}
   virtual bool active() const { return true; }
   virtual void requestRestart(const std::string& /*playerId*/, Clock::time_point /*now*/) {}
@@ -95,8 +110,13 @@ class Room {
 
  protected:
   struct Run {
+    Expedition perks;
+    int earnedClears = 0;
+    int creditedEpoch = -1;  // 参战后离线错过结算，不应在重连时显示已发奖
     std::string relic;
-    std::vector<std::string> loot;
+    size_t clearBatch = 0;
+    struct Drop { size_t batch; std::string text; };
+    std::vector<Drop> loot;
     int shards = 0;
     int mainRank = 0, defenseRank = 0;
     bool useFocus = false, useWind = false;
@@ -109,6 +129,17 @@ class Room {
     int windRank() const { return useWind ? defenseRank : 0; }
   };
   struct Player {
+    // 位移额度按服务器时钟恢复；冲刺、突进和击退只能使用已结算的短时额度。
+    struct Motion {
+      Clock::time_point checkedAt{}, extraUntil{}, hasteUntil{}, slowUntil{};
+      double credit = 0, extra = 0;
+      void grant(double distance, Clock::time_point now) {
+        if (now >= extraUntil) extra = 0;
+        extra = std::min(512.0, extra + distance);
+        extraUntil = now + std::chrono::milliseconds(450);
+      }
+    } motion;
+    Participation participation;
     Run run;
     int attackMs = 0;
     int bonusDamage = 0;
@@ -117,6 +148,7 @@ class Room {
     std::string id;
     ConnId conn = 0;
     std::string name;
+    std::string resumeKey;
     Role role = Role::Shooter;
     Faction faction = Faction::Red;
     double x = 0;
@@ -239,7 +271,8 @@ class Room {
   /** 玩家生命值归零之后：计分、安排复活时间、广播 playerKilled */
   virtual void onPlayerDown(Player& victim, const Attacker& by, Clock::time_point now) = 0;
   /** 当前是否允许复活 */
-  virtual void onLeaving(const Player&) {}
+  virtual void onLeaving(const Player&, bool) {}
+  virtual bool countsParticipation() const { return true; }
   virtual void afterSkill(Player&, Clock::time_point) {}
   virtual void afterDamage(Player&) {}
   virtual bool canRespawn() const { return true; }
@@ -310,6 +343,7 @@ class Room {
   WorldConfig world_;
   TileMap map_;
   SendFn send_;
+  Clock::duration paused_{};
   std::vector<Player> players_;
   std::vector<Monster> monsters_;
   std::vector<Bullet> bullets_;
@@ -331,6 +365,9 @@ class Room {
   /** 出手位置：客户端上报的实时位置和服务端记录的相差不远就用前者（见 attack） */
   std::pair<double, double> actionOrigin(const Player& p, std::optional<double> fromX, std::optional<double> fromY) const;
   void writeLoadout(json::Writer& w, const Player& p) const;
+  void sendWelcome(const Player& p) const;
+  void announceJoin(const Player& p);
+  static void writeBullet(json::Writer& w, const Bullet& b);
   void stepBullets(double dt, Clock::time_point now);
   /** 找出被子弹击中的敌对玩家 / 怪物，没有则返回 nullptr */
   Player* findPlayerHit(const Bullet& bullet);

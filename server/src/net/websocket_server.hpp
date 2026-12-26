@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "platform.hpp"
+#include "outbox.hpp"
 
 namespace net {
 
@@ -34,13 +35,13 @@ class WebSocketServer {
   ~WebSocketServer();
 
   bool listenLocal(uint16_t port, std::string& error, std::string_view page);
-  bool listen(uint16_t port, std::string& error);
+  bool listen(uint16_t port, std::string& error, bool loopback = false);
   void setHandler(WebSocketHandler* handler) { handler_ = handler; }
 
   /** 等待网络事件最多 timeoutMs 毫秒，并处理所有就绪的连接 */
   void poll(int timeoutMs);
   /** 发送文本消息；连接不存在或已关闭时忽略 */
-  void send(ConnId id, std::string_view text);
+  void send(ConnId id, std::string_view text, Delivery mode = Delivery::Reliable);
   /** 发送关闭帧，数据发完后断开 */
   void close(ConnId id, uint16_t code = 1000);
   /** 心跳：向所有连接发送 ping，上一轮没有回 pong 的连接直接断开 */
@@ -53,7 +54,7 @@ class WebSocketServer {
   void handleReadable(Connection& c);
   void handleHandshake(Connection& c);
   void handleFrames(Connection& c);
-  void sendFrame(Connection& c, uint8_t opcode, std::string_view payload);
+  void sendFrame(Connection& c, uint8_t opcode, std::string_view payload, Delivery mode = Delivery::Reliable);
   void flush(Connection& c);
   void startClose(Connection& c, uint16_t code);
   /** 断开握手超时、或关闭流程超时的连接 */

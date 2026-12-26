@@ -1,5 +1,6 @@
 // 先编译服务端，再用 Node 22+ 从项目根目录运行。测试进程只读写临时配置和存档。
 import assert from 'node:assert/strict'
+import { serverReady } from './test-server-ready.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { once } from 'node:events'
 import ts from '../client/node_modules/typescript/lib/typescript.js'
 
-const exe = process.env.ARENA_TEST_EXE ?? ('server/build/wilderness-server' + (process.platform === 'win32' ? '.exe' : ''))
+const exe = process.env.FIXTURE_TEST_EXE ?? ('server/build/wilderness-fixtures' + (process.platform === 'win32' ? '.exe' : ''))
 const source = readFileSync('shared/map.ts', 'utf8')
 const js = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 })
 const { generateMap } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
@@ -53,7 +54,7 @@ config.monsters.prism.cooldown = 250
 writeFileSync(join(dir,'config.json'),JSON.stringify(config))
 const port = String(34000 + Math.floor(Math.random()*10000))
 const server = spawn(exe,['--config',join(dir,'config.json'),'--data',join(dir,'accounts.json')],{
-  env:{...process.env,PORT:port,EDITOR_PORT:'0'}, windowsHide:true, stdio:['ignore','inherit','inherit'],
+  env:{...process.env,PORT:port,EDITOR_PORT:'0',WS_LOOPBACK_ONLY:'1'}, windowsHide:true, stdio:['ignore','pipe','inherit'],
 })
 const sockets = []
 async function connect() {
@@ -61,7 +62,7 @@ async function connect() {
   const messages = []
   ws.onmessage = e => messages.push(JSON.parse(e.data))
   sockets.push(ws)
-  await once(ws,'open')
+  await once(ws,'open',{signal:AbortSignal.timeout(5000)})
   return {
     send: (type, fields={}) => ws.send(JSON.stringify({type,...fields})),
     async take(type, check=()=>true, timeout=5000) {
@@ -79,8 +80,8 @@ async function connect() {
 async function player(username) {
   const lobby = await connect()
   lobby.send('register',{username,password:'test-only'})
-  const {token} = await lobby.take('authResult')
-  assert.ok(token)
+  const {token,reason} = await lobby.take('authResult')
+  assert.ok(token,username+' 注册失败: '+reason)
   const {account} = await lobby.take('account')
   assert.deepEqual(account.loadout.skills,['dash','star'])
   return {lobby,token,username}
@@ -166,18 +167,31 @@ async function match(size) {
   const {arena} = await me.take('arena',m=>m.arena.phase==='finished')
   assert.equal(arena.winner,group[0].username)
   assert.equal(arena.scores[0].kills,2)
+  for (const p of group) {
+    const journal = await connect()
+    journal.send('auth',{token:p.token})
+    const {goals} = (await journal.take('account')).account.journey
+    assert.equal(goals.find(g=>g.id==='duelist').progress,p===group[0]?1:0)
+    const played = p===group[0] || p===group.at(-1)
+    assert.equal(arena.scores.find(row=>row.name===p.username).participated,played)
+    assert.equal(goals.find(g=>g.id==='patrol').progress,Number(played))
+    journal.close()
+  }
   for(const p of group) p.game.close()
   console.log(size+' 人竞技场通过')
 }
 async function campaignGrowth() {
   const host = await player('campHost'), guest = await player('campGuest')
+  const dropped = await player('campLost')
   host.lobby.send('createRoom')
   const {room} = await host.lobby.take('room')
-  guest.lobby.send('joinRoom',{room:room.id})
-  await guest.lobby.take('room')
+  for (const p of [guest,dropped]) {
+    p.lobby.send('joinRoom',{room:room.id})
+    await p.lobby.take('room')
+  }
   host.lobby.send('startRoom')
   // 让房主最后进场，确认房主身份不受加载速度影响。
-  for (const p of [guest,host]) {
+  for (const p of [guest,dropped,host]) {
     await p.lobby.take('roomStarted')
     p.lobby.send('join',{mode:'campaign',role:'assassin',party:room.id,token:p.token})
     const welcome = await p.lobby.take('welcome')
@@ -186,6 +200,11 @@ async function campaignGrowth() {
     p.id = welcome.selfId
   }
   const h = host.lobby
+  await h.take('campaign',m=>m.campaign.wave===1&&m.campaign.phase==='fighting')
+  dropped.lobby.send('skill',{slot:1,dirX:1,dirY:0})
+  await dropped.lobby.take('skillUsed',m=>m.id===dropped.id)
+  dropped.lobby.close()
+  await h.take('playerLeft',m=>m.id===dropped.id)
   const corners = [[320,320],[832,320],[832,832],[320,832]]
   const sweep = setInterval(()=>{
     const [x,y] = corners.shift()
@@ -195,12 +214,42 @@ async function campaignGrowth() {
   },135)
   let state
   try {
-    for(let wave=1;wave<=3;wave++) await h.take('campaign',m=>m.campaign.wave===wave&&m.campaign.phase==='fighting')
+    for(let wave=2;wave<=3;wave++) await h.take('campaign',m=>m.campaign.wave===wave&&m.campaign.phase==='fighting')
     state = (await h.take('campaign',m=>m.campaign.phase==='cleared')).campaign
   } finally { clearInterval(sweep) }
   assert.equal(state.gold,config.rewards.levelClear)
   assert.equal((await h.take('reward',m=>m.reason?.startsWith('完成第'))).gold,state.gold)
   const own = c=>c.runs.find(r=>r.name===host.username)
+  assert.equal(own(state).earnedClear,true)
+  const idle = c=>c.runs.find(r=>r.name===guest.username)
+  assert.equal(idle(state).earnedClear,false)
+  assert.equal(idle(state).shards,0)
+  const check = await connect()
+  check.send('auth',{token:guest.token})
+  const {account} = await check.take('account')
+  assert.equal(account.gold,config.rewards.startingGold)
+  assert.equal(account.diamonds,config.rewards.startingDiamonds)
+  assert.equal(account.journey.goals.find(g=>g.id==='dawn').progress,0)
+  check.send('claimGoals',{day:account.journey.day,id:'patrol'})
+  assert.equal((await check.take('goalResult')).ok,false)
+  check.close()
+  guest.lobby.close()
+  await h.take('campaign',m=>m.campaign.runs.length===1)
+  guest.lobby = await connect()
+  guest.lobby.send('join',{mode:'campaign',party:room.id,role:'assassin',token:guest.token,resume:true})
+  const rejoined = await guest.lobby.take('welcome')
+  assert.equal(rejoined.campaign.phase,'cleared')
+  assert.equal(idle(rejoined.campaign).earnedClear,false)
+  assert.equal(rejoined.loadout.gold,account.gold)
+  assert.equal(guest.lobby.count('reward',()=>true),0)
+  const late = await connect()
+  late.send('join',{mode:'campaign',party:room.id,role:'assassin',token:dropped.token,resume:true})
+  const missed = await late.take('welcome')
+  const lostRun = missed.campaign.runs.find(p=>p.name===dropped.username)
+  assert.equal(lostRun.earnedClear,false,'参战后离线错过过关，不显示未发放的奖励')
+  assert.equal(lostRun.shards,0)
+  assert.equal(missed.loadout.diamonds,config.rewards.startingDiamonds)
+  late.close()
   const cmd = (action,key)=>({epoch:state.epoch,revision:own(state).revision,action,key})
   guest.lobby.send('camp',cmd('next'))
   assert.equal(own(state).previews.focus.cost,config.campaign.gearCost)
@@ -380,7 +429,8 @@ async function newMonster(level,type) {
   const monster = wave.find(m=>m.type===type)
   assert.ok(monster, '第 '+level+' 关首波缺少 '+type)
   assert.equal(monster.name,config.monsters[type].name)
-  host.send('move',{x:monster.x+4,y:monster.y})
+  // 角兽出生在 32 像素格中心，身体半径 13；偏移 4 像素会让贴右墙的目标不满足冲锋净空。
+  host.send('move',{x:monster.x+(type==='charger'?1:4),y:monster.y})
   if (type==='charger') {
     const charge = await host.take('monsterCharge',m=>m.id===monster.id)
     assert.ok(charge.ms>0 && charge.radius>0)
@@ -577,7 +627,7 @@ async function expedition(kind, index) {
 }
 
 try {
-  await delay(550)
+  await serverReady(server, port)
   assert.equal(server.exitCode,null)
   assert.equal(new Set(trials.slice(0,-1)).size,12)
   await Promise.all(trials.map(expedition))

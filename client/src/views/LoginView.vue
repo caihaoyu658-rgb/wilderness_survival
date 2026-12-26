@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { defineAsyncComponent, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { inviteQuery } from '@/services/party'
 import { login, register } from '@/services/auth'
 import AppIcon from '@/components/AppIcon.vue'
 import ForestBackdrop from '@/components/ForestBackdrop.vue'
 
 import ModalShell from '@/components/ModalShell.vue'
+const SiegeLesson = defineAsyncComponent(()=>import('@/components/SiegeLesson.vue'))
+const lesson = ref(false)
 const guide = ref(false)
 const router = useRouter()
+const route = useRoute()
 
 /** 登录已有账号，还是注册账号 */
 const mode = ref<'login' | 'register'>('login')
@@ -29,7 +33,7 @@ async function onSubmit() {
   try {
     if (mode.value === 'register') await register(username.value, password.value)
     else await login(username.value, password.value)
-    await router.replace({ name: 'lobby' })
+    await router.replace({ name: 'lobby', query: inviteQuery(route.query) })
   } catch (e) {
     fail(e instanceof Error ? e.message : '登录失败')
   } finally {
@@ -75,18 +79,21 @@ function switchMode(next: 'login' | 'register') {
       </svg>
       <span>WILDERNESS SURVIVAL</span>
     </h1>
+    <SiegeLesson v-if="lesson" @close="lesson=false"/>
     <button type="button" class="guide" @click="guide=true"><AppIcon name="flag" :size="16"/>玩法指南</button>
     <ModalShell v-if="guide" title="冒险指南" @close="guide=false">
       <article>
+        <h3>水晶攻防 · 借来的黎明</h3>
+        <p>两岸共用一颗晨晶。你要守住雾里的航灯，还是率领兽群把光带回对岸？登录后选「水晶攻防」，点「人机速战」独自开局，或创建攻防房间邀朋友对阵。</p>
+        <p>守灯人移动采集、建塔守住晨晶；逐火人在保护圈外召怪攻城。渡灯启航时，用英雄或怪物跟住光圈。换边完赛，能读到另一岸的来信。</p>
         <h3>和朋友开一局</h3>
         <p>各自在设备上注册账号，进入同一服务器。选「好友竞技」创建房间，朋友从房间列表加入，满员后由房主开局。想一起打怪就选「组队闯关」，也可以一个人挑战。</p>
-        <h3>电脑操作</h3>
+        <h3>闯关与竞技 · 电脑操作</h3>
         <p>WASD 移动，鼠标瞄准，按住左键或 1 连续攻击。Q / E 释放技能，F 使用道具。</p>
-        <h3>手机操作</h3>
+        <h3>闯关与竞技 · 手机操作</h3>
         <p>左摇杆移动，右摇杆拖动瞄准并攻击，轻点自动瞄准，按住中心连续攻击。点技能图标释放，在大厅的背包里可以更换装备。</p>
-        <h3>水晶攻防</h3>
-        <p>建房时先选自己的阵营，再为其他席位选「真人」或「人机」。其他席位都选人机，一个人就能开局。</p>
-        <p>守护者用 WASD 或按住空地移动，靠近果树或晶矿采集生命源，在水晶附近建塔，守到时间结束。点塔可强化或回收。进攻者在保护圈外召唤怪物，点选带闪电的怪物后按 Q 或点技能按钮施法。提前击碎水晶就能获胜。</p>
+        <h3>水晶攻防 · 操作</h3>
+        <p>守灯人用 WASD 或按住空地移动，靠近果树或晶矿采集生命源，在水晶附近建塔。点塔可强化或回收。逐火人在保护圈外召唤怪物，点选带闪电的怪物后按 Q 或点技能按钮施法。</p>
         <p>守护者走进圣坛圈，进攻者在圈内召唤怪物，都能争夺额外生命源和攻速。按 E 或点指令，再点地图。战鼓加快怪物行军与攻击，冰封能拖住敌军。</p>
       </article>
     </ModalShell>
@@ -99,6 +106,14 @@ function switchMode(next: 'login' | 'register') {
           <path fill="#fff8cd" d="M10 12H12V16H10Z"/>
           <path fill="#ce8853" d="M2 16H6V17H16V16H20V19H14V20H8V19H2Z"/>
         </svg></div>
+        <p v-if="inviteQuery(route.query)" class="invited">收到组队邀请 · 登录或注册后确认加入房间</p>
+        <div v-else class="try">
+          <button type="button" :disabled="loading" @click="lesson=true">
+            <b>水晶攻防 · 借来的黎明</b>
+            <span>召唤攻城，还是建塔守晶？点此体验教学 ▶</span>
+          </button>
+          <button type="button" class="trial-link" :disabled="loading" @click="router.push({ name: 'trial' })">其他单机挑战 · 绯羽试炼 →</button>
+        </div>
         <div class="tabs" role="tablist">
           <button type="button" role="tab" :aria-selected="mode === 'login'" :class="{ on: mode === 'login' }" @click="switchMode('login')">
             登录
@@ -179,6 +194,16 @@ function switchMode(next: 'login' | 'register') {
 </template>
 
 <style scoped>
+.try,.invited {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px;
+  color:#9ffbe2; background:linear-gradient(105deg,#113544,#142846);
+  border:1px solid #5bbfae77; padding:10px 12px; border-radius:10px; margin:0; font:14px var(--font);
+}
+.try button { width:100%; background:none; border:0; color:inherit; text-align:left; font:inherit; cursor:pointer; padding:4px 0 }
+.try button:hover,.try button:focus-visible { color:#fff4c9 }
+.try b { display:block; margin-bottom:5px; font-size:16px }
+.try button.trial-link { border-top:1px solid #62959559; color:#c0dded; font-size:12px; padding-top:8px }
+.try span { font-size:12px; color:#c0dded }
 .login-page { position:relative; min-height:100%; display:grid; align-items:center; justify-items:end; padding:70px 9vw 50px; }
 h1 { position:absolute; width:min(38vw,72vh); top:14%; left:32%; transform:translateX(-50%); margin:0; text-align:center; filter: drop-shadow(0 5px 0 #18133340); }
 h1 svg { display:block; width:100% }

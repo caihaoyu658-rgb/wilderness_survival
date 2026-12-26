@@ -13,6 +13,11 @@ const config = JSON.parse(readFileSync('shared/game-config.json', 'utf8'))
 // 提高水晶生命，确保观察完整的自动行动和计时结束。各房间并行进行。
 Object.assign(config.siege.core, { durationMs: 10000, maxHp: 100000 })
 Object.assign(config.siege.economy, { attackStart: 96, defendStart: 96, harvestMs: 900 })
+const ferryTest = process.argv.includes('--ferry')
+if (ferryTest) {
+  config.siege.core.durationMs = 42000
+  config.siege.economy.income = 40
+}
 const reservation = createServer()
 reservation.listen(0, '127.0.0.1')
 await once(reservation, 'listening')
@@ -26,7 +31,7 @@ async function start() {
   const file = join(dir, 'config.json')
   writeFileSync(file, JSON.stringify(config))
   server = spawn(exe, ['--config', file, '--data', join(dir, 'accounts.json')], {
-    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0' }, windowsHide: true,
+    env: { ...process.env, PORT: String(port), EDITOR_PORT: '0', WS_LOOPBACK_ONLY: '1' }, windowsHide: true,
   })
   let log = ''
   server.stdout.on('data', chunk => { log += chunk })
@@ -167,6 +172,15 @@ async function battle(room, people, outsider) {
   for (const client of clients) {
     const end = await client.take('siege', m => m.phase === 'finished', config.siege.core.durationMs + 2000)
     assert.equal(end.winner, 'defend')
+    assert.equal(end.concluded, true)
+    assert.equal(end.crossings.length, ferryTest ? 2 : 0)
+    if (ferryTest) {
+      // 真人不操作，单边人机必须实际产生护灯进度，而非直接获得脚本奖励。
+      const aiAttacks = ai.includes(room.attacker)
+      const active = await client.take('siege', m => m.ferry?.phase === 'crossing' &&
+        (aiAttacks ? m.ferry.charge > 0 : m.ferry.charge < 0))
+      assert.ok(aiAttacks ? active.ferry.charge > 0 : active.ferry.charge < 0)
+    }
     client.close()
   }
   console.log('地图', room.startLevel, '·', people.length, '名真人和', ai.length, '名人机通过，自动出牌', cards.join('、'))
@@ -255,7 +269,8 @@ async function mixed() {
 
 try {
   await start()
-  await Promise.all([soloDefense(), soloAttack(1), soloAttack(2), mixed(), dualDefense(true), dualDefense(false)])
+  if (ferryTest) await Promise.all([soloDefense(), soloAttack(1), soloAttack(2)])
+  else await Promise.all([soloDefense(), soloAttack(1), soloAttack(2), mixed(), dualDefense(true), dualDefense(false)])
 } finally {
   for (const ws of sockets) ws.close()
   if (server?.pid && server.exitCode === null && server.kill()) await once(server, 'exit')

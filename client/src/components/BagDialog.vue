@@ -13,6 +13,7 @@ import WalletChips from './WalletChips.vue'
 
 const props = defineProps<{
   account: AccountState
+  busy: boolean
   message: { ok: boolean; text: string } | null
 }>()
 const emit = defineEmits<{
@@ -49,7 +50,13 @@ function toggleItem(id: ItemId) {
   <ModalShell title="背包" @close="emit('close')">
     <template #extra><WalletChips :gold="account.gold" :diamonds="account.diamonds" /></template>
 
-    <h3 class="section">出战栏 <small>技能最多 {{ MAX_LOADOUT_SKILLS }} 个、道具只能带 1 种，战斗中按 Q / E 放技能、F 用道具</small></h3>
+    <h3 class="section">
+      出战栏
+      <small role="status">
+        <template v-if="busy">正在同步背包…</template>
+        <template v-else>技能最多 {{ MAX_LOADOUT_SKILLS }} 个、道具只能带 1 种，战斗中按 Q / E 放技能、F 用道具</template>
+      </small>
+    </h3>
     <div class="loadout">
       <button
         v-for="(id, i) in skillSlots"
@@ -57,7 +64,7 @@ function toggleItem(id: ItemId) {
         class="slot"
         :class="{ empty: !id }"
         :style="id ? { '--c': skillInfo(id).css } : undefined"
-        :disabled="!id"
+        :disabled="busy || !id"
         :title="id ? '点一下卸下' : ''"
         @click="id && toggleSkill(id)"
       >
@@ -72,7 +79,7 @@ function toggleItem(id: ItemId) {
         class="slot item"
         :class="{ empty: !loadout.item }"
         :style="loadout.item ? { '--c': itemInfo(loadout.item).css } : undefined"
-        :disabled="!loadout.item"
+        :disabled="busy || !loadout.item"
         :title="loadout.item ? '点一下卸下' : ''"
         @click="loadout.item && toggleItem(loadout.item)"
       >
@@ -88,7 +95,7 @@ function toggleItem(id: ItemId) {
 
     <h3 class="section">远征装备 <small>最多穿戴 1 件，新一局闯关生效</small></h3>
     <div v-if="ownedRelics.length" class="grid">
-      <button v-for="r in ownedRelics" :key="r.id" class="entry"
+      <button v-for="r in ownedRelics" :key="r.id" class="entry" :disabled="busy"
         :class="{ equipped: account.equippedRelic === r.id }" :style="{ '--c': r.css }"
         @click="emit('equipRelic', account.equippedRelic === r.id ? '' : r.id)">
         <span class="entry-icon"><AppIcon :name="r.icon" :size="20" /></span>
@@ -108,7 +115,7 @@ function toggleItem(id: ItemId) {
         class="entry"
         :class="{ equipped: loadout.skills.includes(s.id as SkillId) }"
         :style="{ '--c': s.css }"
-        :disabled="!loadout.skills.includes(s.id as SkillId) && skillsFull"
+        :disabled="busy || (!loadout.skills.includes(s.id as SkillId) && skillsFull)"
         @click="toggleSkill(s.id as SkillId)"
       >
         <span class="entry-icon"><AppIcon :name="s.icon" :size="20" /></span>
@@ -128,6 +135,7 @@ function toggleItem(id: ItemId) {
         class="entry"
         :class="{ equipped: loadout.item === it.id }"
         :style="{ '--c': it.css }"
+        :disabled="busy"
         @click="toggleItem(it.id as ItemId)"
       >
         <span class="entry-icon"><AppIcon :name="it.icon" :size="20" /></span>
@@ -272,6 +280,7 @@ function toggleItem(id: ItemId) {
   background: color-mix(in srgb, var(--c) 12%, transparent);
 }
 
+.slot:disabled:not(.empty),
 .entry:disabled {
   opacity: 0.5;
   cursor: not-allowed;

@@ -33,6 +33,8 @@ export interface SiegeInit {
   self: string
   attacker: string
   bots?: string[]
+  /** 老主机及极短对局不启用渡灯。 */
+  ferry?: boolean
   map: 1 | 2
   bounds?: SiegeObstacle
   gates?: Point[]
@@ -105,12 +107,60 @@ export interface SiegeObjective {
   boostMs: number
 }
 
+export type TideKey = 'haste' | 'stride' | 'shell' | 'spell' | 'supply'
+export interface TideState {
+  round: number
+  surgeMs: number
+  aid: number
+  picked: TideKey[]
+  wait?: number
+  offers?: TideKey[]
+}
+
+export type SiegeSide = '' | 'attack' | 'defend'
+
+export interface SiegeFerry extends Point {
+  round: 1 | 2
+  phase: 'warning' | 'crossing' | 'result'
+  ms: number
+  endX: number
+  radius: number
+  /** 独占时长差，正为攻、负为守。胜方由服务端按门槛判定。 */
+  charge: number
+  limit: number
+  threshold: number
+  contested: boolean
+  leader: SiegeSide
+  amount: number
+}
+
+/** 晨晶实际受损。普攻与主动技能分开，渡灯不属于怪物。 */
+export interface CoreDamage {
+  kind: CardKind | 'ferry'
+  skill: boolean
+  amount: number
+}
+
 /** 位置使用地图像素。每个快照包含完整可见状态和本次新增的表现事件。 */
 export interface SiegeState {
+  /** 仅发给同侧真人；字段消失即撤销，不重播旧分工。 */
+  partner?: 'cover' | 'west' | 'east' | 'altar' | 'ferry'
+  tides?: TideState
+  /** 打击后短暂显示，击碎时保留最后一击。旧服不下发，不用前后帧净血差猜来源。 */
+  coreHit?: CoreDamage & { seq?: number; side: '' | 'north' | 'east' | 'south' | 'west'; prevented: number }
+  turns?: {
+    elapsed: number; first: number; peakAt: number; peak: number; loss: number; critical: number
+    sources?: CoreDamage[]; prevented?: number; restored?: number
+  }
   type: 'siege'
   phase: 'loading' | 'countdown' | 'playing' | 'finished'
   ms: number
-  winner: '' | 'attack' | 'defend'
+  winner: SiegeSide
+  ferry?: SiegeFerry
+  /** 仅正常完赛，提前退出判负不解锁故事。 */
+  concluded?: boolean
+  participated?: boolean
+  crossings?: SiegeSide[]
   reason: string
   attackSource: number
   defendSource: number

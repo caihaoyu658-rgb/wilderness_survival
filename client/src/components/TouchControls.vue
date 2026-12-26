@@ -5,8 +5,8 @@
  * - 右下角攻击摇杆：往哪个方向拖就朝哪个方向连续攻击；轻点自动瞄准，按住中心持续追击。
  * 两个摇杆各自捕获自己的触点，可以同时操作。
  */
-import { reactive, ref } from 'vue'
-import type { VirtualInput } from '@/game/input'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { releaseStick, updateAimStick, type VirtualInput } from '@/game/input'
 
 const props = defineProps<{
   input: VirtualInput
@@ -23,23 +23,24 @@ const MOVE_DEAD_ZONE = 0.15
 /** 攻击摇杆的死区大一些：轻微滑动仍算"轻点" */
 const AIM_DEAD_ZONE = 0.3
 
-/** 捕获触点，手指滑出控件范围后仍能持续收到移动事件；触点已经抬起时浏览器会抛错，忽略即可 */
+/** 捕获失败时触点可能已抬起，不能再进入按住状态。 */
 function capture(e: PointerEvent) {
   try {
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    return true
   } catch {
-    // 指针已释放
+    return false
   }
 }
 
 /**
  * 一个摇杆的拖动逻辑。onChange 收到归一化的方向（长度 0~1）和推动幅度；
- * onRelease 的参数表示这次是不是轻点（未推出死区时松开）
+ * 只有未推出死区、正常松手的操作才算轻点。
  */
 function useStick(
+  side: 'move' | 'aim',
   deadZone: number,
   onChange: (x: number, y: number, strength: number) => void,
-  onRelease: (tap: boolean) => void,
 ) {
   const knob = reactive({ x: 0, y: 0 })
   const active = ref(false)
@@ -63,8 +64,7 @@ function useStick(
   }
 
   function down(e: PointerEvent) {
-    if (pointer !== null) return
-    capture(e)
+    if (pointer !== null || !capture(e)) return
     pointer = e.pointerId
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -77,49 +77,50 @@ function useStick(
     if (e.pointerId === pointer) update(e)
   }
 
-  function up(e: PointerEvent) {
-    if (e.pointerId !== pointer) return
+  function release(e?: PointerEvent) {
+    // 正常抬手后还会收到 lostpointercapture，不能把刚才的甩射误判为取消。
+    if (e && e.pointerId !== pointer) return
     pointer = null
     active.value = false
     knob.x = knob.y = 0
-    onRelease(!pushed && e.type === 'pointerup')
+    releaseStick(props.input, side, e?.type === 'pointerup' ? (pushed ? 'release' : 'tap') : 'cancel')
   }
 
-  return reactive({ knob, active, down, move, up })
+  return reactive({ knob, active, down, move, release })
 }
 
 const moveStick = useStick(
+  'move',
   MOVE_DEAD_ZONE,
   (x, y, strength) => {
     props.input.moveX = strength < MOVE_DEAD_ZONE ? 0 : x
     props.input.moveY = strength < MOVE_DEAD_ZONE ? 0 : y
   },
-  () => {
-    props.input.moveX = props.input.moveY = 0
-  },
 )
 
 const aimStick = useStick(
+  'aim',
   AIM_DEAD_ZONE,
-  (x, y, strength) => {
-    if (strength >= AIM_DEAD_ZONE) {
-      if (!props.input.aiming) props.input.flicks++
-      props.input.autoAt = Infinity
-    } else if (!props.input.aiming && props.input.autoAt === Infinity) {
-      props.input.autoAt = performance.now() + 130
-    }
-    props.input.aiming = strength >= AIM_DEAD_ZONE
-    if (props.input.aiming) {
-      props.input.aimX = x
-      props.input.aimY = y
-    }
-  },
-  (tap) => {
-    props.input.aiming = false
-    if (tap && props.input.autoAt !== 0) props.input.taps++
-    props.input.autoAt = Infinity
-  },
+  (x, y, strength) => updateAimStick(props.input, x, y, strength >= AIM_DEAD_ZONE),
 )
+
+// 选卡、营地会卸载控件，但场景仍共享同一份输入。取消不能被当作轻点。
+function cancelSticks() {
+  moveStick.release()
+  aimStick.release()
+}
+function onVisibilityChange() {
+  if (document.hidden) cancelSticks()
+}
+onMounted(() => {
+  window.addEventListener('blur', cancelSticks)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', cancelSticks)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  cancelSticks()
+})
 </script>
 
 <template>
@@ -130,8 +131,9 @@ const aimStick = useStick(
       aria-label="移动摇杆"
       @pointerdown.prevent="moveStick.down"
       @pointermove="moveStick.move"
-      @pointerup="moveStick.up"
-      @pointercancel="moveStick.up"
+      @pointerup="moveStick.release"
+      @pointercancel="moveStick.release"
+      @lostpointercapture="moveStick.release"
     >
       <div class="stick-ring"></div>
       <div class="stick-knob" :style="{ transform: `translate(${moveStick.knob.x}px, ${moveStick.knob.y}px)` }"></div>
@@ -143,8 +145,9 @@ const aimStick = useStick(
       :aria-label="`${label ?? '攻击'}摇杆：拖动瞄准，轻点自动攻击最近的敌人，按住中心连射`"
       @pointerdown.prevent="aimStick.down"
       @pointermove="aimStick.move"
-      @pointerup="aimStick.up"
-      @pointercancel="aimStick.up"
+      @pointerup="aimStick.release"
+      @pointercancel="aimStick.release"
+      @lostpointercapture="aimStick.release"
       @contextmenu.prevent
     >
       <div class="stick-ring"></div>

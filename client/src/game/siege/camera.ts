@@ -1,5 +1,7 @@
 import type { Point, SiegeInit, SiegeObstacle } from '../../../../shared/siege'
-import { boundsOf, core } from './cards'
+
+export const core = { x:800, y:500 }
+export const boundsOf = (init:SiegeInit) => init.bounds ?? {x:0,y:0,w:1600,h:1000}
 
 /** 画布始终使用 1600×1000 逻辑像素。指针、预览和战场共用这一组坐标变换。 */
 export class SiegeCamera {
@@ -31,6 +33,15 @@ export class SiegeCamera {
 
   world(p:Point):Point {
     return {x:this.left+p.x/this.zoom,y:this.top+p.y/this.zoom}
+  }
+  target(p:Point):Point {
+    const at=this.world(p)
+    return {x:Math.round(at.x),y:Math.round(at.y)}
+  }
+  // 先推进本帧跟随镜头，再用与松手提交相同的变换投影准星。触屏瞄准时不传跟随目标。
+  frameCursor(screen:Point|undefined,dt:number,follow?:Point) {
+    if (follow) this.track(follow,dt)
+    return screen && this.target(screen)
   }
   reset() {
     this.following=this.defender

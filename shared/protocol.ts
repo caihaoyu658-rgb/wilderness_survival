@@ -23,8 +23,23 @@ export type ItemId = 'potion' | 'bomb' | 'revive' | 'haste' | 'mine'
 /** 商店里的三类商品 */
 export type ShopKind = 'role' | 'skill' | 'item' | 'relic'
 
+export interface JourneyGoal {
+  id: string
+  title: string
+  detail: string
+  daily: boolean
+  target: number
+  progress: number
+  gold: number
+  diamonds: number
+  claimed: boolean
+}
+export interface JourneyState { day: string; goals: JourneyGoal[] }
+export interface GoalResult { ok: boolean; count: number; gold: number; diamonds: number; reason?: string }
+
 /** 账号的货币、背包和出战栏（登录后服务端推送，购买、换装后更新） */
 export interface AccountState {
+  journey?: JourneyState
   relics: string[]
   equippedRelic: string
   username: string
@@ -40,8 +55,8 @@ export interface AccountState {
 
 /** 进入游戏时自己的出战栏和货币（welcome 里），冷却时间以毫秒计 */
 export interface LoadoutState {
-  skills: { id: SkillId; cooldown: number }[]
-  item?: { id: ItemId; count: number }
+  skills: { id: SkillId; cooldown: number; remainingMs?: number }[]
+  item?: { id: ItemId; count: number; remainingMs?: number }
   gold?: number
   diamonds?: number
 }
@@ -55,7 +70,7 @@ export interface ArenaState {
   target: number
   winner: string
   reason: string
-  scores: { name: string; kills: number; team: Team }[]
+  scores: { name: string; kills: number; team: Team; participated?: boolean }[]
 }
 
 export interface TeamScores {
@@ -65,6 +80,10 @@ export interface TeamScores {
 
 /** 大厅中显示的团队对战房间概况 */
 export interface TeamRoomInfo {
+  /** 可加入的下一场，不是所有分场的汇总。 */
+  limit?: number
+  instances?: number
+  fresh?: boolean
   red: number
   blue: number
   scores: TeamScores
@@ -75,6 +94,9 @@ export type RoomStatus = 'waiting' | 'playing' | 'complete'
 
 /** 大厅中显示的闯关房间 */
 export interface RoomInfo {
+  /** 临时断线的保留席位；不计为在线，原玩家可直接回房。 */
+  reserved?: string[]
+  expedition?: boolean
   siege?: boolean
   attacker?: string
   botCount?: number
@@ -133,6 +155,7 @@ export interface LevelBrief {
 
 /** 自己所在的、等待开始的房间。成员第一个是房主 */
 export interface WaitingRoom {
+  expedition?: boolean
   siege?: boolean
   attacker?: string
   arena: boolean
@@ -158,6 +181,11 @@ export interface WorldConfig {
 }
 
 export interface PlayerState {
+  /** 快照中的剩余效果时间（毫秒），不重播施法事件。 */
+  hasteMs?: number
+  slowMs?: number
+  rageMs?: number
+  shieldMs?: number
   attackMs?: number
   id: string
   name: string
@@ -170,6 +198,9 @@ export interface PlayerState {
   maxHp: number
   /** false 表示已被击败、等待复活 */
   alive: boolean
+  /** 闯关中途重连，恢复自己的复活倒计时 */
+  respawnMs?: number
+  rescueProgress?: number
   /** 击败数：团队对战中是击败的玩家，闯关模式中是击败的怪物 */
   kills: number
 }
@@ -265,7 +296,14 @@ export interface CampStats {
   pulseDamage?: number
   bloomHeal?: number
 }
+export type PerkKey = 'storm' | 'frost' | 'wind' | 'ember' | 'grace' | 'harvest'
+export type PerkPick = PerkKey | 'keep'
 export interface RunState extends CampStats {
+  earnedClear?: boolean
+  rewardPending?: boolean
+  perks?: PerkKey[]
+  offers?: PerkKey[]
+  picked?: PerkPick | ''
   relic: string
   loot: string[]
   name: string
@@ -288,6 +326,8 @@ export interface RunState extends CampStats {
 }
 
 export interface CampaignState {
+  expedition?: boolean
+  draftOpen?: boolean
   trial?: TrialState
   beacons?: { x: number; y: number; radius: number; progress: number }[]
   timeSavedMs?: number
@@ -328,6 +368,8 @@ export interface CampaignState {
 /** 客户端 → 服务端 */
 export type ClientMessage =
   | { type: 'equipRelic'; id: string }
+  | { type: 'refreshGoals' }
+  | { type: 'claimGoals'; day: string; id: string }
   // ---------- 账号（还没进入游戏时）：注册、登录的回复是 authResult，成功后再推送 account
   | { type: 'register'; username: string; password: string }
   | { type: 'login'; username: string; password: string }
@@ -341,11 +383,13 @@ export type ClientMessage =
    * 进入游戏（名字取自账号）。team 只用于团队对战；party 用于竞技场或闯关模式：要进入的房间 id（房间要已经开始），
    * 不填表示新建一个房间并直接开始
    */
-  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string }
+  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string; resume?: boolean; resumeKey?: string; actionEpoch?: boolean }
+  | { type: 'leaveMatch' }
   // ---------- 以下只能在大厅里发送（还没进入游戏，要先 auth）：闯关房间
   /** 创建房间并成为房主；roomName 为空时叫「某某的房间」 */
   | {
       type: 'createRoom'
+      expedition?: boolean
       role: Role
       roomName?: string
       arenaSize?: 2 | 3
@@ -380,15 +424,17 @@ export type ClientMessage =
    * 朝 (dirX, dirY) 方向攻击：射手发射子弹，法师发射法球，坦克和刺客近战，服务端会做归一化。
    * (x, y) 是出手时自己的实时位置，服务端用它判定（与服务端记录的位置相差太远时不采信）
    */
-  | { type: 'attack'; dirX: number; dirY: number; x?: number; y?: number }
+  | { type: 'attack'; epoch?: number; dirX: number; dirY: number; x?: number; y?: number }
   /** 释放出战栏第 slot 个技能，(dirX, dirY) 是方向（冲刺用），(x, y) 同 attack */
-  | { type: 'skill'; slot: number; dirX: number; dirY: number; x?: number; y?: number }
+  | { type: 'skill'; epoch?: number; slot: number; dirX: number; dirY: number; x?: number; y?: number }
   /** 使用出战栏的道具，(dirX, dirY) 是从自己指向瞄准点的向量（炸弹扔到那里，有最远距离） */
-  | { type: 'useItem'; dirX: number; dirY: number; x?: number; y?: number }
+  | { type: 'useItem'; epoch?: number; dirX: number; dirY: number; x?: number; y?: number }
   /** 闯关模式通关后，从第 1 关重新开始 */
-  | { type: 'ready' }
+  | { type: 'ready'; tides?: boolean }
+  | { type: 'siegePick'; round: number; key: import('./siege').TideKey }
   | { type: 'restart' }
   | { type: 'camp'; action: CampAction; key?: CampKey; epoch: number; revision: number }
+  | { type: 'pickPerk'; epoch: number; wave: number; key: PerkPick }
 
 /** 服务端 → 客户端 */
 export type ServerMessage =
@@ -397,11 +443,12 @@ export type ServerMessage =
   | { type: 'liveStats'; players: { id: string; hp: number; maxHp: number; attackMs: number }[] }
   | { type: 'relicDrop'; text: string }
   /** 连接建立后、加入房间前，服务端推送并实时更新各房间概况 */
-  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean }
+  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean; supportsExpedition?: boolean }
   | { type: 'joinFailed'; reason: string }
   /** 注册 / 登录 / 令牌认证的结果；成功时带上令牌（浏览器保存，之后的连接用它认证） */
   | { type: 'authResult'; ok: boolean; token?: string; username?: string; reason?: string }
   | { type: 'account'; account: AccountState }
+  | ({ type: 'goalResult' } & GoalResult)
   /** 购买或设置出战栏的结果，失败时 reason 可以直接展示 */
   | { type: 'shopResult'; ok: boolean; reason?: string }
   /** 自己所在的等待中房间有变化（有人进出、换职业、房主选关） */
@@ -421,6 +468,7 @@ export type ServerMessage =
   | { type: 'playerLeft'; id: string }
   /** 本轮移动过的玩家和怪物 */
   | { type: 'positions'; players: Position[]; monsters: Position[] }
+  | { type: 'positionCorrection'; epoch: number; x: number; y: number }
   | { type: 'bulletFired'; bullet: BulletState }
   /** 子弹命中、撞到障碍物或超出射程 */
   | { type: 'bulletRemoved'; id: number }
@@ -471,6 +519,7 @@ export type ServerMessage =
   /** 地雷被踩响（随后有一条 explosion）、过期或被同一个人埋的新雷顶掉 */
   | { type: 'mineRemoved'; id: number }
   /** 有人用了道具：(tx, ty) 是炸弹的落点，left 是他还剩几个 */
+  | { type: 'itemStock'; item: ItemId; count: number; remainingMs: number; reason?: string }
   | { type: 'itemUsed'; id: string; item: ItemId; x: number; y: number; tx: number; ty: number; left: number }
   /** 回复了生命值（治疗技能、药水），hp 为回复后的生命值 */
   | { type: 'healed'; id: string; hp: number; amount: number }
@@ -480,6 +529,9 @@ export type ServerMessage =
   | { type: 'pickupTaken'; id: number; by?: string; hp?: number }
 
 export interface WelcomeMessage {
+  /** 仅发给当前玩家的闯关续接凭据，不写入本地存储或 URL。 */
+  resumeKey?: string
+  bullets?: BulletState[]
   type: 'welcome'
   selfId: string
   mode: GameMode

@@ -15,7 +15,7 @@ export interface Profile {
 const STORAGE_KEY = 'ws_profile'
 
 function defaultProfile(): Profile {
-  return { mode: 'campaign', team: 'auto', role: DEFAULT_ROLE }
+  return { mode: 'siege', team: 'auto', role: DEFAULT_ROLE }
 }
 
 export function loadProfile(): Profile {

@@ -3,10 +3,18 @@ import type { ClientMessage, Role, ServerMessage } from '../../../../shared/prot
 import type { CardKind, Point, SiegeCard, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
 import { getCurrentUser } from '@/services/auth'
 import { serverUrl } from '@/net/GameClient'
-import { blocked, boundsOf, buildings, distance, gateIndex, monsters, price, spellInfo, spellsFor } from './cards'
+import { blocked, boundsOf, buildings, core, distance, gateIndex, gateRadius, monsters, price, spellInfo, spellsFor } from './cards'
+import { gateName, gateSpot, placementLimit } from './aim'
+import { BattleRhythm, closingPressure } from './impact'
+import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
 import type { ArtProgress } from './art'
-import { playCue, sampleFrame } from '../feedback'
+import { feedback, playCue, sampleFrame } from '../feedback'
+import { createFrameGate } from '../quality'
+import { newSiegeLog, recordSiege } from '../battleLog'
+import { unlockLetter } from './dawn'
+import { soloTides, tideCards } from './tides'
+import type { TideKey } from '../../../../shared/siege'
 
 export function useSiege(props: {party?:string; role:Role}) {
   const canvas=ref<HTMLCanvasElement>()
@@ -15,14 +23,19 @@ export function useSiege(props: {party?:string; role:Role}) {
   const following=ref(false)
   const panning=ref(false)
   const expanded=ref(false)
-  const overGate=ref(false)
+  const gateAim=shallowRef<{index:number;at:Point;hint:string}>()
+  const hoveringGate=ref(false)
+  const overGate=computed(()=>!!gateAim.value || hoveringGate.value)
   const init=shallowRef<SiegeInit>()
   const state=shallowRef<SiegeState>()
+  const recap=ref(newSiegeLog())
+  const letter=shallowRef<ReturnType<typeof unlockLetter>>()
   const selected=ref<CardKind>()
   const focus=ref('')
   const aiming=ref<SiegeSpell|''>('')
   const confirmSell=ref(false)
   const notice=ref('')
+  const acted=ref(false)
   const failure=ref('')
   const modal=ref<'help'|'leave'>()
   const loaded=ref(false)
@@ -35,12 +48,28 @@ export function useSiege(props: {party?:string; role:Role}) {
   const casters=computed(()=>state.value?.units.filter(u=>u.skillMs!==undefined) ?? [])
   const amount=computed(()=>attacker.value?state.value?.attackSource??0:state.value?.defendSource??0)
   const cap=computed(()=>attacker.value?state.value?.attackCap??0:state.value?.defendCap??0)
-  const inPlay=computed(()=>state.value?.phase==='playing' && !failure.value && !modal.value)
+  const drafting=computed(()=>!!state.value?.tides?.offers?.length)
+  const pressure=computed(()=>failure.value?0:closingPressure(state.value))
+  const inPlay=computed(()=>state.value?.phase==='playing' && !failure.value && !modal.value && !drafting.value)
+  function pickTide(key:TideKey) {
+    const tides=state.value?.tides
+    if (tides?.offers?.includes(key)) send({type:'siegePick',round:tides.round,key})
+  }
   const current=computed(()=>selected.value ?? (target.value?.kind!=='hero'?target.value?.kind:undefined))
   const details=computed<SiegeCard|undefined>(()=>current.value?config.value?.[current.value]:undefined)
   const skill=computed(()=>attacker.value && target.value?.skillMs!==undefined && !selected.value && !aiming.value?details.value:undefined)
+  const skillPreview=computed(()=>skill.value && target.value && state.value
+    ? skillWindow(target.value,skill.value,state.value.units,core,monsters) : undefined)
   const tactics=computed(()=>config.value?.tactics)
   const order=computed(()=>state.value?.orders?.[attacker.value?'attack':'defend'])
+  const meteorLate=computed(()=>{
+    const s=state.value, rules=config.value?.spells
+    return attacker.value && s?.phase==='playing' && !!rules && !order.value?.cooldownMs &&
+      !meteorInTime(s.ms,rules.meteorMs)
+  })
+  const meteorExpired='陨星来不及落地，请换用战鼓或暗幕'
+  const cycle=ref(0)
+  const nextCycle=computed(()=>spellCycle(tactics.value?.orderCooldownMs??0,!!state.value?.tides?.picked.includes('spell')))
   const spells=computed(()=>{
     const match=init.value
     if (!match || !tactics.value) return []
@@ -50,6 +79,11 @@ export function useSiege(props: {party?:string; role:Role}) {
     }))
   })
   const spell=computed(()=>spells.value.find(s=>s.id===aiming.value))
+  const routes=computed(()=>{
+    const match=init.value, kind=selected.value
+    if (!match?.gates?.length || !kind || !attacker.value) return []
+    return match.gates.map((p,index)=>({name:gateName(match.map,index),cost:price(kind,p,match)}))
+  })
   const placementCost=computed(()=>{
     const match=init.value
     if (!match || !selected.value) return
@@ -67,14 +101,17 @@ export function useSiege(props: {party?:string; role:Role}) {
   // 鼠标 / 手指保留在画布坐标系，跟随镜头移动时每帧重新投影到世界。
   let pointer: Point | undefined
   let held: {
-    id:number; button:number; start:Point; previous:Point; hit:string
+    id:number; button:number; moveAfter:number; start:Point; previous:Point; hit:string
     mode:'place'|'tap'|'move'|'pan'
     card?:CardKind; spell:SiegeSpell|''
   } | undefined
   const fingers=new Map<number,Point>()
   let miniPointer:number|undefined
   let lastMove=0, moving=false, stopped=false
+  let lastAccent=-Infinity
+  const rhythm=new BattleRhythm()
   let frame=0, toast=0, timeout=0, sellTimer=0
+  const due=createFrameGate()
   const keys=new Set<string>()
 
   function inform(message:string) {
@@ -91,7 +128,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     expanded.value=false
     selected.value=selected.value===k?undefined:k
     notice.value=''
-    if(selected.value) focus.value=''
+    if (selected.value) {
+      focus.value=''
+      playCue('select')
+    }
   }
   function inspect(id:string) {
     aiming.value=''
@@ -100,7 +140,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     focus.value=id
   }
   function cast() {
-    if (!skill.value || !target.value || !inPlay.value) return
+    if (!skill.value || !target.value?.hp || !inPlay.value) return
     if (target.value.skillMs) return inform('技能正在冷却')
     if (amount.value<(skill.value.skillCost??0)) return inform('生命源不足')
     send({type:'siegeSkill',id:target.value.id})
@@ -110,6 +150,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (!inPlay.value || !info || !order.value) return false
     if (!attacker.value && !me.value?.hp) return inform('复活后才能施放法术')
     if (order.value.cooldownMs) return inform('阵营法术正在冷却')
+    if (id==='meteor' && meteorLate.value) return inform(meteorExpired)
     if (amount.value<info.cost) return inform('生命源不足')
     return true
   }
@@ -119,8 +160,9 @@ export function useSiege(props: {party?:string; role:Role}) {
       return
     }
     if (!commandReady(id)) {
-      // 切换失败时收起旧法术，防止下一次点击误施放。
+      // 切换失败也要撤销旧落点，避免下次点击误召唤。保留已查看单位以便接 Q。
       aiming.value=''
+      selected.value=undefined
       return
     }
     // 保留已选怪物，战鼓落地后可以直接接 Q，省去在怪群里重新点选。
@@ -129,6 +171,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     confirmSell.value=false
     notice.value=''
     aiming.value=id
+    playCue('select')
   }
   function issue(id:SiegeSpell,p:Point) {
     aiming.value=''
@@ -158,8 +201,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (hero?.hp && inPlay.value) {
       dx=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'))
       dy=Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'))
-      const walking=held?.mode==='move' && pointer ? world(pointer) : undefined
+      if (held?.moveAfter && now>=held.moveAfter) held.moveAfter=0
+      const walking=held?.mode==='move' && !held.moveAfter && pointer ? world(pointer) : undefined
       if (!dx && !dy && walking && distance(hero,walking)>18) {
+        if (focus.value) focus.value=''
         dx=walking.x-hero.x
         dy=walking.y-hero.y
       }
@@ -175,10 +220,15 @@ export function useSiege(props: {party?:string; role:Role}) {
     held=undefined
     panning.value=false
     pointer=undefined
-    overGate.value=false
+    hoveringGate.value=false
     move(performance.now())
   }
+  function lostCapture(e:PointerEvent) {
+    if (miniPointer===e.pointerId) miniPointer=undefined
+    else if (held?.id===e.pointerId || fingers.has(e.pointerId)) resetPointer()
+  }
   function resetPointer() {
+    gateAim.value=undefined
     fingers.clear()
     miniPointer=undefined
     stopGesture()
@@ -188,6 +238,11 @@ export function useSiege(props: {party?:string; role:Role}) {
     resetPointer()
   }
   watch(modal, open => { if (open) blur() })
+  watch(gateAim,(_,old)=>{ if (old?.hint===notice.value) notice.value='' },{flush:'sync'})
+  watch([selected,aiming,init,inPlay],()=>{
+    gateAim.value=undefined
+    if (held?.mode==='place') stopGesture()
+  },{flush:'sync'})
   watch([focus,modal,selected],()=>{
     confirmSell.value=false
     expanded.value=false
@@ -197,24 +252,42 @@ export function useSiege(props: {party?:string; role:Role}) {
     return {x:(e.clientX-r.left)*1600/r.width,y:(e.clientY-r.top)*1000/r.height}
   }
   function world(screenPoint:Point):Point {
-    const p=field!.camera.world(screenPoint)
-    return {x:Math.round(p.x),y:Math.round(p.y)}
+    return field!.camera.target(screenPoint)
   }
-  function cameraAction(action:'in'|'out'|'reset'|'fit') {
+  // 镜头跳转会改变同一屏幕坐标对应的世界位置。取消旧手势，不取消手牌或法术。
+  function beforeCameraChange() {
+    if (held || fingers.size || miniPointer!==undefined) resetPointer()
+    else gateAim.value=undefined
+  }
+  function cameraAction(action:'in'|'out'|'reset'|'fit'|'core') {
     if (!inPlay.value || !field) return
+    beforeCameraChange()
     const camera=field.camera
     if (action==='fit') camera.fit()
     else if (action==='reset') camera.reset()
+    else if (action==='core') {
+      const b=camera.bounds
+      camera.jump((core.x-b.x)/b.w,(core.y-b.y)/b.h)
+    }
     else camera.zoomBy(action==='in'?1.25:.8)
   }
   function locateSpell() {
     const target=state.value?.orders?.[attacker.value?'defend':'attack']
     if(!field || !target?.ms || !inPlay.value) return
+    beforeCameraChange()
     const b=field.camera.bounds
     field.camera.jump((target.x-b.x)/b.w,(target.y-b.y)/b.h)
   }
+  function locateFerry() {
+    const f=state.value?.ferry
+    if (!field || !inPlay.value || !f || f.phase==='result') return
+    beforeCameraChange()
+    const b=field.camera.bounds
+    field.camera.jump(((f.x+f.endX)/2-b.x)/b.w,(f.y-b.y)/b.h)
+  }
   function wheel(e:WheelEvent) {
     if (inPlay.value && field && e.deltaY) {
+      beforeCameraChange()
       const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?600:1)
       field.camera.zoomBy(Math.exp(Math.max(-.35,Math.min(.35,-delta*.002))),screen(e))
     }
@@ -223,6 +296,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     const map=mini.value
     if (!map || !field || !inPlay.value) return
     if (e.type==='pointerdown' && e.button===0 && miniPointer===undefined) {
+      resetPointer()
       miniPointer=e.pointerId
       map.setPointerCapture(e.pointerId)
     }
@@ -239,6 +313,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   function pointerMove(e:PointerEvent) {
     if (!field || !inPlay.value) return
     const here=screen(e)
+    if (e.pointerType==='touch' && !fingers.has(e.pointerId)) return
     if (fingers.has(e.pointerId)) {
       const previous=fingers.get(e.pointerId)!
       fingers.set(e.pointerId,here)
@@ -255,9 +330,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (held && held.id!==e.pointerId) return
     pointer=here
     if (!held) return
-    if (held.mode==='tap') {
+    if (held.mode==='tap' || held.moveAfter) {
       const pixels=distance(held.start,here)*canvas.value!.clientWidth/1600
       if (pixels<(e.pointerType==='touch'?8:4)) return
+      held.moveAfter=0
       held.mode=attacker.value || held.button!==0 ? 'pan' : 'move'
     }
     if (held.mode==='pan') {
@@ -267,7 +343,8 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
   }
   function down(e:PointerEvent) {
-    if (!inPlay.value || !field || e.button>2) return
+    if (!inPlay.value || !field || e.button>2 || miniPointer!==undefined) return
+    gateAim.value=undefined
     const start=screen(e)
     if (e.pointerType==='touch') {
       canvas.value!.setPointerCapture(e.pointerId)
@@ -278,9 +355,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (e.pointerType!=='touch') canvas.value!.setPointerCapture(e.pointerId)
     expanded.value=false
     pointer=start
-    held={id:e.pointerId,button:e.button,start,previous:start,mode:'tap',hit:'',spell:aiming.value,card:selected.value}
+    held={id:e.pointerId,button:e.button,moveAfter:0,start,previous:start,mode:'tap',hit:'',spell:aiming.value,card:selected.value}
     if (e.button!==0) return
     if (aiming.value || selected.value) {
+      if (!attacker.value && me.value?.hp===0) return stopGesture()
       held.mode='place'
       return
     }
@@ -297,8 +375,9 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     if (!attacker.value && !held.hit) {
       held.mode='move'
-      focus.value=''
-      move(performance.now(),true)
+      // 为第二根手指留出识别窗口。拖动越过阈值立即移动，鼠标不延迟。
+      if (e.pointerType==='touch') held.moveAfter=performance.now()+90
+      else move(performance.now(),true)
     }
   }
   function up(e:PointerEvent) {
@@ -322,11 +401,39 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     const kind=action.card
     if (!kind || kind!==selected.value) return
-    if (amount.value<price(kind,p,init.value!)) return inform('生命源不足')
-    const warning=blocked(p,init.value!,state.value!)
+    placeCard(kind,p,e.shiftKey)
+  }
+  function aimGate(index:number) {
+    const match=init.value, s=state.value, card=selected.value
+    const gate=match?.gates?.[index]
+    if (!inPlay.value || !attacker.value || !field || !match || !gate || !card || !s ||
+        held || fingers.size || miniPointer!==undefined) return
+    const pin=gateAim.value
+    expanded.value=false
+    notice.value=''
+    stopGesture()
+    if (pin?.index===index) {
+      gateAim.value=undefined
+      placeCard(card,pin.at,false)
+      return
+    }
+    gateAim.value=undefined
+    const limit=placementLimit(match,s.units,buildings)
+    if (limit) return inform(limit)
+    const at=gateSpot(gate,gateRadius,p=>gateIndex(p,match)===index && !blocked(p,match,s))
+    if (!at) return inform('这条路线暂时受阻，试试另一侧')
+    field.camera.fit()
+    const hint='再点'+gateName(match.map,index)+'确认 · '+(match.map===1?'水门传送':'生命 +35%')
+    gateAim.value={index,at,hint}
+    inform(hint)
+  }
+  function placeCard(kind:CardKind,p:Point,repeat:boolean) {
+    const warning=placementLimit(init.value!,state.value!.units,buildings) || blocked(p,init.value!,state.value!)
     if (warning) return inform(warning)
+    const short=price(kind,p,init.value!)-amount.value
+    if (short>0) return inform('还差 '+short+' 生命源')
     send({type:'siegePlace',kind,...p})
-    if (!e.shiftKey) selected.value=undefined
+    if (!repeat) selected.value=undefined
   }
   function key(e:KeyboardEvent) {
     const k=e.key.toLowerCase()
@@ -336,6 +443,11 @@ export function useSiege(props: {party?:string; role:Role}) {
       return
     }
     if(e.altKey||e.metaKey||e.ctrlKey||e.repeat) return
+    if (drafting.value) {
+      const option=state.value?.tides?.offers?.[Number(k)-1]
+      if (option) { e.preventDefault(); pickTide(option) }
+      return
+    }
     if (k==='escape') {
       if (modal.value) modal.value=undefined
       else if (expanded.value) expanded.value=false
@@ -352,6 +464,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     else if (hotkey) toggleCommand(hotkey.id)
     else if (k==='i' && (target.value || selected.value) && !aiming.value) expanded.value=!expanded.value
+    else if (k==='c') cameraAction('core')
     else if (k==='home') cameraAction('reset')
     else if (k==='0') cameraAction('fit')
     else if (k==='+' || k==='=') cameraAction('in')
@@ -366,11 +479,12 @@ export function useSiege(props: {party?:string; role:Role}) {
   function draw(now:number) {
     if(stopped) return
     move(now)
-    if (field && loaded.value) {
-      sampleFrame(now)
-      const cursor=pointer && !panning.value ? world(pointer) : undefined
-      overGate.value=!!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
-      field.draw(now,selected.value,cursor,aiming.value?'':focus.value,aiming.value)
+    if (field && loaded.value && due(now, feedback.frameCap)) {
+      sampleFrame(now,failure.value || drafting.value || state.value?.phase==='finished'?null:pressure.value)
+      const aim={screen:panning.value?undefined:pointer,gate:gateAim.value?.at,
+        touch:held?.mode==='place' && fingers.has(held.id)}
+      const cursor=field.draw(now,selected.value,aim,aiming.value?'':focus.value,aiming.value,skillPreview.value)
+      hoveringGate.value=!gateAim.value && !!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
       if (mini.value) field.drawMini(mini.value)
       following.value=field.camera.following
       zoom.value=Math.round(field.camera.zoom*100)/100
@@ -403,23 +517,83 @@ export function useSiege(props: {party?:string; role:Role}) {
       }
       if (stopped || failure.value || state.value?.phase==='finished') return
       loaded.value=true
-      send({type:'ready'})
+      send({type:'ready',tides:soloTides})
       return
     }
     if (msg.type!=='siege') return
     clearTimeout(timeout)
     const prev=state.value
-    if (msg.phase==='finished' && prev?.phase!=='finished' && msg.winner) {
-      playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
-    } else if (msg.phase==='playing' && prev) {
-      if (msg.hp<prev.hp) playCue(attacker.value?'hit':'hurt')
-      if (msg.effects.some(e=>e.kind==='order')) playCue('skill')
-      if (msg.effects.some(e=>e.kind==='capture')) playCue('pickup')
-      if (prev.ms>30000 && msg.ms<=30000) playCue('warning')
+    const {pulse,bell}=rhythm.read(prev,msg)
+    if (msg.phase==='playing' || (msg.phase==='finished' && prev?.phase==='playing')) {
+      recordSiege(recap.value, attacker.value?'attack':'defend', msg.effects)
+      if (!acted.value && msg.tides) {
+        acted.value=!!(recap.value.spells || recap.value.harvest || msg.units.some(u=>
+          u.kind!=='hero' && (attacker.value?monsters.includes(u.kind):u.owner===init.value?.self)))
+      }
     }
+    if (msg.phase==='finished' && prev?.phase!=='finished' && msg.winner) {
+      if (init.value) letter.value=unlockLetter(init.value.map,attacker.value,msg)
+      playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
+    } else if (msg.phase==='playing' && prev && !msg.tides?.offers?.length) {
+      // 晨晶和倒计时优先于普通出手音。同一击只选一个音型，不叠加技能、拾取和破防声。
+      if (bell) playCue('lastBell')
+      if (pulse) {
+        playCue(pulse.kind==='first'?'crystalBreak':pulse.kind==='ward'?'crystalWard':
+          pulse.kind==='heavy'?'crystalHeavy':attacker.value?'hit':'hurt')
+        lastAccent=performance.now()
+      } else if (msg.effects.some(e=>e.kind==='order' || (attacker.value && e.kind==='skill'))) playCue('skill')
+      // 只对主机已确认的本方落地发声。门、召唤和技能可能在同一帧。
+      else if (attacker.value && msg.effects.some(e=>e.kind==='gate')) playCue('gate')
+      else if (msg.effects.some(e=>{
+        if (e.kind!=='spawn' && e.kind!=='upgrade') return false
+        const u=msg.units.find(unit=>unit.id===e.id)
+        return u && u.kind!=='hero' && (attacker.value?monsters.includes(u.kind):u.owner===init.value?.self)
+      })) playCue('deploy')
+      // 齐射只取当前观察的己方单位，给晨晶、法术和落地提示留出听觉空间。
+      else if (!bell && feedback.sound && performance.now()-lastAccent>=420) {
+        const fallen=msg.effects.some(e=>e.kind==='death' &&
+          prev.units.some(u=>u.id===e.id && u.kind!=='hero' && buildings.includes(u.kind)))
+        const u=target.value
+        if (fallen) {
+          lastAccent=performance.now()
+          playCue(attacker.value?'hit':'hurt')
+        } else if (u && u.kind!=='hero' && (attacker.value?monsters.includes(u.kind):u.owner===init.value?.self)
+          && msg.effects.some(e=>e.kind==='attack' && e.id===u.id && e.amount>0)) {
+          lastAccent=performance.now()
+          playCue(['flare','brute','ram'].includes(u.kind)?'hit':'shot')
+        }
+      }
+      if (!pulse && msg.effects.some(e=>e.kind==='capture')) playCue('pickup')
+      if (prev.ms>30000 && msg.ms<=30000) playCue('warning')
+      if (msg.ferry?.phase==='warning' && !prev.ferry) playCue('warning')
+      if (!pulse && msg.ferry?.phase==='result' && msg.ferry.amount>0 && prev.ferry?.phase!=='result' &&
+          msg.ferry.leader===(attacker.value?'attack':'defend')) playCue('pickup')
+    }
+    const before=order.value?.cooldownMs??0
     state.value=msg
-    field?.update(msg)
+    // 选到回响只改变之后的施法，不缩短旧冷却条。断帧时也不自行推进。
+    const remaining=order.value?.cooldownMs??0
+    if (remaining>before) {
+      const meteor=order.value?.spell==='meteor'?config.value?.spells?.meteorMs??0:0
+      cycle.value=Math.max(remaining,spellCycle(tactics.value?.orderCooldownMs??0,!!msg.tides?.picked.includes('spell'),meteor))
+    }
+    if (msg.tides?.offers && !prev?.tides?.offers) {
+      blur()
+      inspect('')
+      playCue('pickup')
+    }
+    if (msg.tides && prev?.tides && msg.tides.picked.length>prev.tides.picked.length) {
+      const key=msg.tides.picked[msg.tides.picked.length-1]
+      if (key) inform('潮印生效 · '+tideCards[key].name)
+    }
+    if (msg.tides?.surgeMs && !prev?.tides?.surgeMs) playCue('warning')
+    field?.update(msg,pulse)
     if (order.value?.cooldownMs || (!attacker.value && !me.value?.hp)) aiming.value=''
+    if (aiming.value==='meteor' && meteorLate.value) {
+      aiming.value=''
+      inform(meteorExpired)
+    }
+    if (!attacker.value && me.value?.hp===0 && held?.mode==='place') stopGesture()
     if (msg.phase==='finished') {
       modal.value=undefined
       inspect('')
@@ -441,6 +615,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.addEventListener('keydown',key)
     window.addEventListener('keyup',key)
     window.addEventListener('blur',blur)
+    window.addEventListener('resize',resetPointer)
     frame=requestAnimationFrame(draw)
   })
   onBeforeUnmount(()=>{
@@ -453,9 +628,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.removeEventListener('keydown',key)
     window.removeEventListener('keyup',key)
     window.removeEventListener('blur',blur)
+    window.removeEventListener('resize',resetPointer)
   })
-  return {canvas,init,state,config,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
-    current,details,skill,inspect,select,cast,down,up,pointerMove,resetPointer,leave,
-    mini,navigate,wheel,cameraAction,locateSpell,following,panning,zoom,expanded,placementCost,overGate,
-    aiming,order,tactics,spells,spell,toggleCommand,building,canManage,confirmSell,manage}
+  return {canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+    acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
+    mini,navigate,wheel,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
+    aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}
 }

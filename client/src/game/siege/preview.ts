@@ -1,5 +1,5 @@
 import type { CardKind, Point, SiegeInit, SiegeObstacle, SiegeState } from '../../../../shared/siege'
-import { buildings, core, distance } from './cards'
+import { buildings, core, distance, monsters } from './cards'
 
 // 射线上从起点到第一块障碍物的比例。移动预留怪物半径，攻击只检查视线。
 function fraction(a:Point, dx:number, dy:number, walls:SiegeObstacle[], pad=0) {
@@ -47,6 +47,20 @@ export function march(origin:Point, kind:CardKind, init:SiegeInit, state:SiegeSt
     next=p.next
   }
   return path
+}
+
+// 标出新塔在本次快照中能打到的最近目标。移动后仍由主机重新索敌。
+export function towerFocus(p:Point,range:number,init:SiegeInit,s:SiegeState) {
+  let best=range, target:Point|undefined
+  for (const u of s.units) {
+    if (u.hp<=0 || u.kind==='hero' || !monsters.includes(u.kind)) continue
+    const d=distance(p,u)
+    if (d<=best && fraction(p,u.x-p.x,u.y-p.y,init.obstacles)===1) {
+      target=u
+      best=d
+    }
+  }
+  return target
 }
 
 /** 箭塔和炮塔不能隔墙瞄准。治疗泉、范围技能不受这里的视线阻挡。 */

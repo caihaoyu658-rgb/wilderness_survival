@@ -24,6 +24,7 @@ class ArenaRoom final : public Room {
   Clock::time_point nextHeart_{};
   int heartId_ = 0;
   bool heartVisible_ = false;
+  bool concluded_ = false;
   void finish(std::string reason, std::string winner);
 
   std::vector<std::string> roster_;

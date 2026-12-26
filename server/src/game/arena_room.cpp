@@ -41,6 +41,8 @@ void ArenaRoom::writeWelcomeExtras(json::Writer& w) const {
   w.key("scores").beginArray();
   for (const auto& p : players_) {
     w.beginObject().key("name").string(p.name).key("kills").integer(p.kills);
+    if (concluded_)
+      w.key("participated").boolean(p.participation.eligible());
     w.key("team").string(teamName(p.faction)).endObject();
   }
   w.endArray().endObject();
@@ -55,6 +57,15 @@ void ArenaRoom::publish() {
 }
 
 void ArenaRoom::finish(std::string reason, std::string winner) {
+  if (phase_ == "finished") return;
+  if (active() && players_.size() == roster_.size()) {
+    concluded_ = true;
+    for (auto& player : players_) {
+      if (!player.participation.eligible()) continue;
+      accounts().track(player.account, Milestone::Arena);
+      if (player.name == winner) accounts().track(player.account, Milestone::ArenaWin);
+    }
+  }
   phase_ = "finished";
   reason_ = std::move(reason);
   winner_ = std::move(winner);
@@ -71,6 +82,7 @@ void ArenaRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_poi
   w.key("killerId").string(by.id).key("respawnMs").integer(config.respawnMs).endObject();
   broadcast(w.str());
   if (auto* killer = findPlayer(by.id)) {
+    if (killer->account != victim.account) accounts().track(killer->account, Milestone::Kill);
     if (++killer->kills >= config.target) finish("达到目标分数", killer->name);
     else publish();
   }
@@ -116,6 +128,7 @@ void ArenaRoom::tick(double dt, Clock::time_point now) {
       return finish("等待超时，本局取消", "");
     }
   } else if (players_.size() < roster_.size()) {
+    if (phase_ == "countdown") return finish("开战前有玩家离开，本局取消", "");
     return finish("有玩家离开，本局结束", players_.size() == 1 ? players_[0].name : "");
   } else if (phase_ == "countdown" && now >= deadline_) {
     phase_ = "playing";

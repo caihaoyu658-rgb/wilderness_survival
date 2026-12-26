@@ -1,9 +1,11 @@
 #include "game_server.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "levels.hpp"
 #include "rules.hpp"
+#include "../util/log.hpp"
 
 namespace game {
 
@@ -51,7 +53,17 @@ std::string memberId(ConnId conn) {
 
 GameServer::GameServer(net::WebSocketServer& ws)
     : ws_(ws), send_([this](ConnId id, const std::string& msg) { ws_.send(id, msg); }) {
-  team_ = std::make_unique<TeamRoom>(send_);
+  teams_.push_back(std::make_unique<TeamRoom>(send_));
+  accounts().setReceiptSender(send_);
+}
+
+GameServer::~GameServer() {
+  accounts().setReceiptSender({});
+}
+
+TeamRoom* GameServer::nextTeam() const {
+  for (const auto& team : teams_) if (team->playerCount() < teamLimit) return team.get();
+  return nullptr;
 }
 
 static std::string roleStats() {
@@ -69,7 +81,7 @@ static std::string roleStats() {
 void GameServer::balanceChanged() {
   auto stats = roleStats();
   for (const auto& entry : sessions_) ws_.send(entry.first, stats);
-  team_->refreshBalance();
+  for (const auto& team : teams_) team->refreshBalance();
   for (const auto& party : parties_) {
     if (party->game) party->game->refreshBalance();
     if (party->arena) party->arena->refreshBalance();
@@ -77,15 +89,20 @@ void GameServer::balanceChanged() {
   }
 }
 
+void GameServer::sendBalance(ConnId id, const Account& a) {
+  json::Writer w;
+  w.beginObject().key("type").string("reward").key("gold").integer(0).key("diamonds").integer(0)
+      .key("totalGold").integer(a.gold).key("totalDiamonds").integer(a.diamonds).endObject();
+  ws_.send(id, w.str());
+}
+
 void GameServer::walletChanged(const Account& a) {
   for (const auto& [id, session] : sessions_) {
     if (session.account != &a) continue;
-    if (!session.room) sendAccount(id, a);
-    else {
-      json::Writer w;
-      w.beginObject().key("type").string("reward").key("gold").integer(0).key("diamonds").integer(0)
-          .key("totalGold").integer(a.gold).key("totalDiamonds").integer(a.diamonds).endObject();
-      ws_.send(id, w.str());
+    if (!session.room && !session.siege) sendAccount(id, a);
+    else if (session.room) {
+      session.room->syncItem(session.playerId);
+      sendBalance(id, a);
     }
   }
 }
@@ -93,7 +110,10 @@ void GameServer::walletChanged(const Account& a) {
 void GameServer::onOpen(ConnId id) {
   sessions_[id] = Session{};
   ws_.send(id, roleStats());
-  ws_.send(id, lobbyMessage());
+  auto lobby = lobbyMessage();
+  // 新订阅者可能在两个广播周期之间读到中间状态，下一轮即使回到旧值也必须补发。
+  if (lobby != lastLobby_) lastLobby_.clear();
+  ws_.send(id, lobby);
 }
 
 void GameServer::onClose(ConnId id) {
@@ -107,6 +127,7 @@ void GameServer::onClose(ConnId id) {
 }
 
 void GameServer::onMessage(ConnId id, std::string_view text) {
+  ++received_;
   auto it = sessions_.find(id);
   if (it == sessions_.end()) return;
   Session& session = it->second;
@@ -130,35 +151,58 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
     return;
   }
 
+  if (*type == "leaveMatch" && session.room->mode() == "campaign") {
+    session.room->leave(session.playerId, true);
+    session.room = nullptr;
+    ws_.close(id, 1000);
+    return;
+  }
+  const auto now = session.room->combatTime();
   if (*type == "ready") session.room->ready(session.playerId);
   auto num = [&](const char* key) -> std::optional<double> {
     const json::Value* v = msg->get(key);
     return v ? v->number() : std::nullopt;
   };
+  if (*type == "pickPerk") {
+    session.room->pickPerk(session.playerId, str(msg->get("key")), num("epoch").value_or(-1),
+                           num("wave").value_or(-1), now);
+    return;
+  }
   if (*type == "camp") {
     session.room->camp(session.playerId, str(msg->get("action")), str(msg->get("key")),
                        num("epoch").value_or(-1), num("revision").value_or(-1));
     return;
   }
   if (*type == "restart") {
-    session.room->requestRestart(session.playerId, Clock::now());
+    session.room->requestRestart(session.playerId, now);
     return;
   }
-  if (!session.room->active()) return;
+  const auto epoch = num("epoch");
+  if (!session.room->active() || (session.actionEpoch && !epoch) || (epoch && !session.room->acceptsEpoch(*epoch))) {
+    if (*type == "useItem") session.room->syncItem(session.playerId, "战场已切换，本次未使用道具");
+    return;
+  }
   if (*type == "move") {
     auto x = num("x"), y = num("y");
-    if (x && y) session.room->move(session.playerId, *x, *y, num("epoch"));
+    if (x && y && !session.room->move(session.playerId, *x, *y, num("epoch"))) ++corrected_;
   } else if (*type == "attack") {
     auto dx = num("dirX"), dy = num("dirY");
-    if (dx && dy) session.room->attack(session.playerId, *dx, *dy, num("x"), num("y"), Clock::now());
+    if (dx && dy) session.room->attack(session.playerId, *dx, *dy, num("x"), num("y"), now);
   } else if (*type == "skill") {
     auto slot = num("slot"), dx = num("dirX"), dy = num("dirY");
-    if (slot && dx && dy) {
-      session.room->useSkill(session.playerId, static_cast<int>(*slot), *dx, *dy, num("x"), num("y"), Clock::now());
+    if (slot && (*slot == 0 || *slot == 1) && dx && dy) {
+      session.room->useSkill(session.playerId, static_cast<int>(*slot), *dx, *dy, num("x"), num("y"), now);
     }
   } else if (*type == "useItem") {
     auto dx = num("dirX"), dy = num("dirY");
-    session.room->useItem(session.playerId, dx.value_or(0), dy.value_or(0), num("x"), num("y"), Clock::now());
+    if (session.room->useItem(session.playerId, dx.value_or(0), dy.value_or(0), num("x"), num("y"), now)) {
+      // 只同步各场当前装备的道具库存和本场冷却，不把大厅的换装套到战斗中。
+      for (const auto& [peer, other] : sessions_) {
+        if (peer == id || other.account != session.account || other.siege) continue;
+        if (other.room) other.room->syncItem(other.playerId);
+        else sendAccount(peer, *session.account);
+      }
+    } else session.room->syncItem(session.playerId, "道具未使用，库存与冷却已同步");
   }
 }
 
@@ -174,17 +218,29 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
   };
 
   if (type == "register" || type == "login") {
+    const auto now = Clock::now();
+    if (!session.auth.allow(now, 8)) {
+      authResult("操作频繁，请 30 秒后再试", "");
+      return true;
+    }
     const std::string raw = str(msg.get("username"));
     const std::string username = sanitizeText(raw, kMaxNameChars);
+    // 登录页每次提交都会新建连接；额外按操作、账号计数，不保留密码。失败不会延长窗口。
+    const auto key = type + ":" + username;
+    if ((authByName_.size() < 4096 || authByName_.contains(key)) && !authByName_[key].allow(now, 6)) {
+      authResult("操作频繁，请 30 秒后再试", "");
+      return true;
+    }
     const std::string password = str(msg.get("password"));
     std::string token;
     std::optional<std::string> error;
     if (type == "register" && charCount(username) < 2) error = "账号名至少 2 个字";
     else if (type == "register") error = accounts().registerUser(username, password, token);
     else error = accounts().login(username, password, token);
-    if (!error) session.account = accounts().find(username);
-    // 新账号和登录令牌马上存盘（平时最多每秒存一次）
-    accounts().flush(Clock::now(), true);
+    if (!error) {
+      session.account = accounts().find(username);
+      authByName_.erase(key);
+    }
     authResult(error, token);
     return true;
   }
@@ -193,6 +249,29 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     const std::string token = str(msg.get("token"));
     session.account = accounts().byToken(token);
     authResult(session.account ? std::nullopt : std::optional<std::string>("登录已失效，请重新登录"), token);
+    return true;
+  }
+  if (type == "refreshGoals") {
+    const auto now = Clock::now();
+    if (session.account && now >= session.nextGoalRefresh) {
+      session.nextGoalRefresh = now + std::chrono::seconds(2);
+      sendAccount(id, *session.account);
+    }
+    return true;
+  }
+  if (type == "claimGoals") {
+    GoalGrant grant;
+    std::optional<std::string> error;
+    if (!session.account) error = "请先登录";
+    else if (!session.goalRequests.allow(Clock::now(), 20)) error = "领取过于频繁，请稍后再试";
+    else error = accounts().claimGoals(*session.account, str(msg.get("day")), str(msg.get("id")), grant);
+    json::Writer w;
+    w.beginObject().key("type").string("goalResult").key("ok").boolean(!error)
+        .key("count").integer(grant.count).key("gold").integer(grant.gold).key("diamonds").integer(grant.diamonds);
+    if (error) w.key("reason").string(*error);
+    ws_.send(id, w.endObject().str());
+    if (!error) walletChanged(*session.account);
+    else if (session.account) sendAccount(id, *session.account);
     return true;
   }
   if (type != "buy" && type != "equipRelic" && type != "setLoadout") return false;
@@ -208,12 +287,19 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     shopResult("请先登录");
     return true;
   }
+  // 账号对象的地址也被房间持有；存盘失败时原地恢复，绝不让客户端收到虚假的成功。
+  auto before = *session.account;
   std::optional<std::string> error;
   if (type == "equipRelic") {
     error = accounts().equipRelic(*session.account, str(msg.get("id")));
   } else if (type == "buy") {
-    const auto count = msg.get("count") ? msg.get("count")->number() : std::nullopt;
-    error = accounts().buy(*session.account, str(msg.get("kind")), str(msg.get("id")), static_cast<int>(count.value_or(1)));
+    const auto* field = msg.get("count");
+    const auto count = field ? field->number() : std::optional<double>(1);
+    if (!count || !std::isfinite(*count) || *count < 1 || *count > AccountStore::kMaxBuyCount || std::trunc(*count) != *count) {
+      error = "请输入 1 到 " + std::to_string(AccountStore::kMaxBuyCount) + " 之间的整数";
+    } else {
+      error = accounts().buy(*session.account, str(msg.get("kind")), str(msg.get("id")), static_cast<int>(*count));
+    }
   } else {
     std::vector<std::string> skills;
     if (const auto* list = msg.get("skills") ? msg.get("skills")->array() : nullptr) {
@@ -222,9 +308,12 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     error = accounts().setLoadout(*session.account, skills, str(msg.get("item")));
   }
   // 花了钱的操作马上存盘，免得刚买完服务端就被关掉
-  accounts().flush(Clock::now(), true);
+  if (!error && !accounts().flush(Clock::now(), true)) {
+    *session.account = std::move(before);
+    error = "存档暂不可用，本次操作未生效，请稍后重试";
+  }
   shopResult(error);
-  if (!error) sendAccount(id, *session.account);
+  if (!error) walletChanged(*session.account);
   return true;
 }
 
@@ -275,14 +364,25 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     leaveWaitingRoom(id, session);
     session.siege = party->siege.get();
     session.siege->join(id, req.name);
+    accounts().track(session.account, Milestone::Enter);
     return;
   }
   Room* room = nullptr;
   if (mode == "team") {
+    // 允许多端查看大厅，但同一账号不能同时占用两队的席位。
+    if (std::any_of(sessions_.begin(), sessions_.end(), [&](const auto& entry) {
+          return entry.second.room && entry.second.room->mode() == "team" && entry.second.account == session.account;
+        })) {
+      return sendJoinFailed(id, "此账号已在团队对战中，请先退出原对局");
+    }
     std::string team = str(msg.get("team"));
     if (team == "red") req.team = Faction::Red;
     else if (team == "blue") req.team = Faction::Blue;
-    room = team_.get();
+    room = nextTeam();
+    if (!room) {
+      teams_.push_back(std::make_unique<TeamRoom>(send_));
+      room = teams_.back().get();
+    }
   } else if (mode == "arena") {
     Party* party = findParty(str(msg.get("party")));
     if (!party || !party->arena || !party->arena->accepts(req.name)) {
@@ -293,6 +393,13 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
   } else {
     // 不指定房间就新建一个、直接开始；指定了就检查它还能不能加入
     std::string partyId = str(msg.get("party"));
+    const auto* resume = msg.get("resume");
+    const bool rejoining = resume && resume->boolean().value_or(false);
+    if (rejoining) req.resumeKey = str(msg.get("resumeKey"));
+    if (rejoining && partyId.empty()) {
+      sendJoinFailed(id, "重连缺少房间号，请返回大厅");
+      return;
+    }
     if (partyId.empty()) {
       Party& party = createParty(req.name + "的房间");
       party.game = std::make_unique<CampaignRoom>(party.id, send_, Clock::now());
@@ -312,11 +419,32 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
         sendJoinFailed(id, "这个房间已经通关了，请新建一个房间");
         return;
       }
+      party->game->expireSuspended(Clock::now());
       if (party->game->hasPlayer(req.name)) {
+        // 半开连接可能尚未产生 playerLeft。只接受同一账号、同一局、私有续接凭据。
+        if (rejoining) {
+          for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {
+            auto& previous = it->second;
+            const auto old = it->first;
+            if (old == id || previous.room != party->game.get() || previous.account != session.account) continue;
+            if (!previous.room->rebind(previous.playerId, old, id, req.resumeKey)) break;
+            leaveWaitingRoom(id, session);
+            session.room = previous.room;
+            session.playerId = previous.playerId;
+            session.actionEpoch = previous.actionEpoch;
+            sessions_.erase(it); // 后到的旧连接关闭事件不得再次离房
+            ws_.close(old, 4001);
+            return;
+          }
+        }
         sendJoinFailed(id, "此账号已在本局中，请使用另一个账号");
         return;
       }
-      if (party->game->full()) {
+      if (rejoining && !party->game->canResume(req.name)) {
+        sendJoinFailed(id, "本局已结束或没有你的断线记录，请回到大厅重新选择");
+        return;
+      }
+      if (party->game->fullFor(req.name)) {
         sendJoinFailed(id, "房间已满（最多 " + std::to_string(rules::kPartyMaxPlayers) + " 人）");
         return;
       }
@@ -326,7 +454,10 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
 
   leaveWaitingRoom(id, session);
   session.room = room;
+  const auto* guard = msg.get("actionEpoch");
+  session.actionEpoch = mode == "campaign" && guard && guard->boolean().value_or(false);
   session.playerId = room->join(id, req);
+  accounts().track(session.account, Milestone::Enter);
 }
 
 std::optional<std::string> GameServer::SiegeBots::configure(const json::Value& msg, size_t size,
@@ -392,6 +523,8 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       if (humanAttacker) party.attacker = req.name;
     } else if (const auto* arenaSize = msg.get("arenaSize")) {
       party.arenaSize = arenaSize->number().value_or(2) == 3 ? 3 : 2;
+    } else if (const auto* mode = msg.get("expedition")) {
+      party.expedition = mode->boolean().value_or(false);
     }
     party.waiting.push_back({id, req});
     session.waitingRoom = party.id;
@@ -411,8 +544,9 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       return;
     }
     if (party->id == session.waitingRoom) return;
-    if (party->arena || party->siege || ((party->arenaSize || party->siegeSize) && std::any_of(party->waiting.begin(), party->waiting.end(),
-        [&](const Member& m) { return m.profile.name == req.name; }))) {
+    if (party->arena || party->siege || (party->game && party->game->hasPlayer(req.name)) ||
+        std::any_of(party->waiting.begin(), party->waiting.end(),
+                    [&](const Member& m) { return m.profile.name == req.name; })) {
       sendRoomError(id, "对局已开始或账号已在房间中");
       return;
     }
@@ -470,9 +604,10 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       if (memberId(m.conn) == target) {
         party->attacker = m.profile.name;
         sendRoomState(*party);
-        break;
+        return;
       }
     }
+    sendRoomError(id, "玩家已离开，请重新指定进攻者");
   } else if (type == "setRoomLevel" && isHost) {
     const json::Value* level = msg.get("level");
     auto n = level ? level->number() : std::nullopt;
@@ -509,6 +644,9 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       if (first == roster.end()) return sendRoomError(id, "请指定进攻者");
       std::rotate(roster.begin(), first, first + 1);
       party->siege = std::make_unique<SiegeRoom>(send_, std::move(roster), static_cast<int>(party->startLevel) + 1, now);
+      party->siege->setSnapshotSender([this](ConnId conn, const std::string& state) {
+        ws_.send(conn, state, net::Delivery::Siege);
+      });
     } else if (party->arenaSize) {
       if (party->waiting.size() != party->arenaSize) {
         sendRoomError(id, "等待所有玩家到齐后再开始");
@@ -524,7 +662,8 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       }
       party->arena = std::make_unique<ArenaRoom>(send_, std::move(roster), now);
     } else {
-      party->game = std::make_unique<CampaignRoom>(party->id, send_, now, party->startLevel, party->waiting.front().profile.name);
+      party->game = std::make_unique<CampaignRoom>(party->id, send_, now, party->startLevel,
+                                                   party->waiting.front().profile.name, party->expedition);
     }
     party->lastOccupied = now;
     // 大家收到后跳到游戏页面、用新连接加入，大厅的连接随之断开
@@ -567,6 +706,7 @@ void GameServer::sendRoomState(const Party& party) {
     w.key("id").string(party.id).key("name").string(party.name);
     w.key("selfId").string(memberId(self.conn)).key("hostId").string(memberId(party.waiting.front().conn));
     w.key("startLevel").integer(static_cast<long long>(party.startLevel) + 1);
+    if (party.expedition) w.key("expedition").boolean(true);
     w.key("maxPlayers").integer(party.capacity()).key("arena").boolean(party.arenaSize != 0);
     if (party.siegeSize) w.key("siege").boolean(true).key("attacker").string(attacker);
     w.key("members").beginArray();
@@ -639,10 +779,13 @@ void GameServer::removeEmptyParties(Clock::time_point now) {
 std::string GameServer::lobbyMessage() const {
   json::Writer w;
   w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true);
+  w.key("supportsExpedition").boolean(true);
+  const auto* team = nextTeam();
   w.key("team").beginObject();
-  w.key("red").integer(team_->teamSize(Faction::Red)).key("blue").integer(team_->teamSize(Faction::Blue));
+  w.key("limit").integer(teamLimit).key("instances").integer(teams_.size()).key("fresh").boolean(!team);
+  w.key("red").integer(team ? team->teamSize(Faction::Red) : 0).key("blue").integer(team ? team->teamSize(Faction::Blue) : 0);
   w.key("scores").beginObject();
-  w.key("red").integer(team_->score(Faction::Red)).key("blue").integer(team_->score(Faction::Blue));
+  w.key("red").integer(team ? team->score(Faction::Red) : 0).key("blue").integer(team ? team->score(Faction::Blue) : 0);
   w.endObject().endObject();
   w.key("rooms").beginArray();
   for (const auto& party : parties_) {
@@ -662,6 +805,12 @@ std::string GameServer::lobbyMessage() const {
     for (const std::string& name : members) w.string(name);
     w.endArray();
     w.key("status").string(status);
+    if (party->game) {
+      w.key("reserved").beginArray();
+      for (const auto& name : party->game->reservedNames()) w.string(name);
+      w.endArray();
+    }
+    if (party->expedition) w.key("expedition").boolean(true);
     w.key("level").integer(party->game ? party->game->currentLevel() : static_cast<long long>(party->startLevel) + 1);
     w.key("levelCount").integer(party->siegeSize ? 2 : static_cast<long long>(campaignLevels().size()));
     if (party->siegeSize) {
@@ -680,20 +829,54 @@ void GameServer::broadcastLobbyIfChanged() {
   if (lobby == lastLobby_) return;
   lastLobby_ = lobby;
   for (const auto& [id, session] : sessions_) {
-    if (!session.room && !session.siege) ws_.send(id, lobby);
+    if (!session.room && !session.siege) ws_.send(id, lobby, net::Delivery::Lobby);
   }
 }
 
+void GameServer::reportMetrics(long long maxTickLagMs) {
+  util::log("[metrics] connections=" + std::to_string(sessions_.size()) +
+            " parties=" + std::to_string(parties_.size()) +
+            " accounts=" + std::to_string(accounts().count()) +
+            " messages_60s=" + std::to_string(received_) +
+            " corrections_60s=" + std::to_string(corrected_) +
+            " max_tick_lag_ms=" + std::to_string(maxTickLagMs) +
+            " save_errors_total=" + std::to_string(accounts().saveErrors()));
+  received_ = corrected_ = 0;
+}
+
 void GameServer::tick(double dt, Clock::time_point now) {
-  team_->tick(dt, now);
-  accounts().flush(now);
+  if (now >= nextAuthSweep_) {
+    std::erase_if(authByName_, [now](const auto& entry) { return now >= entry.second.end; });
+    nextAuthSweep_ = now + std::chrono::seconds(30);
+  }
+  for (auto& team : teams_) team->tick(dt, now);
+  // 保留首场及比分；溢出分场清空后回收，不迁移战斗中的玩家。
+  if (teams_.size() > 1)
+    teams_.erase(std::remove_if(teams_.begin() + 1, teams_.end(), [](const auto& team) { return team->empty(); }), teams_.end());
   for (auto& party : parties_) {
     if (party->arena) party->arena->tick(dt, now);
     if (party->siege) party->siege->tick(dt, now);
     if (party->game) party->game->tick(dt, now);
   }
   removeEmptyParties(now);
-  broadcastLobbyIfChanged();
+  accounts().pump(Clock::now());
+  // 提交时可能已换连接，或同账号另开了大厅。逐帧合并，并在同步交易回复后再推余额。
+  const auto settled = accounts().takeSettled();
+  if (!settled.empty()) {
+    for (const auto& [id, s] : sessions_) {
+      auto it = settled.find(s.account);
+      if (it == settled.end() || s.siege) continue;
+      if (!s.room) sendAccount(id, *s.account);
+      else if (it->second != id) sendBalance(id, *s.account);
+    }
+  }
+  if (now >= nextLobby_) {
+    nextLobby_ = now + std::chrono::milliseconds(200);
+    if (std::any_of(sessions_.begin(), sessions_.end(), [](const auto& entry) {
+          return !entry.second.room && !entry.second.siege;
+        })) broadcastLobbyIfChanged();
+    else lastLobby_.clear();
+  }
 }
 
 }  // namespace game

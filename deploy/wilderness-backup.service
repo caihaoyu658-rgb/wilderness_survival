@@ -1,0 +1,16 @@
+[Unit]
+Description=Wilderness verified SQLite snapshot
+ConditionPathExists=/opt/wilderness/data/accounts.sqlite3
+
+[Service]
+Type=oneshot
+User=wilderness
+Group=wilderness
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/wilderness/bin/backup.py backup /opt/wilderness/data/accounts.sqlite3 /opt/wilderness/backups --keep 14
+TimeoutStartSec=5min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/wilderness/backups

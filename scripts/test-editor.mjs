@@ -1,7 +1,7 @@
 // Node 22.16+。只向独立测试进程的临时账号发请求。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -10,6 +10,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 const exe = process.env.ARENA_TEST_EXE ?? ('server/build/wilderness-server' + (process.platform === 'win32' ? '.exe' : ''))
 const dir = mkdtempSync(join(tmpdir(),'wilderness-editor-'))
 const path = join(dir,'accounts.json')
+// 仅占用本次测试的临时文件名，模拟磁盘写入失败，不修改目录权限或正式存档。
+async function withoutWrites(check) {
+  mkdirSync(path + '.tmp')
+  try { await check() } finally { rmdirSync(path + '.tmp') }
+}
 const port = 36100 + Math.floor(Math.random()*8000)
 const origin = 'http://127.0.0.1:'+(port+1)
 const gameUrl = 'ws://127.0.0.1:'+port+'/ws'
@@ -17,7 +22,7 @@ const editUrl = origin.replace('http:', 'ws:')+'/edit'
 const sockets = []
 let server
 async function start() {
-  server = spawn(exe,['--data',path],{windowsHide:true,env:{...process.env,PORT:String(port),EDITOR_PORT:String(port+1)}})
+  server = spawn(exe,['--data',path],{windowsHide:true,env:{...process.env,PORT:String(port),EDITOR_PORT:String(port+1),WS_LOOPBACK_ONLY:'1'}})
   let log = ''
   server.stderr.on('data',d=>{log+=d})
   server.stdout.on('data',d=>{log+=d})
@@ -60,10 +65,18 @@ try {
   const page = await response.text()
   assert.ok(page.includes('实时编辑器'))
   assert.ok(page.includes('data-group="siege"'))
+  assert.ok(page.includes('id="operations"'))
   new Function(page.split('<script>')[1].split('</script>')[0])
   assert.equal((await fetch(origin+'/edit',{headers:{Origin:'https://example.org'}})).status,403)
   assert.equal((await fetch(origin+'/edit')).status,403)
   const client = await connect(gameUrl)
+  await withoutWrites(async () => {
+    client.send({type:'register',username:'editTest',password:'test-only'})
+    const failed = await client.take('authResult')
+    assert.equal(failed.ok,false)
+    assert.equal(failed.token,undefined)
+    assert.match(failed.reason,/存档/)
+  })
   client.send({type:'register',username:'editTest',password:'test-only'})
   const {token} = await client.take('authResult')
   const {account} = await client.take('account')
@@ -71,6 +84,11 @@ try {
   const editor = await connect(editUrl)
   const state = await editor.take()
   assert.ok(state.readable)
+  assert.equal(state.operations.accounts,1)
+  assert.equal(state.operations.days.length,7)
+  assert.equal(state.operations.days[0].newUsers,1)
+  assert.equal(state.operations.days[0].active,0)
+  assert.ok(!JSON.stringify(state.operations).includes('editTest'))
   const {siege} = JSON.parse(readFileSync('shared/game-config.json','utf8'))
   const siegeFields = state.fields.filter(f=>f.group==='siege')
   for (const [id, card] of Object.entries(siege)) {
@@ -136,7 +154,22 @@ try {
   assert.equal(changes['siege.core.regenEnabled'],changedCore.regenEnabled)
   const bag = await connect(gameUrl)
   bag.send({type:'auth',token})
-  await bag.take('account')
+  const before = (await bag.take('account')).account
+  for (const count of [0,1.5,100,'1']) {
+    bag.send({type:'buy',kind:'relic',id:'shell',count})
+    assert.equal((await bag.take('shopResult')).ok,false)
+  }
+  await withoutWrites(async () => {
+    const previous = readFileSync(path)
+    bag.send({type:'buy',kind:'relic',id:'shell'})
+    const failed = await bag.take('shopResult')
+    assert.equal(failed.ok,false)
+    assert.match(failed.reason,/存档/)
+    assert.ok(readFileSync(path).equals(previous))
+    bag.send({type:'auth',token})
+    assert.deepEqual((await bag.take('account')).account,before)
+  })
+  console.log('注册及商店写入失败回滚、背包与余额一致、非法数量拒绝通过')
   bag.send({type:'buy',kind:'relic',id:'shell'})
   assert.ok((await bag.take('shopResult')).ok)
   const bought = (await bag.take('account')).account
