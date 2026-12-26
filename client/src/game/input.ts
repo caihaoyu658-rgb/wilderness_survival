@@ -3,6 +3,8 @@
  * 与键盘鼠标并存，键盘有输入时优先使用键盘。
  */
 export interface VirtualInput {
+  /** 本地组队罗盘，不改变移动和瞄准，也不发送到服务器。 */
+  guideId: string
   /** 左侧移动摇杆的方向，各分量范围 [-1, 1]，长度不超过 1；长度即移动速度比例 */
   moveX: number
   moveY: number
@@ -21,7 +23,7 @@ export interface VirtualInput {
 }
 
 export function createVirtualInput(): VirtualInput {
-  return { moveX: 0, moveY: 0, aimX: 0, aimY: 0, aiming: false, autoAt: Infinity, shot: undefined, skillTaps: [0, 0], itemTaps: 0 }
+  return { guideId: '', moveX: 0, moveY: 0, aimX: 0, aimY: 0, aiming: false, autoAt: Infinity, shot: undefined, skillTaps: [0, 0], itemTaps: 0 }
 }
 
 export function updateAimStick(input: VirtualInput, x: number, y: number, aiming: boolean, now = performance.now()) {

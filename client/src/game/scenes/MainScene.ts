@@ -14,10 +14,11 @@
  * 这里调用 scene.restart 用新地图重建整个场景；注意 restart 复用同一个实例，所以 init 里要把所有状态清空。
  */
 import Phaser from 'phaser'
+import { bearing, freeLabelY, rescueTarget } from '../compass'
 import { lightEffects, playCue, sampleFrame } from '../feedback'
 import { createAtmosphere } from '../atmosphere'
 import { Tile, BLOCKING_TILES, blocksBullet, generateMap, type TileMap } from '../../../../shared/map'
-import { regionOf, createRegionAtlas, decorateRegion } from '../regions'
+import { regionOf, createRegionAtlas, decorateRegion, paintWilds } from '../regions'
 import {
   ITEM_COOLDOWN,
   ITEM_STATS,
@@ -112,6 +113,8 @@ export interface PartyMember {
   respawnAt?: number
   /** 倒下的队友被救援的进度 0 ~ 1 */
   rescue?: number
+  direction?: number
+  tiles?: number
 }
 
 export interface BossStatus {
@@ -142,6 +145,7 @@ export type RewardInfo = Extract<ServerMessage, { type: 'reward' }>
 export interface SceneHooks {
   onStats?: (stats: HudStats) => void
   onElimination?: () => void
+  onTeamKill?: (killerId: string) => void
   onDamage?: (amount: number, source?: string) => void
   onRescuedAlly?: () => void
   onArena?: (state: ArenaState) => void
@@ -405,7 +409,9 @@ export class MainScene extends Phaser.Scene {
   private lastSentX = 0
   private lastSentY = 0
   private lastStatsKey = ''
-  private lastPartyKey = ''
+  private nextHudAt = 0
+  private lastParty: PartyMember[] = []
+  private readonly labels: Phaser.GameObjects.Text[] = []
   private lastBossKey = ''
 
   constructor() {
@@ -456,7 +462,8 @@ export class MainScene extends Phaser.Scene {
     this.lastAttackAt = -Infinity
     this.lastSentAt = 0
     this.lastStatsKey = ''
-    this.lastPartyKey = ''
+    this.nextHudAt = 0
+    this.lastParty = []
     this.fog = null
     this.crystal = null
     // 不可能出现的值，保证新场景第一次一定会通知首领状态（可能需要清掉上一关的首领血条）
@@ -557,6 +564,7 @@ export class MainScene extends Phaser.Scene {
     this.updateShields(time)
     const phase = this.campaign?.phase
     if (this.campaign?.draftOpen || (this.mode === 'arena' && !this.arenaLive) || phase === 'cleared' || phase === 'failed' || phase === 'complete') {
+      this.edgeMarks.clear()
       this.handledItemTaps = this.virtualInput.itemTaps
       this.player.setVelocity(0)
       this.handledSkillTaps = [...this.virtualInput.skillTaps]
@@ -604,7 +612,12 @@ export class MainScene extends Phaser.Scene {
     }
     if (this.beacons && this.campaign?.beacons) drawBeacons(this.beacons, this.campaign.beacons, time)
     this.drawEdgeMarks()
-    this.emitStats()
+    if (this.campaign && this.alive) this.drawGuide(time)
+    // 只限频名单、坐标和血条摘要，不影响输入、救援判定、弹道或网络同步。
+    if (time >= this.nextHudAt) {
+      this.emitStats()
+      this.nextHudAt = time + 80
+    }
   }
 
   /**
@@ -650,7 +663,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
     for (const m of this.monsters.values()) {
-      if (fog && !m.boss) continue
+      if ((fog && !m.boss) || view.contains(m.image.x, m.image.y)) continue
       marks.push({
         x: m.image.x,
         y: m.image.y,
@@ -697,6 +710,47 @@ export class MainScene extends Phaser.Scene {
         px - cos * size * 0.7 + sin * size * 0.75, py - sin * size * 0.7 - cos * size * 0.75,
       )
     }
+  }
+
+  /** 星路始终贴着玩家，远端队友不受边缘 HUD 遮挡。仅作为方位提示，不代替寻路。 */
+  private drawGuide(time: number) {
+    if (!this.remotes.size) return
+    const id = rescueTarget(this.player, this.downMarkers, this.self.id, this.virtualInput.guideId)
+    if (!id) return
+    const down = this.downMarkers.get(id)
+    const target = down || this.remotes.get(id)?.image
+    if (!target) return
+    const g = this.edgeMarks
+    const dx = target.x - this.player.x, dy = target.y - this.player.y
+    const d = Math.hypot(dx, dy), unit = 1 / this.zoom
+    const ink = 0x071c28, color = down ? 0xffc679 : 0x71ffe0
+    const still = lightEffects()
+    const pulse = still ? 0 : Math.sin(time / 240)
+    if (!down && this.cameras.main.worldView.contains(target.x, target.y)) {
+      // 四颗星钉框住选中的队友，不盖住名字和血条。
+      const radius = 25 + pulse * 2
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2
+        g.lineStyle(2 * unit, color, .93).beginPath()
+        g.arc(target.x, target.y, radius, a - .36, a + .36).strokePath()
+      }
+    }
+    if (d < (down ? RESCUE_RADIUS : 48 * unit)) return
+    const ux = dx/d, uy = dy/d
+    const offset = Math.min(76, this.scale.canvasBounds.height * .16, d / unit - 23)
+    if (offset < 28) return
+    const x = this.player.x + ux * offset * unit, y = this.player.y + uy * offset * unit
+    const r = (down ? 10 : 7) * unit
+    g.fillStyle(color, .14).fillCircle(x, y, r + (5 + 2*pulse)*unit)
+    g.fillStyle(ink, .94).fillCircle(x, y, r)
+    g.lineStyle(1.4 * unit, color, 1).strokeCircle(x, y, r)
+    g.fillStyle(color, 1)
+    if (down) {
+      g.fillRect(x-5*unit,y-1.5*unit,10*unit,3*unit)
+      g.fillRect(x-1.5*unit,y-5*unit,3*unit,10*unit)
+    } else g.fillCircle(x, y, 2.6 * unit)
+    const ax = x + ux*(r + 3*unit), ay = y + uy*(r + 3*unit)
+    g.fillTriangle(ax+ux*7*unit, ay+uy*7*unit, ax-uy*4*unit, ay+ux*4*unit, ax+uy*4*unit, ay-ux*4*unit)
   }
 
   /**
@@ -1265,11 +1319,20 @@ export class MainScene extends Phaser.Scene {
     // 走多少用 1 - e^(-k·dt) 而不是固定比例：这样不管 30 帧还是 144 帧，"1 秒后还剩多少距离没走"都一样（e^(-k)），
     // 动作快慢不随帧率变化。k = REMOTE_SMOOTHING，越大越跟手、越小越平滑
     const t = 1 - Math.exp((-REMOTE_SMOOTHING * delta) / 1000)
+    this.labels.length = 0
+    if (this.campaign && this.alive) this.labels.push(this.selfView.label)
     for (const r of this.remotes.values()) {
       if (!r.alive) continue
       const x = Phaser.Math.Linear(r.image.x, r.targetX, t)
       const y = Phaser.Math.Linear(r.image.y, r.targetY, t)
       this.placeView(r, x, y)
+      if (!this.campaign) continue
+      const labelY = freeLabelY(r.label, this.labels, HP_BAR_WIDTH)
+      if (r.label.y !== labelY) {
+        r.label.y = labelY
+        this.placeHpBar(r.hpBar, x, labelY + 4)
+      }
+      this.labels.push(r.label)
     }
   }
 
@@ -1362,7 +1425,11 @@ export class MainScene extends Phaser.Scene {
       { id: s.id, name: s.name, role: s.role, hp: s.hp, maxHp: s.maxHp, alive: this.alive, kills: s.kills, self: true },
     ]
     for (const [id, r] of this.remotes) {
+      const pos = this.downMarkers.get(id) ?? r.image
+      const dx = pos.x - this.player.x, dy = pos.y - this.player.y
       members.push({
+        direction: bearing(dx, dy),
+        tiles: Math.round(Math.hypot(dx, dy) / this.world.tileSize),
         id,
         name: r.name,
         role: r.role,
@@ -1375,31 +1442,29 @@ export class MainScene extends Phaser.Scene {
         rescue: r.alive ? undefined : this.downMarkers.get(id)?.progress,
       })
     }
-    const key = JSON.stringify(members)
-    if (key === this.lastPartyKey) return
-    this.lastPartyKey = key
+    if (members.length === this.lastParty.length && members.every((m, i) => {
+      const p = this.lastParty[i]!
+      return m.id === p.id && m.name === p.name && m.role === p.role && m.hp === p.hp &&
+        m.maxHp === p.maxHp && m.alive === p.alive && m.kills === p.kills && m.rescue === p.rescue &&
+        m.respawnAt === p.respawnAt && m.direction === p.direction && m.tiles === p.tiles
+    })) return
+    this.lastParty = members
     this.hooks.onParty?.(members)
   }
 
   private emitBoss() {
-    const bosses = [...this.monsters.values()].filter(m => m.boss && m.hp > 0)
-    if (bosses.length > 1) {
-      const combined = {
-        name: bosses.map(m => m.name).join(' · '),
-        hp: bosses.reduce((sum, m) => sum+m.hp, 0),
-        maxHp: bosses.reduce((sum, m) => sum+m.maxHp, 0),
-        enraged: bosses.some(m => m.enraged),
-      }
-      const key = JSON.stringify(combined)
-      if (key !== this.lastBossKey) this.hooks.onBoss?.(combined)
-      this.lastBossKey = key
-      return
+    let name = '', hp = 0, maxHp = 0, enraged = false
+    for (const m of this.monsters.values()) {
+      if (!m.boss || m.hp <= 0) continue
+      name += (name ? ' · ' : '') + m.name
+      hp += m.hp
+      maxHp += m.maxHp
+      enraged ||= !!m.enraged
     }
-    const boss = bosses[0]
-    const key = boss ? `${boss.id}:${boss.hp}:${boss.enraged}` : ''
+    const key = hp ? `${name}:${hp}:${maxHp}:${enraged}` : ''
     if (key === this.lastBossKey) return
     this.lastBossKey = key
-    this.hooks.onBoss?.(boss ? { name: boss.name, hp: boss.hp, maxHp: boss.maxHp, enraged: boss.enraged } : null)
+    this.hooks.onBoss?.(hp ? { name, hp, maxHp, enraged } : null)
   }
 
   private onServerMessage(msg: ServerMessage) {
@@ -1419,6 +1484,7 @@ export class MainScene extends Phaser.Scene {
         this.removeRemote(msg.id)
         this.removeDownMarker(msg.id)
         this.respawnAt.delete(msg.id)
+        this.emitParty()
         if (name) this.hooks.onNotice?.(`${name} 离开了`)
         break
       }
@@ -1647,6 +1713,8 @@ export class MainScene extends Phaser.Scene {
         const saved = (msg.campaign.timeSavedMs ?? 0) - (previous?.timeSavedMs ?? 0)
         if (saved > 0) this.floatText(this.player.x, this.player.y - 60, '倒计时 −' + saved / 1000 + ' 秒', '#7effe6', 15)
         this.campaign = msg.campaign
+        // 停止战斗绘制前交付最后一击和队伍结算，不能被 HUD 限频吞掉。
+        if (previous?.phase !== msg.campaign.phase || msg.campaign.draftOpen !== previous?.draftOpen) this.emitStats()
         if (msg.campaign.objective) this.updateCrystal(msg.campaign.objective)
         this.syncFeatures(msg.campaign)
         this.hooks.onCampaign?.(msg.campaign)
@@ -1887,6 +1955,7 @@ export class MainScene extends Phaser.Scene {
     r.hp = 0
     r.alive = false
     this.setViewVisible(r, false)
+    this.emitParty()
   }
 
   private onPlayerRespawned(id: string, x: number, y: number, hp: number, by?: string) {
@@ -1932,9 +2001,14 @@ export class MainScene extends Phaser.Scene {
     this.setHpBar(r.hpBar, hp, r.maxHp)
     this.placeView(r, x, y)
     this.setViewVisible(r, true)
+    this.emitParty()
   }
 
   private onMonsterKilled(id: string, killerId: string) {
+    const m = this.monsters.get(id)
+    if (!m) return
+    if (this.campaign?.phase === 'fighting' && this.remotes.size &&
+        (killerId === this.self.id || this.remotes.has(killerId))) this.hooks.onTeamKill?.(killerId)
     if (killerId === this.self.id) {
       this.self.kills++
       this.hooks.onElimination?.()
@@ -1942,8 +2016,6 @@ export class MainScene extends Phaser.Scene {
       const killer = this.remotes.get(killerId)
       if (killer) killer.kills++
     }
-    const m = this.monsters.get(id)
-    if (!m) return
     if (!lightEffects()) shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
     if (m.type === 'splitter' && killerId) this.floatText(m.image.x, m.image.y - 22, '分裂', '#edd2ff', 14)
     if (m.boss) {
@@ -2499,6 +2571,19 @@ export class MainScene extends Phaser.Scene {
     }
     const border = this.add.graphics().setDepth(-1)
     const w = width*tileSize, h = height*tileSize
+    // 静态岸线数千条绘图指令只回放一次。大地图仍走原路径，避免超大纹理。
+    if (w*h <= 2_100_000 && Math.max(w,h) <= 2048) {
+      const sheet = document.createElement('canvas')
+      sheet.width=w
+      sheet.height=h
+      trim.generateTexture(sheet,w,h)
+      if (!this.world.theme) paintWilds(sheet.getContext('2d')!,this.map,tileSize,variantAt)
+      const key='field-inlay'
+      this.textures.create(key,sheet)!.add('__BASE',0,0,0,w,h)
+      this.add.image(0,0,key).setOrigin(0).setDepth(.2)
+      trim.destroy()
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN,()=>this.textures.remove(key))
+    }
     border.fillStyle(0x346782).fillRect(-480,-480,w+960,h+960)
     for (let i=0; i<1600; i++) {
       const x = variantAt(i,1) % (w+960)-480, y = variantAt(i,2) % (h+960)-480
@@ -2577,7 +2662,9 @@ export class MainScene extends Phaser.Scene {
     }
     const pose = striking ? 8 + Math.floor(Math.max(elapsed, 0) / 50)
       : moving ? 2 + Math.floor(view.stride * 3 / 29) % 6 : Math.floor(this.time.now / 490) % 2
-    image.setPosition(x, y).setFrame('pose' + pose)
+    image.setPosition(x, y)
+    const frame = 'pose' + pose
+    if (image.frame.name !== frame) image.setFrame(frame)
     ring.setPosition(x, y + 17)
     shadow.setPosition(x + 1, y + 18)
     const barY = y - barOffset(view.role)

@@ -264,8 +264,33 @@ aside {
   box-shadow:0 0 0 1px #c3a674; cursor:crosshair; background:#071227;
 }
 .camera small {
-  position:absolute; bottom:0; left:0; background:#091327ce; border-radius:0 5px 0 7px;
+  position:absolute; bottom:37px; left:0; background:#091327ce; border-radius:0 5px 0 7px;
   padding:1px 4px; font-size:10px; color:#ffedb7; pointer-events:none;
+}
+.front-controls { grid-column:1/-1; display:flex; gap:5px; min-width:0; height:30px; --alert:#9dcedb }
+.front-controls button {
+  position:relative; display:flex; flex:1; min-width:0; align-items:center; justify-content:center;
+  gap:5px; padding:2px 5px; white-space:nowrap; font-size:12px; font-weight:700;
+  border:1px solid #50738b; border-radius:7px; color:var(--alert); background:linear-gradient(115deg,#1a4056,#12263c);
+}
+.front-controls svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7 }
+.front-controls kbd { font:600 10px var(--mono); opacity:.78; padding:1px 3px; border:1px solid #ffffff44; border-radius:4px }
+.front-controls .ally { flex:0 1 32%; color:#8ffff1; overflow:hidden; background:#134046; border-color:#377e81 }
+.front-controls .ally.wounded { background:#713332; border-color:#ffb881; color:#ffe3bc }
+.front-controls .ally.wounded i { background:#ffc877 }
+.front-controls .ally i { position:absolute; left:0; bottom:0; height:2px; background:#79ffdc }
+.front-controls b { color:#1b1220; background:var(--alert); padding:1px 5px; border-radius:9px; font:800 11px var(--mono) }
+.front-controls.approaching .front { --alert:#ffe099; background:linear-gradient(110deg,#55362b,#35202a); border-color:#a87344 }
+.front-controls.urgent .front { --alert:#ffe7bf; background:linear-gradient(110deg,#a0322e,#632238); border-color:#ff9269 }
+.front-controls button:not(:disabled):hover { filter:brightness(1.15) }
+.front-controls button:focus:not(:focus-visible) { outline:none }
+.front-controls button:focus-visible { outline:2px solid #fff; outline-offset:1px }
+@media(max-height:650px),(max-width:945px),(max-aspect-ratio:6/5) {
+  .front-controls { height:24px; gap:3px }
+  .front-controls button { padding:0 3px; font-size:11px; gap:3px }
+  .front-controls svg { width:13px }
+  .front-controls kbd { display:none }
+  .camera small { display:none }
 }
 .lens { display:grid; grid-template-columns:repeat(2,1fr); gap:4px }
 .lens button { display:grid; place-items:center; font-size:clamp(11px,.85vw,14px); color:#d8ecff; border-radius:7px; line-height:1.1 }
@@ -282,11 +307,22 @@ aside h2::after { transform:rotate(180deg) }
   --shine:#54788e;
   display:grid; position:relative; place-items:center; min-height:0; padding:0;
   border:1px solid #ac9367; border-radius:12px; container-type:size;
-  background:radial-gradient(ellipse at center,var(--shine),#1c2b42 76%);
+  background:
+    linear-gradient(126deg,transparent 18%,#ffffff0d 19% 27%,transparent 28% 32%,#ffffff08 33% 35%,transparent 36%),
+    radial-gradient(ellipse at 50% 42%,var(--shine),#16253c 77%);
   box-shadow:0 3px #070f20,inset 0 0 0 2px #161823,inset 0 0 0 3px #ffe3a34d;
 }
 .card.magic { --shine:#935e7e; border-color:#d5a273 }
-.card::before { content:""; position:absolute; width:72%; aspect-ratio:1; max-height:73%; border:1px solid #ffdf9a3d; border-radius:50%; box-shadow:0 0 0 3px #e9cc7b14 }
+.card:where([data-kind=bolt],[data-kind=ram],[data-kind=brute]) { --shine:#997343 }
+.card:where([data-kind=frost],[data-kind=moth]) { --shine:#257ead }
+.card:where([data-kind=spring],[data-kind=wisp]) { --shine:#237c73 }
+.card:where([data-kind=flare],[data-kind=drake],[data-kind=imp]) { --shine:#ab503d }
+.card:where([data-kind=bloom],[data-kind=witch]) { --shine:#965685 }
+.card::before {
+  content:""; position:absolute; width:72%; aspect-ratio:1; max-height:73%; border:1px solid #ffdf9a42;
+  border-radius:50%; box-shadow:0 0 0 3px #e9cc7b14,inset 0 0 12px #fff1ac16;
+  background:repeating-conic-gradient(from 12deg,#ffe6ac1c 0 1deg,transparent 1deg 30deg);
+}
 .card { transition:transform .13s ease-out,box-shadow .16s }
 .card:active,.command:active:not(:disabled),.routes button:active { transform:scale(.965) }
 .card .portrait { transition:scale .18s ease-out }

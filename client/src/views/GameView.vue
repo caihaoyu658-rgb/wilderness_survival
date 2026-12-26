@@ -4,9 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import type Phaser from 'phaser'
 import type { ArenaState, CampAction, CampKey, CampaignState, GameMode, PerkPick, Team, TeamScores } from '../../../shared/protocol'
 import { ROLE_STATS } from '../../../shared/rules'
-import { createGame } from '@/game'
 import { lightEffects, playCue } from '@/game/feedback'
-import { newBattleLog, recordHit, recordKill } from '@/game/battleLog'
+import { newBattleLog, passRelay, relayWindow, recordHit, recordKill } from '@/game/battleLog'
 import { trialHint } from '@/game/trials'
 import { createVirtualInput, prefersTouchControls } from '@/game/input'
 import { attackKind, attackLabel, roleInfo } from '@/game/roles'
@@ -73,6 +72,16 @@ const scores = ref<TeamScores>({ red: 0, blue: 0 })
 const stats = ref<HudStats>({ tileX: 0, tileY: 0, online: 1, kills: 0 })
 const selfHp = ref<SelfStatus>({ hp: ROLE_STATS[profile.role].maxHp, maxHp: ROLE_STATS[profile.role].maxHp })
 const party = ref<PartyMember[]>([])
+const guide = ref('')
+function markAlly(id: string) {
+  guide.value = guide.value === id ? '' : id
+  virtualInput.guideId = guide.value
+}
+function updateParty(members: PartyMember[]) {
+  party.value = members
+  if (members.length < 2 || !members.some(m => m.id === report.value.relayBy)) report.value.relayUntil = 0
+  if (guide.value && !members.some(m => m.id === guide.value && !m.self)) markAlly('')
+}
 /** 出战栏（技能栏），由场景通知冷却和道具数量 */
 const actions = ref<ActionSlot[]>([])
 /** 账号的金币、钻石，以及这次进游戏以来赚到的 */
@@ -213,6 +222,10 @@ async function start() {
   status.value = 'connecting'
   const resuming = !!resumeParty
   try {
+    // 攻防走独立 Canvas 管线，不下载整套 Phaser。资源到齐再入房，避免慢网耗掉准备时间。
+    const engine = await import('@/game').catch(() => null)
+    if (disposed) return
+    if (!engine) return showError('战场资源未加载完成，请刷新页面重试')
     const { client: c, welcome } = await GameClient.connect({
       token: getCurrentUser()?.token ?? '',
       mode: profile.mode,
@@ -261,7 +274,7 @@ async function start() {
     if (welcome.scores) scores.value = welcome.scores
     wallet.value = { gold: welcome.loadout?.gold ?? 0, diamonds: welcome.loadout?.diamonds ?? 0 }
 
-    game = createGame(container.value, {
+    game = engine.createGame(container.value, {
       client,
       welcome,
       input: virtualInput,
@@ -269,6 +282,7 @@ async function start() {
       hooks: {
         onStats: (s) => (stats.value = s),
         onElimination,
+        onTeamKill: id => passRelay(report.value, id),
         onDamage: (amount, source) => recordHit(report.value, amount, source),
         onRescuedAlly: () => { report.value.rescues++ },
         onArena: (state) => {
@@ -289,7 +303,7 @@ async function start() {
         },
         onRespawn: () => { report.value.recent = []; fatalHit.value = ''; clearDeath() },
         onSelf: (s) => (selfHp.value = s),
-        onParty: (m) => (party.value = m),
+        onParty: updateParty,
         onCampaign: setCampaign,
         onBoss: (b) => (boss.value = b),
         onActions: (slots) => (actions.value = slots),
@@ -319,7 +333,7 @@ function teardown() {
   clearWarning()
   Object.assign(virtualInput, createVirtualInput())
   actions.value = []
-  report.value.streakUntil = 0
+  report.value.streakUntil = report.value.relayUntil = 0
   game?.destroy(true)
   game = null
   client?.close()
@@ -328,6 +342,7 @@ function teardown() {
   campaign.value = null
   boss.value = null
   party.value = []
+  guide.value = ''
   clearDeath()
 }
 
@@ -336,7 +351,9 @@ function setCampaign(c: CampaignState) {
     report.value = newBattleLog()
     earned.value = { gold: 0, diamonds: 0 }
   }
-  if (c.epoch !== campaign.value?.epoch || c.phase !== 'fighting') report.value.streakUntil = 0
+  if (c.epoch !== campaign.value?.epoch || c.phase !== 'fighting') {
+    report.value.streakUntil = report.value.relayUntil = 0
+  }
   if (campaign.value?.phase === 'fighting') {
     if (c.phase === 'cleared' || c.phase === 'complete') playCue('win')
     if (c.phase === 'failed') playCue('loss')
@@ -535,11 +552,29 @@ function backToLobby() {
       </section>
 
       <section v-if="campaign && teammates.length" class="hud hud-party panel" aria-label="队友">
-        <div v-for="m in teammates" :key="m.id" class="member" :class="{ down: !m.alive }">
-          <AppIcon :name="roleInfo(m.role).icon" :size="13" :style="{ color: roleInfo(m.role).css }" />
-          <span class="member-name">{{ m.name }}</span>
-          <span v-if="m.alive" class="mini-bar"><span :style="{ width: `${(m.hp / m.maxHp) * 100}%` }"></span></span>
-          <span v-else class="member-down" :class="{ rescuing: m.rescue }">{{ downText(m) }}</span>
+        <button v-for="m in teammates" :key="m.id" class="member" :class="{ down: !m.alive }"
+          :aria-pressed="guide === m.id" :aria-label="(guide === m.id ? '取消定位' : '定位队友') + m.name"
+          :title="guide === m.id ? '再次点击取消定位' : '点亮星路，倒下的队友优先'"
+          @pointerdown.stop @click="markAlly(m.id)">
+          <span class="member-compass" aria-hidden="true">
+            <svg v-if="m.tiles" viewBox="0 0 20 20" :style="{transform:'rotate('+(m.direction ?? 0)*45+'deg)'}">
+              <path fill="currentColor" d="M17 10 4 4l3 6-3 6z"/>
+            </svg>
+            <i v-else></i>
+          </span>
+          <span class="member-info">
+            <span class="member-name">{{ m.name }}</span>
+            <span v-if="m.alive" class="mini-bar"><span :style="{ width: `${(m.hp / m.maxHp) * 100}%` }"></span></span>
+            <span v-else class="member-down" :class="{ rescuing: m.rescue }">{{ downText(m) }}</span>
+          </span>
+          <span class="member-range">{{ m.tiles ? m.tiles+' 格' : '身边' }}</span>
+        </button>
+        <div v-if="report.relayUntil > now && campaign.phase === 'fighting' && !campaign.draftOpen"
+          class="relay" :class="{ready:report.relayBy !== selfId}" title="5 秒内由另一位队友击败怪物接棒，不影响积分">
+          <AppIcon name="swords" :size="13" />
+          {{ report.relayBy === selfId ? '等队友接力' : '轮到你接力' }}
+          <b>×{{ report.relay }}</b>
+          <i :style="{transform:'scaleX('+Math.min(1,(report.relayUntil-now)/relayWindow)+')'}"></i>
         </div>
       </section>
 
@@ -583,7 +618,7 @@ function backToLobby() {
         <span class="score-team blue" :class="{ mine: selfTeam === 'blue' }">蓝队</span>
       </section>
 
-      <section v-else-if="campaign" class="hud hud-level panel" aria-label="关卡进度">
+      <section v-else-if="campaign && !banner" class="hud hud-level panel" aria-label="关卡进度">
         <div class="level-title">
           <AppIcon :name="bossMode ? 'skull' : 'flag'" :size="14" />
           <template v-if="bossMode">{{ campaign.levelName }} · 阶段 {{ campaign.bossPhase }}/3</template>
@@ -679,10 +714,13 @@ function backToLobby() {
       </TransitionGroup>
 
       <Transition name="banner">
-        <div v-if="banner" :key="banner.title" class="banner" :class="banner.tone" role="status">
+        <div v-if="banner" :key="banner.title" class="banner dispatch" :class="banner.tone" role="status">
+          <div class="dispatch-crest" aria-hidden="true">
+            <i></i><AppIcon :name="bossMode ? 'skull' : 'flag'" :size="14" />{{ bossMode ? '首领挑战' : '荒野远征' }}<i></i>
+          </div>
           <p class="banner-title">{{ banner.title }}</p>
           <p class="banner-desc">{{ banner.desc }}</p>
-          <p v-if="campaign?.phase === 'intro' && campaign.level === 1 && !report.falls" class="banner-tip">
+          <p v-if="campaign?.phase === 'intro' && !bossMode && campaign.level === 1 && !report.falls" class="banner-tip">
             {{ touchMode ? '左手移动，轻点右摇杆自动瞄准，拖动可指定方向' : 'WASD 移动 · 鼠标瞄准 · 左键攻击' }}
           </p>
           <p v-if="campaign?.phase === 'failed' && fatalHit" class="banner-tip">倒下前最后一击：{{ fatalHit }}</p>
@@ -933,57 +971,66 @@ function backToLobby() {
   left: 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  min-width: 170px;
+  gap: 3px;
+  padding: 4px;
+  width: 168px;
+  background: linear-gradient(115deg, #102328f2, #101b21ce);
+  border: 1px solid #96ccb442;
+  box-shadow: 0 5px 18px #03101745;
 }
 
 .member {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #e7f8ee;
+  background: transparent;
+  font-weight: 600; line-height: 1.25;
   font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  --guide: #91d0c3;
 }
-
-.member-name {
-  flex: 1;
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.member:hover, .member:focus-visible { background:#b6fff112 }
+.member[aria-pressed=true] {
+  --guide: #77ffde;
+  background: linear-gradient(105deg,#21807275,#17374742);
+  border-color:#6beace80;
 }
-
-.mini-bar {
-  position: relative;
-  width: 52px;
-  height: 5px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(0, 0, 0, 0.45);
+.member.down { --guide:#ffd196; background:linear-gradient(105deg,#7a402da6,#53271e48) }
+.member-compass {
+  display:grid; place-items:center; height:23px; width:23px; border-radius:50%;
+  color:var(--guide); border:1px solid currentColor; background:#0a1b22;
+  box-shadow: inset 0 0 6px #69f3d524;
 }
-
+.relay {
+  position:relative; display:flex; align-items:center; gap:5px; overflow:hidden;
+  font-size:11px; padding:5px 7px; border-radius:5px; background:#3a3152; color:#f1d7ff;
+}
+.relay.ready { background:#10493f; color:#88ffdb }
+.relay b { margin-left:auto; color:#ffe69b; font:700 14px var(--mono) }
+.relay i { position:absolute; left:0; bottom:0; height:2px; width:100%; transform-origin:left; background:currentColor }
+.member-compass svg { width:19px; height:19px }
+.member-compass i { width:5px; height:5px; border-radius:50%; background:currentColor }
+.member-info { flex:1; min-width:0; display:grid; gap:4px }
+.member-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.member-range { color:var(--guide); font-size:11px; font-variant-numeric:tabular-nums }
+.mini-bar { position:relative; height:4px; border-radius:4px; overflow:hidden; background:#051313 }
 .mini-bar span {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: #7fd45a;
-  transition: width 0.2s;
+  position:absolute; inset:0 auto 0 0; border-radius:4px;
+  background:linear-gradient(90deg,#3db890,#b8fda3); transition:width .16s;
 }
-
-.member.down {
-  opacity: 0.6;
+.member-down { font-size:11px; color:#ffcc91; font-variant-numeric:tabular-nums }
+.member-down.rescuing { color:#97ffcb }
+@media(max-height:520px) {
+  .hud-party { width:143px; padding:2px; gap:1px }
+  .member { padding:2px 4px; gap:5px; font-size:11px }
+  .member-info { gap:2px }
+  .member-down { font-size:10px }
 }
-
-.member-down {
-  font-size: 11px;
-  color: var(--danger);
-  font-variant-numeric: tabular-nums;
-}
-
-.member-down.rescuing {
-  color: #9be37a;
-}
-
-/* 顶部居中：队伍比分 */
 .hud-score {
   top: 16px;
   left: 50%;
@@ -1875,6 +1922,72 @@ kbd.on {
 @media (max-height:520px) { .run-slots { display:none } }
 @media (max-width:1080px) and (min-height:521px) { .campaign .hud-level { top:114px } }
 .challenge .boss-bar { height:11px }
+
+/* 关卡揭幕：和常驻进度共用屏幕顶部，不挡准星、角色、救援和摇杆。 */
+.dispatch {
+  --foil:#f8d898;
+  top:16px; width:min(480px,calc(100% - 730px)); padding:12px 24px 14px;
+  border:1px solid #e9c68a9c; border-radius:10px 10px 26px 26px;
+  background:radial-gradient(ellipse at 50% -55%, #4d807dd6, transparent 72%),
+    linear-gradient(120deg,#0a2229ed,#102432f5 55%,#10232beb);
+  box-shadow:0 8px 30px #07172444,inset 0 0 0 3px #0d2029,inset 0 0 0 4px #d4ae643d;
+  text-wrap:balance;
+}
+.challenge .dispatch {
+  --foil:#ffe3ac;
+  background:radial-gradient(ellipse at 50% -50%,#815184de,transparent 72%),linear-gradient(120deg,#17223af5,#251d39f5);
+}
+.dispatch.good { --foil:#c6f8b0 }
+.dispatch.bad { --foil:#ffaf98 }
+.dispatch-crest {
+  display:flex; align-items:center; justify-content:center; gap:7px;
+  color:var(--foil); font-size:11px; font-weight:700; letter-spacing:3px;
+}
+.dispatch-crest i { height:1px; flex:1; max-width:70px; background:linear-gradient(90deg,transparent,var(--foil)) }
+.dispatch-crest i:last-child { transform:rotate(180deg) }
+.dispatch .banner-title { margin-top:4px; font-size:clamp(20px,1.8vw,26px); letter-spacing:2px }
+.dispatch .banner-desc { margin-top:4px !important; font-size:14px; line-height:1.55; color:#f4faf4 }
+.dispatch .banner-count { margin-top:9px !important; color:var(--foil); padding:3px 14px; border-color:#edcd895e; font-size:12px }
+.dispatch .banner-tip { font-size:12px; margin-top:3px !important }
+.game-page:has(.banner) .toasts { top:auto; bottom:18%; max-width:60% }
+.game-page:has(.dispatch) .hud-level { visibility:hidden }
+.game-page.touch:has(.banner) .toasts { bottom:28%; max-width:70% }
+@media(max-width:440px) and (min-height:521px) {
+  .hud-party { width: min(148px,43vw); left:7px; padding:2px; gap:1px }
+  .member { padding:4px; gap:5px; font-size:11px }
+  .member-info { gap:2px }
+  .member-down { font-size:10px }
+  .relay { gap:3px; font-size:10px }
+  .game-page.touch:has(.banner) .toasts { display:none }
+}
+.game-page.touch:has(.banner) .toast { white-space:normal; text-align:center }
+.hud-player.panel,.hud-level.panel,.hud-score.panel {
+  background:linear-gradient(125deg,#132836f7,#0a1c2eee);
+  border-color:#a5d8c644; box-shadow:0 5px 18px #07172555,inset 0 1px #ffe3ab33;
+}
+@media(max-width:1100px) and (min-height:521px) {
+  .dispatch { top:114px; width:min(450px,calc(100% - 40px)); padding:10px 18px }
+  .dispatch .banner-title { font-size:20px }
+  .dispatch .banner-desc { font-size:13px }
+  .game-page:has(.banner) .toasts { bottom:19% }
+}
+@media(max-height:520px) {
+  .dispatch { top:8px; left:calc(50% + 58px); width:min(440px,calc(100% - 346px)); padding:7px 14px; border-radius:10px }
+  .dispatch .banner-title { font-size:16px; margin:0 }
+  .dispatch .banner-desc { margin-top:2px !important; font-size:12px; line-height:1.3 }
+  .dispatch .banner-count { margin-top:3px !important; padding:1px 8px; font-size:11px }
+  .dispatch .dispatch-crest,.dispatch .banner-tip { display:none }
+  .game-page:has(.banner) .toasts { bottom:5%; left:auto; right:10px; transform:none }
+  .touch:has(.banner) .toasts { display:none }
+  .hud-party { top:63px; left:8px; bottom:auto }
+}
+@media(max-width:640px) and (max-height:520px) {
+  .dispatch { top:62px; left:50%; width:calc(100% - 20px) }
+  .game-page:has(.dispatch) .hud-party { visibility:hidden }
+}
+@media(prefers-reduced-motion:reduce) {
+  .banner-enter-active,.banner-leave-active,.mini-bar span { transition:none }
+}
 .challenge .boss-bar::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent 33%,#231523 33% 33.8%,transparent 33.8% 66%,#231523 66% 66.8%,transparent 66.8%) }
 .challenge .victory { overflow:auto; align-items:safe center; touch-action:pan-y }
 .boss-drop {

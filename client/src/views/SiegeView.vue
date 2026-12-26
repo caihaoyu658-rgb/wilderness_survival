@@ -27,7 +27,7 @@ const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
 const { canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage,
-  mini,navigate,wheel,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
+  mini,navigate,wheel,front,locateFront,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
   acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes }=useSiege(props)
 const spend=computed(()=>spendPreview(amount.value,cap.value,placementCost.value??spell.value?.cost??0))
 const skillHint=computed(()=>{
@@ -256,6 +256,23 @@ function cancelByMouse(e:MouseEvent) {
               @click="cameraAction('reset')">{{attacker?'回中':'跟随'}}</button>
           </div>
           <small>{{Math.round(zoom*100)}}%</small>
+          <div class="front-controls" :class="{urgent:front.urgent, approaching:front.count}">
+            <button class="front" :disabled="!front.lead" @click="locateFront()"
+              :title="(attacker?'定位最前面的攻城单位':'定位距晨晶最近的敌人')+'（G） · 数字为近晶攻城单位数'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/>
+                <path d="m12 8 4 4-4 4-4-4z" fill="currentColor" stroke="none"/>
+              </svg>
+              <span>{{front.lead ? (front.side+' · '+(attacker?'先锋':'迎敌')) : (attacker?'等待召唤':'防线平静')}}</span>
+              <b v-if="front.count">{{front.count}}</b>
+              <kbd v-if="!touch">G</kbd>
+            </button>
+            <button v-if="!attacker && front.ally" class="ally" :class="{wounded:front.ally.hp*3<=front.ally.maxHp}" @click="locateFront(true)"
+              :title="'定位队友 '+front.ally.name+'（V）'" :aria-label="'定位队友 '+front.ally.name">
+              <span>{{front.ally.hp*3<=front.ally.maxHp?'救急':'队友'}}</span><kbd v-if="!touch">V</kbd>
+              <i :style="{width: 100*front.ally.hp/Math.max(1,front.ally.maxHp)+'%'}"></i>
+            </button>
+          </div>
         </div>
         <div v-if="shrine && tactics" class="shrine" :class="[shrine.side,{contested:shrine.contested}]"
           :title="`占领需要 ${tactics.captureMs/1000} 秒。双方同时在场时暂停，倒计时结束后切换圣坛。`">
@@ -272,7 +289,7 @@ function cancelByMouse(e:MouseEvent) {
         </div>
         <h2 class="side"><AppIcon :name="attacker?'swords':'shield'" :size="15"/>{{faction(attacker)}} · {{attacker?'召唤':'建造'}}</h2>
         <div class="deck">
-          <button v-for="(k,i) in deck" :key="k" class="card"
+          <button v-for="(k,i) in deck" :key="k" class="card" :data-kind="k"
             :aria-pressed="selected===k" :class="{poor:config[k].cost>amount && !discountOnly.has(k), magic:skills[k]}"
             @click="select(k)" :title="tips[k]">
             <kbd>{{i+1}}</kbd>
@@ -444,7 +461,7 @@ function cancelByMouse(e:MouseEvent) {
               <p v-if="tactics"><b>强化与回收</b> 点自己或人机建造的建筑。强化一次，生命上限和伤害、治疗或产出提高 50%。再次点回收确认拆除，返还总投入的一半乘以剩余生命比例。</p>
             </template>
             <p v-if="init?.ferry"><b>渡灯 · 两次过境</b> 提前 5 秒预告。{{attacker?'趁灯还在禁区外，把怪物召到航线上。':'移动英雄跟住灯圈，建筑不计。'}}航行 9 秒，独占光圈才向己方推进，双方同在暂停。船顶刻度为零，左青为守、右橙为攻，达到铜菱才算领先。靠岸时攻方领先会打掉晨晶约 6% 生命，可用守护减伤；守方领先得 {{config.economy.harvest}} 生命源。点「定位」看航线。</p>
-            <p><b>镜头</b> {{attacker?'未选牌时拖动画面平移。':'点跟随可锁定自己的角色。'}}{{touch?'双指缩放或拖动。选好牌或法术，按住地图看放大镜，松手落下，拖出地图取消。':'右键或中键拖动平移，滚轮缩放。按 0 看全景，Home 复位。'}}点小地图快速定位。</p>
+            <p><b>镜头</b> {{attacker?'未选牌时拖动画面平移。':'点跟随可锁定自己的角色。'}}{{touch?'双指缩放或拖动。选好牌或法术，按住地图看放大镜，松手落下，拖出地图取消。':'右键或中键拖动平移，滚轮缩放。按 0 看全景，Home 复位。'}}点小地图快速定位。按 G 看最靠近晨晶的攻城单位，外圈亮起的方向有敌军进入 320 范围。双守按 V 找队友，Home 回到自己。</p>
             <p><b>查看属性</b> 选牌或点场上任意单位，再点底部详情{{touch?'':'或按 I'}}。场上数值会随增益、减速和强化更新。</p>
             <template v-if="tactics">
               <p><b>{{map.feature}}</b>

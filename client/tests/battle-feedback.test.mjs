@@ -4,8 +4,29 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFrameGate, frameCaps, renderSize } from '../src/game/quality.ts'
 import {
-  accolade, effectiveDamage, newBattleLog, newSiegeLog, recordHit, recordKill, recordSiege,
+  accolade, effectiveDamage, newBattleLog, newSiegeLog, passRelay, recordHit, recordKill, recordSiege,
 } from '../src/game/battleLog.ts'
+
+test('接力只认不同队友，连杀不续时，过期和跨波后重新起算，不改个人击杀', () => {
+  const log = newBattleLog()
+  passRelay(log, 'a', 0)
+  passRelay(log, 'a', 2100)
+  passRelay(log, '', 2800)
+  assert.equal(log.relay, 1)
+  assert.equal(log.bestRelay, 0)
+  assert.equal(log.relayUntil, 5000)
+  passRelay(log, 'b', 4999)
+  passRelay(log, 'c', 5001)
+  passRelay(log, 'a', 7100)
+  assert.equal(log.bestRelay, 4)
+  assert.equal(log.kills, 0)
+  passRelay(log, 'b', 12100)
+  assert.equal(log.relay, 1)
+  log.relayUntil = 0
+  passRelay(log, 'a', 12101)
+  assert.equal(log.relay, 1)
+  assert.equal(log.bestRelay, 4)
+})
 
 test('三档渲染尺寸和水晶攻防的逻辑宽高比', () => {
   for (const [key, width, height] of [

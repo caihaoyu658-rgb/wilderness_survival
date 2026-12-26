@@ -18,6 +18,9 @@ const title = computed(() => accolade(props.log))
       <div><dt>最高连杀</dt><dd>{{ log.best }}</dd></div>
       <div><dt>{{ cooperative ? '救援' : '击败' }}</dt><dd>{{ cooperative ? log.rescues : log.kills }}</dd></div>
     </dl>
+    <div class="duet" v-if="log.bestRelay >= 2">
+      <AppIcon name="swords" :size="13" /> 小队最佳接力 <b>×{{ log.bestRelay }}</b>
+    </div>
   </section>
 </template>
 
@@ -29,6 +32,8 @@ const title = computed(() => accolade(props.log))
 .summary > div,strong { display:flex; align-items:center; gap:5px; flex-wrap:wrap }
 .summary > div { justify-content:space-between }
 strong { color:#ffda88 }
+.summary .duet { margin-top:6px; padding-top:6px; border-top:1px solid #739cc533; justify-content:center; color:#8ff7db }
+.duet b { color:#ffe493 }
 dl { display:grid; grid-template-columns:repeat(4,1fr); text-align:center; margin:7px 0 0 }
 dl div + div { border-left:1px solid #739cc533 }
 dd { color:#f3f7ff; margin:3px 0 0; font:bold 15px var(--mono) }

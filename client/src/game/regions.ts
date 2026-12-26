@@ -320,6 +320,82 @@ function mosaic(c: Ctx, id: Region) {
 }
 
 // 把静态岸线、地面装饰和桥栏合成一张透明纹理，避免每帧重画几千段边。
+/** 一次烘焙的林下花丛、近岸睡莲和斜向天光。俯视地图里不做伪障碍，路面只落光影。 */
+export function paintWilds(c: Ctx, map: TileMap, size: number, hash: (x:number,y:number)=>number, reef = false) {
+  const {width:w,height:h} = c.canvas
+  const color = reef ? '#9ffef3' : '#fff0ac'
+  const tint = c.createLinearGradient(0,0,w,h)
+  for (const [at,tone] of [[0,'#061d4088'],[.18,'#1039593a'],[.31,color+'18'],[.55,'#05264924'],[.76,'#ffe59726'],[1,'#181b4c88']] as const)
+    tint.addColorStop(at,tone)
+  c.fillStyle=tint
+  c.fillRect(0,0,w,h)
+  for (let i=0; i<9; i++) {
+    const x=(i+.5)*w/9, y=(hash(i,78)%h)
+    const radius=95+hash(i,45)%110
+    const pool=c.createRadialGradient(x,y,0,x,y,radius)
+    const tone=i%3===1?'#073659':color
+    pool.addColorStop(0,tone+'40')
+    pool.addColorStop(1,tone+'00')
+    c.fillStyle=pool
+    c.fillRect(x-radius,y-radius,radius*2,radius*2)
+  }
+  const rect=(x:number,y:number,width:number,height:number,fill:string)=>{
+    c.fillStyle=fill
+    c.fillRect(Math.round(x),Math.round(y),width,height)
+  }
+  map.forEach((row,j)=>row.forEach((tile,i)=>{
+    const seed=hash(i+81,j+37)
+    const x=i*size+5+seed%(size-10), y=j*size+5+(seed>>>9)%(size-10)
+    if (tile===Tile.Water) {
+      const edge=row[i-1]===Tile.Sand || row[i+1]===Tile.Sand
+      if (edge && seed%5===0) {
+        // 垫底倒影比叶片低两像素，右上角留水面缺口。
+        for (let k=0;k<3;k++) {
+          const u=x+(k===1?-8:k===2?8:0), v=y+(k===1?5:k===2?-6:0)
+          rect(u-5,v,11,5,'#10445c99')
+          rect(u-4,v-3,9,6,k%2?'#379b74':'#4cb978')
+          rect(u-6,v-1,3,3,'#409972')
+          rect(u-4,v-3,6,1,'#b8f6a9')
+          rect(u+2,v-2,3,2,'#267d8c')
+        }
+        rect(x-2,y-6,5,4,'#ff98bb')
+        rect(x-1,y-8,2,4,'#fff2e7')
+      } else if (seed%4===0) {
+        rect(x-7,y+2,15,2,'#092f6355')
+        rect(x-3,y-2,11,2,'#70eadd99')
+        glint(c,x+6,y-3,3,'#edfff9')
+      }
+      return
+    }
+    if (tile!==Tile.Grass) return
+    const grove = row[i+1]===Tile.Tree || map[j-1]?.[i]===Tile.Tree
+    if (!grove && seed%7!==0) return
+    const blossom = reef ? '#ff8f83' : ['#ffab9a','#fff4ae','#ffbeca'][(seed>>>7)%3]!
+    for(let k=0;k<(grove?5:3);k++){
+      const u=x+((seed>>>(k*3))&15)-7,v=y+((seed>>>(k*4))&15)-6
+      rect(u-4,v+1,10,3,'#12405248')
+      rect(u-2,v-3,3,6,'#256154')
+      rect(u+1,v-2,4,3,'#39866c')
+      rect(u-4,v-4,3,3,'#9dd679')
+      rect(u+3,v-3,2,2,'#c4e985')
+      if ((seed+k)%3!==0) continue
+      rect(u-3,v-7,6,3,blossom)
+      rect(u-1,v-9,3,7,blossom)
+      rect(u-1,v-7,2,2,'#fffce0')
+    }
+  }))
+  // 边缘稀疏的天光；渐变横跨格子而不是一格一格叠色。
+  for(let i=0;i<6;i++) {
+    const x=hash(i,28)%w
+    const ray=c.createLinearGradient(x,0,x-h*.42,h)
+    ray.addColorStop(0,color+'24')
+    ray.addColorStop(.66,color+'00')
+    c.fillStyle=ray
+    c.beginPath()
+    c.moveTo(x,0); c.lineTo(x+24+i*12,0); c.lineTo(x-h*.42+112,h); c.lineTo(x-h*.42,h); c.fill()
+  }
+}
+
 export function decorateRegion(
   scene: Phaser.Scene, map: TileMap, id: Region, size: number, hash: (x: number,y: number) => number,
 ) {
@@ -350,6 +426,7 @@ export function decorateRegion(
   wash.addColorStop(1,ink+'69')
   c.fillStyle = wash
   c.fillRect(0,0,w,h)
+  if (id === 'reef') paintWilds(c,map,size,hash,true)
   const neighbors = [[0,-1], [1,0], [0,1], [-1,0]]
   map.forEach((row,y) => row.forEach((tile,x) => {
     const u = (x+.5)*size, v = (y+.5)*size, seed = hash(x,y)
@@ -383,6 +460,7 @@ export function decorateRegion(
       c.rotate(i*Math.PI/2)
       c.translate(-size/2,-size/2)
       if (rail) {
+        // 相邻木桥铺上完整栏杆，桥面上方的两侧缀上黄铜灯。
         c.fillStyle = ink
         c.fillRect(0,-2,size,6)
         c.fillStyle = metal
@@ -391,6 +469,7 @@ export function decorateRegion(
         c.fillRect(2,-4,8,10)
         c.fillStyle = rim
         c.fillRect(4,-2,4,5)
+        if (!voids) { aura(c,6,0,18,metal); glint(c,6,0,4,'#fff4ba') }
       } else if (wet && voids) {
         c.fillStyle = ink
         c.fillRect(0,0,size,6)

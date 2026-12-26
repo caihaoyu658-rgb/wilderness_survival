@@ -5,10 +5,24 @@ export function newBattleLog() {
   return {
     dealt: 0, taken: 0, falls: 0, rescues: 0, kills: 0,
     best: 0, streak: 0, streakUntil: 0,
+    relay: 0, bestRelay: 0, relayBy: '', relayUntil: 0,
     recent: [] as { source: string; amount: number; at: number }[],
   }
 }
 export type BattleLog = ReturnType<typeof newBattleLog>
+
+export const relayWindow = 5000
+
+/** 本机收到的不同队员击杀交替接棒，同一人连续清怪不会续时或打断队友。 */
+export function passRelay(log: BattleLog, killer: string, at = Date.now()) {
+  if (!killer) return
+  if (at >= log.relayUntil) log.relay = 1
+  else if (killer === log.relayBy) return
+  else log.relay++
+  log.relayBy = killer
+  log.relayUntil = at + relayWindow
+  if (log.relay > 1) log.bestRelay = Math.max(log.bestRelay, log.relay)
+}
 
 // 服务端的伤害值可超过剩余血量；只计实际扣掉的生命。
 export function effectiveDamage(amount: number, before: number, after: number) {

@@ -8,6 +8,7 @@ import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
 import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
+import { scanFront } from '../compass'
 import type { ArtProgress } from './art'
 import { feedback, playCue, sampleFrame } from '../feedback'
 import { createFrameGate } from '../quality'
@@ -43,6 +44,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   const config=computed(()=>init.value?.config)
   const attacker=computed(()=>!!init.value && init.value.self===init.value.attacker)
   const deck=computed(()=>attacker.value?monsters:buildings)
+  const front=computed(()=>scanFront(state.value?.units ?? [],core,init.value?.self ?? '',monsters))
   const me=computed(()=>state.value?.units.find(u=>u.name===init.value?.self))
   const target=computed(()=>state.value?.units.find(u=>u.id===focus.value))
   const casters=computed(()=>state.value?.units.filter(u=>u.skillMs!==undefined) ?? [])
@@ -271,6 +273,15 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     else camera.zoomBy(action==='in'?1.25:.8)
   }
+  function locateFront(ally=false) {
+    if (!field || !inPlay.value || (ally && attacker.value)) return
+    const target=ally?front.value.ally:front.value.lead
+    if (!target) return
+    beforeCameraChange()
+    const b=field.camera.bounds
+    field.camera.jump((target.x-b.x)/b.w,(target.y-b.y)/b.h)
+    field.spotlight(target.id,ally)
+  }
   function locateSpell() {
     const target=state.value?.orders?.[attacker.value?'defend':'attack']
     if(!field || !target?.ms || !inPlay.value) return
@@ -464,6 +475,8 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     else if (hotkey) toggleCommand(hotkey.id)
     else if (k==='i' && (target.value || selected.value) && !aiming.value) expanded.value=!expanded.value
+    else if (k==='g') locateFront()
+    else if (k==='v') locateFront(true)
     else if (k==='c') cameraAction('core')
     else if (k==='home') cameraAction('reset')
     else if (k==='0') cameraAction('fit')
@@ -587,7 +600,7 @@ export function useSiege(props: {party?:string; role:Role}) {
       if (key) inform('潮印生效 · '+tideCards[key].name)
     }
     if (msg.tides?.surgeMs && !prev?.tides?.surgeMs) playCue('warning')
-    field?.update(msg,pulse)
+    field?.update(msg,pulse,front.value)
     if (order.value?.cooldownMs || (!attacker.value && !me.value?.hp)) aiming.value=''
     if (aiming.value==='meteor' && meteorLate.value) {
       aiming.value=''
@@ -632,6 +645,6 @@ export function useSiege(props: {party?:string; role:Role}) {
   })
   return {canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
-    mini,navigate,wheel,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
+    mini,navigate,wheel,front,locateFront,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}
 }

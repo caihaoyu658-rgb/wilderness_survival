@@ -1,7 +1,8 @@
 import type { CardKind, Point, SiegeCard, SiegeEffect, SiegeInit, SiegeSpell, SiegeState, SiegeUnit } from '../../../../shared/siege'
 import { blocked, buildings, core, distance, extraGuardian, flying, gateIndex, gateRadius, landing, onTerrain, price, region, spellInfo } from './cards'
 import { gateName, lensBox, placementLimit } from './aim'
-import { SWORD_HEROES, SWORD_FEET, SWORD_SIZE, isSwordHero, poseUrl } from '../animeHeroes'
+import { SWORD_FEET, SWORD_SIZE, isSwordHero, poseUrl, type SwordHero } from '../animeHeroes'
+import { miniInvalidation, type scanFront } from '../compass'
 import { SiegeCamera } from './camera'
 import { firingArc, march, towerFocus } from './preview'
 import { paintTerrain } from './terrain'
@@ -45,6 +46,11 @@ export class SiegeField {
   private drawOrder: SiegeUnit[] = []
   private bursts: Burst[] = []
   private ruins:Ruin[]=[]
+  private readonly refreshMini = miniInvalidation()
+  private readonly halos = new Map<string,HTMLCanvasElement>()
+  private readonly poses = new Map<SwordHero,HTMLImageElement | null>()
+  private front?: ReturnType<typeof scanFront>
+  private mark?: {id:string; at:number; ally:boolean}
   private last = 0
   private corePulse?: Pulse & {at:number}
   private state?: SiegeState
@@ -68,7 +74,6 @@ export class SiegeField {
     const isles=this.init.map===1
     const map=this.init.zones ? (isles?'isles':'caldera') : 'map'+this.init.map
     this.art = await loadSiegeArt(map, report)
-    await Promise.all(SWORD_HEROES.map(async role => { this.art[role] = await loadImage(poseUrl(role)) }))
     paintTerrain(this.terrain,this.init,this.art)
     // 小地图的静态图层只缩放一次，逐帧仅更新单位、法术和视口。
     this.overview.width=320
@@ -80,7 +85,19 @@ export class SiegeField {
     overview.fillRect(0,0,320,200)
   }
 
-  update(state: SiegeState, pulse?: Pulse) {
+  // 守卫角色在首份快照才确定，不让无关皮肤拖住双方 ready。解码前/失败时用基础剑盾帧。
+  private preparePose(role:SwordHero) {
+    if (this.poses.has(role)) return
+    this.poses.set(role,null)
+    void loadImage(poseUrl(role)).then(sheet => this.poses.set(role,sheet)).catch(()=>{})
+  }
+
+  spotlight(id:string,ally:boolean) {
+    this.mark={id,ally,at:performance.now()}
+  }
+
+  update(state: SiegeState, pulse?: Pulse, front?: ReturnType<typeof scanFront>) {
+    this.front=front
     const now=performance.now()
     const prev=this.state
     this.state=state
@@ -96,6 +113,7 @@ export class SiegeField {
     const present=new Map<string,SiegeUnit>()
     for (const u of state.units) {
       if (!u.hp) continue
+      if (u.role && isSwordHero(u.role)) this.preparePose(u.role)
       present.set(u.id,u)
       let a=this.actors.get(u.id)
       if (!a) {
@@ -131,13 +149,15 @@ export class SiegeField {
 
   private sprite(kind:string,x:number,y:number,size:number,frame=0,face=1,stretch=1) {
     const c=this.c
+    const sheet=isSwordHero(kind)?this.poses.get(kind):undefined
+    if (isSwordHero(kind) && !sheet) { kind='tank'; frame=frame>=8?1:0 }
     const guardian=extraGuardian(kind,frame)
     c.save()
     // 脚底固定：待机呼吸和塔身压缩不改变实际坐标。
     c.translate(x,y+(1-stretch)*size*.22)
     c.scale(face,stretch)
-    if (isSwordHero(kind)) {
-      const sheet = this.art[kind], s = sheet.naturalHeight
+    if (sheet) {
+      const s = sheet.naturalHeight
       c.drawImage(sheet, frame*s, 0, s, s, -SWORD_SIZE/2, -SWORD_SIZE*SWORD_FEET+4, SWORD_SIZE, SWORD_SIZE)
     } else if (guardian) {
       c.imageSmoothingEnabled=false
@@ -158,11 +178,30 @@ export class SiegeField {
   }
 
   private glow(x:number,y:number,r:number,color:string) {
-    const g=this.c.createRadialGradient(x,y,0,x,y,r)
-    g.addColorStop(0,color)
-    g.addColorStop(1,color.slice(0,7)+'00')
-    this.c.fillStyle=g
-    this.c.fillRect(x-r,y-r,r*2,r*2)
+    if (!(r>0)) return
+    // 缓存颜色而不是世界坐标；镜头缩放、透明度和混合模式仍由主画布处理。
+    let tile=this.halos.get(color)
+    if (!tile && this.halos.size>=32) {
+      // 长局遇到额外色调时直接画渐变，不再反复创建临时画布。
+      const halo=this.c.createRadialGradient(x,y,0,x,y,r)
+      halo.addColorStop(0,color)
+      halo.addColorStop(1,color.slice(0,7)+'00')
+      this.c.fillStyle=halo
+      this.c.fillRect(x-r,y-r,r*2,r*2)
+      return
+    }
+    if (!tile) {
+      tile=document.createElement('canvas')
+      tile.width=tile.height=128
+      const ctx=tile.getContext('2d')!
+      const halo=ctx.createRadialGradient(64,64,0,64,64,64)
+      halo.addColorStop(0,color)
+      halo.addColorStop(1,color.slice(0,7)+'00')
+      ctx.fillStyle=halo
+      ctx.fillRect(0,0,128,128)
+      this.halos.set(color,tile)
+    }
+    this.c.drawImage(tile,x-r,y-r,r*2,r*2)
   }
 
   private label(text:string,x:number,y:number,color:string,size=18) {
@@ -579,6 +618,38 @@ export class SiegeField {
     brackets(c,prev,prev===core?72:Math.max(35,7*this.pixel),'#ffefad',Math.max(3,1.5*this.pixel))
   }
 
+  /** 晨晶外侧的八片琥珀刻度分别对应八个方向。色彩之外，弧长和星钉也提示压力。 */
+  private watchRing(now:number) {
+    const front=this.front
+    if (!front?.count) return
+    const c=this.c
+    const pulse=lightEffects()?0:Math.sin(now/180)
+    const hue=front.urgent?'#ff7055':'#ffc976'
+    c.save()
+    c.translate(core.x,core.y)
+    c.lineCap='round'
+    for (const n of front.sectors) {
+      if (n>0) {
+        const spread=Math.min(.32,.14+n*.05)
+        c.beginPath()
+        c.arc(0,0,92,-spread,spread)
+        c.lineWidth=12
+        c.strokeStyle='#201831bd'
+        c.stroke()
+        c.lineWidth=5
+        c.strokeStyle=hue
+        c.stroke()
+        const x=103+3*pulse
+        c.fillStyle='#fff2bd'
+        c.beginPath()
+        c.moveTo(x-6,0); c.lineTo(x+5,-7); c.lineTo(x+3,0); c.lineTo(x+5,7)
+        c.closePath(); c.fill()
+      }
+      c.rotate(Math.PI/4)
+    }
+    c.restore()
+  }
+
   private crystal(now:number) {
     const c=this.c
     const hit=this.corePulse, sinceHit=hit?Math.max(0,now-hit.at):0
@@ -596,6 +667,7 @@ export class SiegeField {
       this.ellipse(800,500,116+7*pulse,'transparent',hue+'90',2,66)
     }
     this.glow(800,462,104,active && sinceHit<150 && !reduced?tone+'c4':hue+'95')
+    this.watchRing(now)
     this.ellipse(800,500,60,'#00517055',hue,3,29)
     seal(c,core,73+2*pulse,hue,reduced?0:now/7100,Math.max(2.6,this.pixel))
     c.save()
@@ -820,6 +892,7 @@ export class SiegeField {
   drawMini(canvas:HTMLCanvasElement) {
     const s=this.state
     if(!s || !this.art.atlas) return
+    if (!this.refreshMini(s,canvas,this.camera)) return
     const ctx=canvas.getContext('2d',{alpha:false})!
     const cam=this.camera,b=cam.bounds
     const scale=canvas.width/b.w
@@ -852,6 +925,23 @@ export class SiegeField {
         dot(u,42,'#ffb545','#391923')
         dot(u,23,'#b32c25','#fff1ac')
       } else dot(u,24,'#ff664d')
+    }
+    if (this.front?.ally && this.init.self!==this.init.attacker) {
+      const ally=this.front.ally
+      const shade=ally.hp*3<=ally.maxHp?'#ff855b':'#56ffdc'
+      dot(ally,Math.max(42,5/scale),shade,'#18293e')
+      ctx.fillStyle='#12334a'
+      ctx.fillRect(ally.x-3/scale,ally.y-1/scale,6/scale,2/scale)
+      ctx.fillRect(ally.x-1/scale,ally.y-3/scale,2/scale,6/scale)
+    }
+    if (this.front?.lead) {
+      const p=this.front.lead
+      ctx.strokeStyle=this.front.urgent?'#ff977d':'#ffec98'
+      ctx.lineWidth=2/scale
+      ctx.beginPath()
+      ctx.arc(p.x,p.y,Math.max(55,7/scale),0,pi2)
+      ctx.stroke()
+      ctx.lineWidth=8
     }
     dot(core,41,'#36e9ff','#e9ffff')
     if(s.ferry) {
@@ -994,10 +1084,19 @@ export class SiegeField {
       this.unit(u,a,now,selected)
     }
     if(!crystalDrawn) this.crystal(now)
+    if (this.mark) {
+      const p=this.actors.get(this.mark.id)
+      const t=Math.max(0,now-this.mark.at)/1450
+      if (!p || t>=1) this.mark=undefined
+      else {
+        const size=lightEffects()?52:47+24*(1-t)**4
+        brackets(c,p,Math.max(size,18*this.pixel),this.mark.ally?'#87ffeb':'#ffe48b',Math.max(4,2*this.pixel))
+      }
+    }
     if (skill) for (const p of skill.targets) {
       brackets(c,p,p===core?72:Math.max(35,7*this.pixel),skill.color,Math.max(4,1.7*this.pixel))
     }
-    this.bursts=this.bursts.filter(e=>now-e.at<640)
+    if (this.bursts.length) this.bursts=this.bursts.filter(e=>now-e.at<640)
     for(const e of this.bursts) this.effect(e,now)
     if(aiming && cursor) {
       const caption=this.spellPreview(cursor,aiming,s,now)
