@@ -243,6 +243,19 @@ TileMap generateMap(int width, int height, std::string_view seed) {
   Rng rng(seed);
   TileMap map(height, std::vector<Tile>(width, Tile::Grass));
 
+  if (seed == "dragon-caldera") {
+    // 八角黑曜石平台。内场没有障碍，每个冰阵都能步行抵达。
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+      const int a = std::abs(x - width / 2), b = std::abs(y - height / 2);
+      const int radius = std::min(width, height)/2 - 2;
+      const int edge = std::max({a, b, a + b - (radius+1)*3/8});
+      if (edge > radius) map[y][x] = std::max(a,b) == radius+1 && std::min(a,b) == (radius+1)*3/8+1 ? Tile::Rock : Tile::Water;
+      else if (edge == radius || (a*a + b*b >= 47 && a*a + b*b <= 55)) map[y][x] = Tile::Sand;
+      else if (a == b || !a || !b || edge == radius-1 || a*a + b*b <= 9) map[y][x] = Tile::Dirt;
+    }
+    return map;
+  }
+
   if (seed.starts_with("campaign-") && seed.size() > 11 && seed[seed.size() - 2] == '-' &&
       seed.back() >= '1' && seed.back() <= '4') {
     const auto region = seed.substr(9, seed.size() - 11);

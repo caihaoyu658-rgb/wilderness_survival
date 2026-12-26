@@ -20,14 +20,20 @@ constexpr int kNeighbors[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 /** 自爆怪离玩家（身体边缘）不到爆炸半径的这个比例时点燃引信：留出一点余地，玩家反应快还躲得开 */
 constexpr double kFuseTriggerScale = 0.6;
 
+const std::vector<LevelDef>& levelsFor(int bossPartySize) {
+  return bossPartySize > 0 ? bossLevels() : campaignLevels();
+}
+
 }  // namespace
 
-CampaignRoom::CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel, std::string host)
-    : Room("campaign", campaignLevels().front().world, std::move(send)),
+CampaignRoom::CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel, std::string host,
+                           int bossPartySize)
+    : Room(bossPartySize > 0 ? "boss" : "campaign", levelsFor(bossPartySize).front().world, std::move(send)),
       id_(std::move(id)),
       host_(std::move(host)),
       hostDeadline_(now + std::chrono::seconds(12)),
-      startLevel_(std::min(startLevel, campaignLevels().size() - 1)),
+      bossPartySize_(bossPartySize),
+      startLevel_(std::min(startLevel, levelsFor(bossPartySize).size() - 1)),
       startedAt_(now) {
   this->startLevel(startLevel_, now);
 }
@@ -51,7 +57,7 @@ const char* CampaignRoom::phaseName(Phase phase) {
 }
 
 const LevelDef& CampaignRoom::level() const {
-  return campaignLevels()[levelIndex_];
+  return levelsFor(bossPartySize_)[levelIndex_];
 }
 
 int CampaignRoom::tileOf(double v) const {
@@ -89,13 +95,15 @@ void CampaignRoom::tick(double dt, Clock::time_point now) {
       if (p.alive) sources.push_back({tileOf(p.x), tileOf(p.y)});
     }
     flow_.compute(map_, sources);
+    tauntFlows_.clear();
     for (Monster& m : monsters_) {
       if (m.alive) updateMonster(m, dt, now);
     }
     flushSpawns();
     separateMonsters();
   }
-  if (level().feature == LevelFeature::Meteors || level().twist == Twist::Starfall) updateMeteors(now);
+  if (feature == LevelFeature::Meteors || level().twist == Twist::Starfall ||
+      (bossMode() && level().twist == Twist::ClosingRing && bossPhase_ >= 2)) updateMeteors(now);
   if (phase_ != Phase::Failed) {
     updateRespawnTimers(now);
     updateRescues(dt);
@@ -103,6 +111,7 @@ void CampaignRoom::tick(double dt, Clock::time_point now) {
   updatePickups(now);
 
   Room::tick(dt, now);
+  if (bossMode() && phase_ == Phase::Fighting) updateBossPhase(now);
   if (phase_ == Phase::Fighting && trial_.kind != LevelFeature::None) updateTrial(dt, now);
   if (phase_ == Phase::Fighting && feature == LevelFeature::Beacons)
     updateBeacons(static_cast<int>(std::lround(dt * 1000)), now);
@@ -126,6 +135,7 @@ void CampaignRoom::setPhase(Phase phase, Clock::time_point now, int durationMs) 
 }
 
 void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
+  bossPhase_ = 1;
   secondWind_ = true;
   awaitingRevive_ = false;
   levelIndex_ = index;
@@ -170,19 +180,22 @@ void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
   zoneShrinkStart_ = zoneShrinkEnd_ = now;
   nextZoneDamageAt_ = now + std::chrono::milliseconds(rules::kZoneTickMs);
   if (lv.feature == LevelFeature::Barrels) placeBarrels();
-  for (Player& p : players_) {
+  auto resetPlayer = [&](Player& p) {
     p.run.ready = false;
     p.run.loot.clear();
+    p.run.gearLoot.reset();
     applyRun(p);
     p.alive = true;
     p.hp = p.maxHp;
-    p.shieldUntil = p.rageUntil = p.lastAttackAt = {};
+    p.shieldUntil = p.rageUntil = p.hasteUntil = p.lastAttackAt = {};
     p.shot = 0;
     p.moved = false;
     p.rescueMs = 0;
     p.sentRescueTenths = 0;
     if (phase_ != Phase::Failed) std::tie(p.x, p.y) = clearSpot(cx - 2, cx + 2, cy - 2, cy + 2);
-  }
+  };
+  for (auto& p : players_) resetPlayer(p);
+  for (auto& [name, p] : bossReserve_) resetPlayer(p);
   setPhase(Phase::Intro, now, rules::kLevelIntroMs);
   lastCampaignKey_ = campaignKey();
 
@@ -240,6 +253,16 @@ void CampaignRoom::checkOutcome(Clock::time_point now) {
   if (!anyAlive) {
     setPhase(Phase::Failed, now, rules::kLevelFailedMs);
     util::log("[闯关] " + label() + " 全员倒下，即将重新挑战第 " + std::to_string(levelIndex_ + 1) + " 关");
+    return;
+  }
+  // 胜利只在同一轮战斗结束时结算一次。首领与玩家同帧倒下时，仍须有人存活或复活。
+  if (bossMode()) {
+    if (aliveMonsters()) return;
+    setPhase(Phase::Complete, now);
+    finishedAt_ = now;
+    rewardLevelClear();
+    for (auto& p : players_) awardBossGear(p, currentLevel());
+    accounts().flush(now, true);
     return;
   }
   if (crystal_ && crystal_->hp <= 0) {
@@ -305,7 +328,7 @@ void CampaignRoom::broadcastMonsterSpawned(const Monster& m) {
 void CampaignRoom::spawnWave(Clock::time_point now) {
   const LevelDef& lv = level();
   const auto& spawns = lv.waves[std::min(static_cast<size_t>(wave_ - 1), lv.waves.size() - 1)];
-  const int partySize = std::max(1, static_cast<int>(players_.size()));
+  const int partySize = bossMode() ? bossPartySize_ : std::max(1, static_cast<int>(players_.size()));
   waveStartedAt_ = now;
   // 开场时房间里可能还没人（大家正从大厅进来），第一波出现时再按实际人数定水晶的生命值
   if (crystal_ && wave_ == 1) crystal_->hp = crystal_->maxHp = crystalMaxHp();
@@ -317,7 +340,7 @@ void CampaignRoom::spawnWave(Clock::time_point now) {
     zoneShrinkStart_ = now;
     zoneShrinkEnd_ = now + std::chrono::milliseconds(rules::kZoneShrinkMs);
   }
-  if (lv.twist == Twist::ClosingRing) {
+  if (!bossMode() && lv.twist == Twist::ClosingRing) {
     zoneTo_ = 132;
     zoneShrinkStart_ = now;
     zoneShrinkEnd_ = now + std::chrono::milliseconds(lv.surviveMs - 15000);
@@ -333,7 +356,9 @@ void CampaignRoom::spawnWave(Clock::time_point now) {
     return;
   }
 
-  auto candidates = spawnCandidates();
+  auto candidates = lv.feature == LevelFeature::Dragon
+      ? std::vector<std::pair<int, int>>{{world_.width/2, world_.height/2 - 7}}
+      : spawnCandidates();
   if (candidates.empty()) return;
 
   // 花灵领队时，挑一对相邻的合法出生格，保证至少一名同伴就在身边。
@@ -361,8 +386,10 @@ void CampaignRoom::spawnWave(Clock::time_point now) {
       Monster& m = spawnMonster(spawn.type, candidates[next++ % candidates.size()], now);
       if (stats.boss) {
         m.faust = lv.twist == Twist::Eclipse && spawn.type == MonsterType::Lich;
-        const double bossScale = m.faust ? gameConfig().campaign.faustHpPct / 100.0 : 1.0;
-        m.maxHp = m.hp = static_cast<int>(std::lround(stats.maxHp * scale * difficulty() * bossScale));
+        // 独立首领战没有局内强化，多人按每位额外玩家增加 85% 生命，入场顺序不影响难度。
+        const double hpScale = bossMode() ? lv.challenge.hpScale * (1 + 0.85 * (partySize - 1))
+            : scale * difficulty() * (m.faust ? gameConfig().campaign.faustHpPct / 100.0 : 1.0);
+        m.maxHp = m.hp = static_cast<int>(std::lround(stats.maxHp * hpScale));
         broadcastMonsterSpawned(m);
       }
       total++;
@@ -385,7 +412,7 @@ CampaignRoom::Monster& CampaignRoom::spawnMonster(MonsterType type, std::pair<in
   }
   if (!stats.boss) m.maxHp = m.hp = static_cast<int>(std::lround(m.maxHp * difficulty()));
   // 守护关卡的怪物一出现就冲向水晶，坚守关卡的一出现就扑过来，都不游荡
-  if (feature == LevelFeature::Defend || feature == LevelFeature::Survive || feature == LevelFeature::Beacons ||
+  if (bossMode() || feature == LevelFeature::Defend || feature == LevelFeature::Survive || feature == LevelFeature::Beacons ||
       feature == LevelFeature::Pearls || feature == LevelFeature::Escort)
     m.aggro = m.alertSent = true;
   // 首领的生命值由调用方按人数调整后再广播
@@ -434,7 +461,9 @@ bool CampaignRoom::hasPlayer(const std::string& name) const {
 }
 
 void CampaignRoom::onLeaving(const Player& p) {
-  disconnected_[p.name] = p.run;
+  for (auto& m : monsters_) if (m.tauntedBy == p.id) m.tauntedBy.clear();
+  if (bossMode()) bossReserve_[p.name] = p;
+  else disconnected_[{p.name, p.role}] = p.run;
   if (p.name == host_) {
     host_.clear();
     for (const auto& q : players_) if (q.id != p.id) { host_ = q.name; break; }
@@ -448,6 +477,7 @@ int CampaignRoom::clearGold() const {
 }
 
 int CampaignRoom::clearShards() const {
+  if (bossMode()) return 0;
   const auto& c = gameConfig().campaign;
   return c.shards + static_cast<int>(levelIndex_) / c.shardStepLevels;
 }
@@ -469,11 +499,11 @@ auto CampaignRoom::runStats(Role id, const Run& r) -> RunStats {
   // 低伤高速职业的基础普攻只有 1。把整点加伤留到 3、7 级，其他等级只缩短间隔。
   const int bladeDamage = (r.bladeRank() + 1) / 4;
   const int bladeHaste = (r.bladeRank() - bladeDamage) * 2;
-  const int haste = (gear ? gear->haste : 0) + role.campaignHaste + r.windRank() * c.windHaste + bladeHaste;
+  const int haste = r.equipment.haste + (gear ? gear->haste : 0) + role.campaignHaste + r.windRank() * c.windHaste + bladeHaste;
   return {
-    (gear ? gear->hp : 0) + role.maxHp + role.campaignHp + r.armorRank() * c.armorHp + r.windRank() / 3,
-    (gear ? gear->damage : 0) + bladeDamage,
-    std::min(55, (gear ? gear->skillHaste : 0) + r.focusRank() * c.focusHaste),
+    r.equipment.hp + (gear ? gear->hp : 0) + role.maxHp + role.campaignHp + r.armorRank() * c.armorHp + r.windRank() / 3,
+    r.equipment.damage + (gear ? gear->damage : 0) + bladeDamage,
+    std::min(55, r.equipment.skillHaste + (gear ? gear->skillHaste : 0) + r.focusRank() * c.focusHaste),
     std::max(50, role.cooldownMs * (100 - std::min(50, haste)) / 100)
   };
 }
@@ -517,6 +547,7 @@ int CampaignRoom::changeGear(Run& r, const std::string& key) {
 void CampaignRoom::writeRun(json::Writer& w, const Player& p) const {
   const auto& r = p.run;
   w.beginObject().key("name").string(p.name).key("shards").integer(r.shards);
+  if (r.gearLoot) r.gearLoot->write(w.key("gearLoot"));
   w.key("relic").string(r.relic).key("loot").beginArray();
   for (const auto& text : r.loot) w.string(text);
   w.endArray();
@@ -549,6 +580,7 @@ void CampaignRoom::writeRun(json::Writer& w, const Player& p) const {
 
 void CampaignRoom::camp(const std::string& id, const std::string& action, const std::string& key,
                         double epoch, double revision) {
+  if (bossMode()) return;
   Player* p = findPlayer(id);
   if (!p || phase_ != Phase::Cleared || levelIndex_ + 1 >= campaignLevels().size() || epoch != epoch_) return;
   auto& run = p->run;
@@ -605,7 +637,7 @@ void CampaignRoom::afterDamage(Player& p) {
 void CampaignRoom::rewardLevelClear() {
   const RewardsConfig& rw = gameConfig().rewards;
   const int diamonds = clearDiamonds();
-  const std::string reason = "完成第 " + std::to_string(levelIndex_ + 1) + " 关";
+  const std::string reason = bossMode() ? "征服" + level().name : "完成第 " + std::to_string(levelIndex_ + 1) + " 关";
   for (Player& p : players_) {
     p.run.shards += clearShards();
     p.run.ready = false;
@@ -618,11 +650,13 @@ void CampaignRoom::requestRestart(const std::string& playerId, Clock::time_point
   auto* host = findPlayer(playerId);
   if (phase_ != Phase::Complete || !host || host->name != host_) return;
   disconnected_.clear();
+  bossReserve_.clear();
   for (Player& p : players_) {
     p.kills = 0;
     p.run = {};
-    if (p.account) p.run.relic = p.account->equippedRelic;
-    p.run.mainRank = p.run.defenseRank = std::min(gameConfig().campaign.maxRank, static_cast<int>(startLevel_) / 6);
+    loadEquipment(p);
+    if (!bossMode())
+      p.run.mainRank = p.run.defenseRank = std::min(gameConfig().campaign.maxRank, static_cast<int>(startLevel_) / 6);
   }
   startedAt_ = now;
   startLevel(startLevel_, now);
@@ -655,6 +689,10 @@ void CampaignRoom::updateMonster(Monster& m, double dt, Clock::time_point now) {
     w.beginObject().key("type").string("monsterEnraged").key("id").string(m.id).endObject();
     broadcast(w.str());
   }
+  if (m.type == MonsterType::Dragon) {
+    if (trial_.dragon.action == DragonAction::Hunt) chase(m, *target, dt);
+    return;
+  }
   if (st.summonIntervalMs > 0) summonMinions(m, now);
   if (st.explodeFuseMs > 0) {
     updateBomber(m, *target, dist, dt, now);
@@ -666,27 +704,34 @@ void CampaignRoom::updateMonster(Monster& m, double dt, Clock::time_point now) {
     updatePattern(m, *target, dist, dt, now);
     return;
   }
-  if (m.type == MonsterType::Charger) {
+  // 狼王用冲锋惩罚长距离风筝。扑袭单独计时，落地后仍要等普攻冷却。
+  const bool wolf = bossMode() && m.type == MonsterType::WolfKing;
+  const bool pounce = wolf && (m.windup || (dist >= 100 && dist <= 310 &&
+      now - m.lastBurstAt >= scaledCooldown(m, 4800)));
+  if (m.type == MonsterType::Charger || pounce) {
     if (m.windup) {
       updateCharge(m, now, dt);
       return;
     }
+    const double range = wolf ? 330 : st.range;
+    const int warningMs = wolf ? 850 : st.warningMs;
     // 贴脸也要预警。蓄力开始后不再追踪目标，路线截断在第一个障碍物前。
-    if (dist > st.range || !clearPath(map_, m.x, m.y, target->x, target->y, st.bodyRadius, world_.tileSize)) {
+    if (dist > range || !clearPath(map_, m.x, m.y, target->x, target->y, st.bodyRadius, world_.tileSize)) {
       chase(m, *target, dt);
       return;
     }
     if (now - m.lastAttackAt < scaledCooldown(m, st.cooldownMs)) return;
     const double angle = std::atan2(dy, dx), ux = std::cos(angle), uy = std::sin(angle);
     double length = 0;
-    while (length < st.range) {
-      const double step = std::min(st.range, length + 4);
+    while (length < range) {
+      const double step = std::min(range, length + 4);
       if (circleBlocked(map_, m.x + ux * step, m.y + uy * step, st.bodyRadius, world_.tileSize)) break;
       length = step;
     }
-    m.windup = Monster::Windup{now + std::chrono::milliseconds(st.warningMs), angle, length};
+    if (wolf) m.lastBurstAt = now;
+    m.windup = Monster::Windup{now + std::chrono::milliseconds(warningMs), angle, length};
     json::Writer w;
-    writeMonsterWarning(w, m, st.warningMs);
+    writeMonsterWarning(w, m, warningMs);
     broadcast(w.str());
     return;
   }
@@ -733,11 +778,27 @@ void CampaignRoom::updateMonster(Monster& m, double dt, Clock::time_point now) {
       const double angle = offset + 2 * std::numbers::pi * i / st.burstBullets;
       fireBullet(self, m.x, m.y, std::cos(angle), std::sin(angle), st.burstSpeed, st.burstRange, st.burstDamage,
                  st.radius);
+      if (bossMode() && m.faust && trial_.kind == LevelFeature::Mirror) {
+        // 第二层从第一层的空隙穿出，速度更慢，给玩家两次借镜反击的机会。
+        const double echo = angle + std::numbers::pi / st.burstBullets;
+        fireBullet(self, m.x, m.y, std::cos(echo), std::sin(echo), st.burstSpeed * .62, st.burstRange,
+                   st.burstDamage, st.radius);
+      }
     }
   }
 }
 
-auto CampaignRoom::chooseTarget(const Monster& m, Player* nearest, double nearestDist) const -> std::optional<Target> {
+CampaignRoom::Player* CampaignRoom::tauntTarget(Monster& m) {
+  if (m.tauntedBy.empty()) return nullptr;
+  if (m.tauntedUntil > now_) {
+    if (auto* p = findPlayer(m.tauntedBy); p && p->alive) return p;
+  }
+  m.tauntedBy.clear();
+  return nullptr;
+}
+
+auto CampaignRoom::chooseTarget(Monster& m, Player* nearest, double nearestDist) -> std::optional<Target> {
+  if (auto* p = tauntTarget(m)) return Target{p->x, p->y, gameConfig().playerRadius, p};
   const bool distracted = nearest && nearestDist <= rules::kCrystalDistractRange + m.stats->radius;
   if (crystal_ && crystal_->hp > 0 && !distracted) {
     return Target{crystal_->x, crystal_->y, rules::kCrystalRadius, nullptr};
@@ -806,7 +867,8 @@ void CampaignRoom::updateCharge(Monster& m, Clock::time_point now, double dt) {
   if (now < route.firesAt) return;
   const auto& st = *m.stats;
   const double ux = std::cos(route.angle), uy = std::sin(route.angle);
-  double budget = st.chargeSpeed * dt * (now < m.slowUntil ? rules::kSlowFactor : 1);
+  const double speed = m.type == MonsterType::WolfKing ? 610 : st.chargeSpeed;
+  double budget = speed * dt * (now < m.slowUntil ? rules::kSlowFactor : 1);
   // 冲锋按小步检测，调高速度也不会一步跨过玩家。碰到第一个目标就停。
   for (;;) {
     for (auto& p : players_) {
@@ -983,7 +1045,7 @@ void CampaignRoom::chase(Monster& m, const Target& target, double dt) {
   const double dx = target.x - m.x, dy = target.y - m.y;
   const double dist = std::sqrt(dx * dx + dy * dy);
   // 停在刚好够得着的位置，不和目标重叠
-  const double stopAt = st.ranged || m.type == MonsterType::Charger ? 0 : st.radius + target.radius + st.range * 0.5;
+  const double stopAt = m.type == MonsterType::Dragon ? 70 : st.ranged || m.type == MonsterType::Charger ? 0 : st.radius + target.radius + st.range * 0.5;
 
   // 会穿墙的怪物、或者离得近又没有障碍：直接冲过去
   if (st.phasing ||
@@ -992,8 +1054,13 @@ void CampaignRoom::chase(Monster& m, const Target& target, double dt) {
     return;
   }
   // 否则沿距离场走向下一格的中心：追玩家用玩家的距离场，冲向水晶用水晶的
-  const FlowField& flow = target.player ? flow_ : crystalFlow_;
-  if (auto next = flow.next(tileOf(m.x), tileOf(m.y))) {
+  const FlowField* flow = target.player ? &flow_ : &crystalFlow_;
+  if (!m.tauntedBy.empty() && target.player) {
+    auto [entry, created] = tauntFlows_.try_emplace(m.tauntedBy);
+    if (created) entry->second.compute(map_, {{tileOf(target.x), tileOf(target.y)}});
+    flow = &entry->second;
+  }
+  if (auto next = flow->next(tileOf(m.x), tileOf(m.y))) {
     auto [gx, gy] = tileCenter(next->first, next->second);
     stepToward(m, gx, gy, step);
   } else {
@@ -1132,13 +1199,27 @@ std::pair<double, double> CampaignRoom::spotNear(double x, double y, int radiusT
 void CampaignRoom::placeNewPlayer(Player& p, const JoinRequest& /*req*/) {
   p.faction = Faction::Heroes;
   if (host_.empty()) host_ = p.name;
-  if (auto it = disconnected_.find(p.name); it != disconnected_.end()) {
+  if (auto saved = bossReserve_.extract(p.name)) {
+    // 房间已验证同一账号、同一英雄。只替换连接，保留原玩家 ID，飞行中弹药和地雷仍归原主。
+    const auto conn = p.conn;
+    p = std::move(saved.mapped());
+    p.conn = conn;
+    p.rescueMs = p.sentRescueTenths = 0;
+    p.rescuer.clear();
+    const int priorMax = p.maxHp;
+    applyRun(p);
+    if (p.alive && p.maxHp != priorMax)
+      p.hp = std::clamp(static_cast<int>(std::lround(double(p.hp) * p.maxHp / priorMax)), 1, p.maxHp);
+    return;
+  }
+  if (auto it = disconnected_.find({p.name, p.role}); it != disconnected_.end()) {
     p.run = it->second;
     disconnected_.erase(it);
   } else {
     // 直接挑战高关或中途加入时给一套基础装备，重连不会反复领取。
-    if (p.account) p.run.relic = p.account->equippedRelic;
-    p.run.mainRank = p.run.defenseRank = std::min(gameConfig().campaign.maxRank, static_cast<int>(levelIndex_) / 6);
+    loadEquipment(p);
+    if (!bossMode())
+      p.run.mainRank = p.run.defenseRank = std::min(gameConfig().campaign.maxRank, static_cast<int>(levelIndex_) / 6);
   }
   p.run.ready = false;
   ++runVersion_;
@@ -1172,17 +1253,19 @@ std::pair<double, double> CampaignRoom::respawnPoint(const Player& p) {
 }
 
 void CampaignRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_point now) {
+  for (auto& m : monsters_) if (m.tauntedBy == victim.id) m.tauntedBy.clear();
   int delay = rules::campaignRespawnDelayMs(players_.size());
   if (victim.run.feather) {
     victim.run.feather = false;
     ++runVersion_;
     delay = 0;
-  } else if (players_.size() == 1 && secondWind_) {
+  } else if (players_.size() == 1 && bossPartySize_ <= 1 && secondWind_) {
     secondWind_ = false;
     awaitingRevive_ = true;
     delay = 3000;
   }
   victim.downAt = now;
+  victim.killerId = by.id;
   victim.respawnAt = now + std::chrono::milliseconds(delay);
   victim.rescueMs = 0;
   victim.sentRescueTenths = 0;
@@ -1265,14 +1348,15 @@ void CampaignRoom::updateMeteors(Clock::time_point now) {
   // 人越多陨石越密；间隔在平均值上下浮动，节奏不那么死板
   const double scale = 1 + rules::kPartyScaling * (static_cast<double>(players_.size()) - 1);
   std::uniform_real_distribution<double> jitter(0.7, 1.3);
-  nextMeteorAt_ = now + std::chrono::milliseconds(static_cast<long long>(rules::kMeteorIntervalMs / scale * jitter(rng_)));
+  const int cadence = bossMode() ? (bossPhase_ == 2 ? 2800 : 2100) : rules::kMeteorIntervalMs;
+  nextMeteorAt_ = now + std::chrono::milliseconds(static_cast<long long>(cadence / scale * jitter(rng_)));
 
   // 落点在随机一名玩家附近：站着不动会被砸中，看到红圈跑开就躲得掉
   std::uniform_int_distribution<size_t> pick(0, alive.size() - 1);
   const Player* target = alive[pick(rng_)];
   std::uniform_real_distribution<double> unit(0, 1);
   const double angle = unit(rng_) * 2 * std::numbers::pi;
-  const double dist = std::sqrt(unit(rng_)) * rules::kMeteorSpread;
+  const double dist = bossMode() ? 0 : std::sqrt(unit(rng_)) * rules::kMeteorSpread;
   Meteor meteor;
   std::tie(meteor.x, meteor.y) =
       clampToWorld(target->x + std::cos(angle) * dist, target->y + std::sin(angle) * dist, 0);
@@ -1529,6 +1613,7 @@ void CampaignRoom::dropLoot(const Monster& m, Clock::time_point now) {
   }
   int count = 0;
   if (m.stats->boss) {
+    if (bossMode()) return; // 独立首领战只在胜利时发放装备。
     rollRelics(m, now);
     count = rules::kBossHeartDrops;
   } else if (m.type == MonsterType::Bloom) {
@@ -1623,10 +1708,12 @@ void CampaignRoom::writeCampaign(json::Writer& w) const {
   for (const auto& p : players_) writeRun(w, p);
   w.endArray();
   w.key("level").integer(static_cast<long long>(levelIndex_) + 1);
-  w.key("levelCount").integer(static_cast<long long>(campaignLevels().size()));
+  w.key("levelCount").integer(static_cast<long long>(levelsFor(bossPartySize_).size()));
+  if (bossMode()) w.key("bossPhase").integer(bossPhase_);
   w.key("startLevel").integer(static_cast<long long>(startLevel_) + 1);
   w.key("levelName").string(lv.name).key("levelDesc").string(lv.desc);
-  if (const char* feature = featureName(lv.feature)) w.key("feature").string(feature);
+  const auto activeFeature = bossMode() && trial_.kind != LevelFeature::None ? trial_.kind : lv.feature;
+  if (const char* feature = featureName(activeFeature)) w.key("feature").string(feature);
   if (trial_.kind != LevelFeature::None) writeTrial(w, now);
   if (lv.twist == Twist::BloodMoon) w.key("timeSavedMs").integer(timeSavedMs_);
   if (!beacons_.empty()) {
@@ -1673,6 +1760,7 @@ std::vector<std::string> CampaignRoom::playerNames() const {
 
 std::string CampaignRoom::campaignKey() const {
   std::string objective = std::to_string(timeSavedMs_) + "/";
+  if (bossMode()) objective += std::to_string(bossPhase_) + "/";
   if (trial_.kind != LevelFeature::None) objective += std::to_string(trial_.version) + "/";
   for (const auto& b : beacons_) objective += std::to_string(20 * b.heldMs / gameConfig().campaign.beaconHoldMs) + "/";
   return objective + std::to_string(runVersion_) + "/" + std::to_string(levelIndex_) + "/" + std::to_string(wave_) + "/" + phaseName(phase_) + "/" +

@@ -20,6 +20,10 @@ double round3(double v) {
   return std::round(v * 1000) / 1000;
 }
 
+long long msLeft(Clock::time_point until, Clock::time_point now) {
+  return std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(until - now).count());
+}
+
 }  // namespace
 
 const char* teamName(Faction faction) {
@@ -83,8 +87,10 @@ std::string Room::join(ConnId conn, const JoinRequest& req) {
   p.hp = p.maxHp = roleConfig(req.role).maxHp;
   p.account = req.account;
   if (p.account) {
-    p.skills = p.account->loadoutSkills;
-    p.item = p.account->loadoutItem;
+    const auto& build = p.account->buildFor(p.role);
+    p.skills = build.skills;
+    if (!isAdventure()) std::erase(p.skills, SkillType::Taunt);
+    p.item = build.item;
   }
   p.skillReadyAt.assign(p.skills.size(), Clock::time_point{});
   placeNewPlayer(p, req);
@@ -172,7 +178,7 @@ void Room::attack(const std::string& playerId, double dirX, double dirY, std::op
   const Attacker self{p->id, p->faction};
   const double dx = dirX / len, dy = dirY / len;
   const double radius = gameConfig().playerRadius;
-  const bool third = mode_ == "campaign" && ++p->shot % 3 == 0;
+  const bool third = isAdventure() && ++p->shot % 3 == 0;
   const auto* gear = third ? relicByKey(p->run.relic) : nullptr;
   const int damage = role.damage + p->bonusDamage + (gear ? gear->thirdDamage : 0);
   if (role.ranged) {
@@ -276,6 +282,36 @@ std::pair<double, double> Room::actionOrigin(const Player& p, std::optional<doub
   return {p.x, p.y};
 }
 
+void Room::clearEnemyBullets(Faction side, double x, double y, double radius) {
+  std::erase_if(bullets_, [&](const Bullet& b) {
+    if (b.owner.faction == side || std::hypot(b.x - x, b.y - y) > radius) return false;
+    json::Writer removed;
+    removed.beginObject().key("type").string("bulletRemoved").key("id").integer(b.id).endObject();
+    broadcast(removed.str());
+    return true;
+  });
+}
+
+void Room::slowEnemies(Faction side, double x, double y, double radius, int durationMs, Clock::time_point now) {
+  auto slow = [&](const std::string& id) {
+    json::Writer s;
+    s.beginObject().key("type").string("slowed").key("id").string(id).key("ms").integer(durationMs).endObject();
+    broadcast(s.str());
+  };
+  for (const Player& p : players_) {
+    if (p.alive && p.faction != side && std::hypot(p.x - x, p.y - y) <= radius + gameConfig().playerRadius)
+      slow(p.id);
+  }
+  const auto until = now + std::chrono::milliseconds(durationMs);
+  for (auto& m : monsters_) {
+    // 短暂的潮浪减速不能覆盖冰霜新星剩下的更长时间。
+    if (m.alive && m.slowUntil < until && std::hypot(m.x - x, m.y - y) <= radius + m.stats->radius) {
+      m.slowUntil = until;
+      slow(m.id);
+    }
+  }
+}
+
 void Room::useSkill(const std::string& playerId, int slot, double dirX, double dirY, std::optional<double> fromX,
                     std::optional<double> fromY, Clock::time_point now) {
   Player* p = findPlayer(playerId);
@@ -299,7 +335,19 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
   w.key("slot").integer(slot).key("x").number(round1(x)).key("y").number(round1(y));
   w.key("dirX").number(round3(dirX / len)).key("dirY").number(round3(dirY / len));
   w.key("cooldown").integer(cooldown);
-  if (type == SkillType::Shield || type == SkillType::Rage || type == SkillType::Aegis) w.key("ms").integer(sk.durationMs);
+  if (type == SkillType::Shield || type == SkillType::Rage || type == SkillType::Aegis || type == SkillType::Taunt) w.key("ms").integer(sk.durationMs);
+  if (type == SkillType::Taunt) {
+    w.key("targets").beginArray();
+    for (auto& m : monsters_) {
+      if (!m.alive || std::hypot(m.x-x, m.y-y) > sk.radius) continue;
+      m.tauntedBy = p->id;
+      m.tauntedUntil = now + std::chrono::milliseconds(sk.durationMs);
+      // 不向圈外继续传递警报，也不改写已经开始蓄力的攻击方向。
+      m.aggro = m.alertSent = true;
+      w.string(m.id);
+    }
+    w.endArray();
+  }
   if (type == SkillType::Aegis) {
     w.key("allies").beginArray();
     const auto until = now + std::chrono::milliseconds(sk.durationMs);
@@ -314,20 +362,15 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
   broadcast(w.str());
 
   switch (type) {
+    case SkillType::Taunt:
     case SkillType::Count: break;
     case SkillType::Chain:
     case SkillType::Beam:
       strikePath({p->id, p->faction}, x, y, dirX / len, dirY / len,
-                 {sk.range, sk.radius, sk.amount + (mode_ == "campaign" ? sk.campaignBonus : 0), sk.count}, now);
+                 {sk.range, sk.radius, sk.amount + (isAdventure() ? sk.campaignBonus : 0), sk.count}, now);
       break;
     case SkillType::Aegis:
-      std::erase_if(bullets_, [&](const Bullet& b) {
-        if (b.owner.faction == p->faction || std::hypot(b.x - x, b.y - y) > sk.radius) return false;
-        json::Writer removed;
-        removed.beginObject().key("type").string("bulletRemoved").key("id").integer(b.id).endObject();
-        broadcast(removed.str());
-        return true;
-      });
+      clearEnemyBullets(p->faction, x, y, sk.radius);
       break;
     case SkillType::Dash:
       // 移动由客户端计算，冲刺也是：服务端只负责冷却
@@ -360,30 +403,11 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
     case SkillType::Rage:
       p->rageUntil = now + std::chrono::milliseconds(sk.durationMs);
       break;
-    case SkillType::Frost: {
+    case SkillType::Frost:
       // 先给圈里的敌人减速（广播 slowed，客户端把它们染成冰蓝色；被减速的玩家自己的客户端放慢移动），再炸
-      const auto until = now + std::chrono::milliseconds(sk.durationMs);
-      auto slow = [&](const std::string& id) {
-        json::Writer s;
-        s.beginObject().key("type").string("slowed").key("id").string(id).key("ms").integer(sk.durationMs).endObject();
-        broadcast(s.str());
-      };
-      auto inside = [&](double tx, double ty, double r) {
-        const double dx = tx - x, dy = ty - y;
-        return dx * dx + dy * dy <= (sk.radius + r) * (sk.radius + r);
-      };
-      for (Player& q : players_) {
-        if (q.alive && q.faction != p->faction && inside(q.x, q.y, gameConfig().playerRadius)) slow(q.id);
-      }
-      for (Monster& m : monsters_) {
-        if (m.alive && inside(m.x, m.y, m.stats->radius)) {
-          m.slowUntil = until;
-          slow(m.id);
-        }
-      }
+      slowEnemies(p->faction, x, y, sk.radius, sk.durationMs, now);
       explode({p->id, p->faction}, x, y, sk.radius, sk.amount, 0, now);
       break;
-    }
   }
   if (const auto* gear = relicByKey(p->run.relic)) healPlayer(*p, gear->skillHeal);
   afterSkill(*p, now);
@@ -429,7 +453,8 @@ void Room::useItem(const std::string& playerId, double dirX, double dirY, std::o
       revive(*p, p->x, p->y, p->maxHp);
       break;
     case ItemType::Haste:
-      // 移动由客户端计算：客户端收到自己的 itemUsed 后加速，服务端不用做什么
+      // 移动由客户端计算，重连时恢复未用完的疾风药剂时间。
+      p->hasteUntil = now + std::chrono::milliseconds(it.durationMs);
       break;
     case ItemType::Mine:
       placeMine(*p, x, y, now);
@@ -501,12 +526,30 @@ void Room::broadcastMineRemoved(int id) {
   broadcast(w.str());
 }
 
+void Room::loadEquipment(Player& p) {
+  if (!p.account || !isAdventure()) return;
+  p.run.relic = p.account->buildFor(p.role).relic;
+  p.run.equipment = p.account->gearFor(p.role);
+}
+
+void Room::awardBossGear(Player& p, int stage) {
+  if (p.account && !p.run.gearLoot) p.run.gearLoot = accounts().awardGear(*p.account, stage, rng_);
+}
+
+bool Room::rollChance(int percent) {
+  return percent > 0 && std::uniform_int_distribution<int>(1, 100)(rng_) <= percent;
+}
+
 void Room::healOnHit(const Attacker& by) {
   if (by.faction == Faction::Monsters || by.faction == Faction::Nature) return;
   auto* caster = findPlayer(by.id);
-  if (!caster || !caster->alive || caster->role != Role::Druid) return;
+  if (!caster || !caster->alive) return;
   const auto now = Clock::now();
-  if (now < caster->healReadyAt) return;
+  if (caster->hp < caster->maxHp && now >= caster->drainReadyAt && rollChance(caster->run.equipment.drain)) {
+    caster->drainReadyAt = now + std::chrono::seconds(2);
+    healPlayer(*caster, 1);
+  }
+  if (caster->role != Role::Druid || now < caster->healReadyAt) return;
   const auto& stats = roleConfig(caster->role);
   Player* target = nullptr;
   for (auto& ally : players_) {
@@ -543,13 +586,18 @@ void Room::reward(Player& p, long long gold, long long diamonds, const std::stri
 }
 
 void Room::writeLoadout(json::Writer& w, const Player& p) const {
+  const auto now = Clock::now();
   w.beginObject().key("skills").beginArray();
-  for (SkillType s : p.skills) {
-    w.beginObject().key("id").string(skillConfig(s).key).key("cooldown").integer(skillConfig(s).cooldownMs).endObject();
+  for (size_t i = 0; i < p.skills.size(); ++i) {
+    const auto& skill = skillConfig(p.skills[i]);
+    w.beginObject().key("id").string(skill.key).key("cooldown").integer(skill.cooldownMs * (100 - p.skillHaste) / 100);
+    if (p.skillReadyAt[i] > now) w.key("remaining").integer(msLeft(p.skillReadyAt[i], now));
+    w.endObject();
   }
   w.endArray();
   if (p.item && p.account) {
     w.key("item").beginObject().key("id").string(itemConfig(*p.item).key);
+    if (p.itemReadyAt > now) w.key("remaining").integer(msLeft(p.itemReadyAt, now));
     w.key("count").integer(p.account->itemCount(*p.item)).endObject();
   }
   if (p.account) w.key("gold").integer(p.account->gold).key("diamonds").integer(p.account->diamonds);
@@ -724,18 +772,21 @@ void Room::damagePlayer(Player& victim, int amount, const Attacker& by, Clock::t
   if (!active() || !victim.alive || amount <= 0) return;
   // 护盾期间不受伤害，也不被击退
   if (now < victim.shieldUntil) return;
+  const bool guarded = rollChance(victim.run.equipment.guard);
+  if (guarded) --amount;
   victim.hp = std::max(0, victim.hp - amount);
   healOnHit(by);
 
   json::Writer w;
   w.beginObject().key("type").string("damaged").key("id").string(victim.id).key("hp").integer(victim.hp);
+  if (guarded) w.key("guarded").boolean(true);
   w.key("amount").integer(amount).key("by").string(by.id);
   if (kx != 0 || ky != 0) w.key("kx").number(round1(kx)).key("ky").number(round1(ky));
   w.endObject();
   broadcast(w.str());
 
   if (victim.hp > 0) {
-    afterDamage(victim);
+    if (amount) afterDamage(victim);
     return;
   }
   victim.alive = false;
@@ -745,11 +796,15 @@ void Room::damagePlayer(Player& victim, int amount, const Attacker& by, Clock::t
 
 void Room::damageMonster(Monster& victim, int amount, const Attacker& by, double kx, double ky) {
   if (!victim.alive || amount <= 0) return;
+  const auto* player = by.faction == Faction::Heroes ? findPlayer(by.id) : nullptr;
+  const bool crit = player && rollChance(player->run.equipment.crit);
+  if (crit) amount = (amount * (150 + player->run.equipment.critDamage) + 50) / 100;
   victim.hp = std::max(0, victim.hp - amount);
   healOnHit(by);
 
   json::Writer w;
   w.beginObject().key("type").string("damaged").key("id").string(victim.id).key("hp").integer(victim.hp);
+  if (crit) w.key("crit").boolean(true);
   w.key("amount").integer(amount).key("by").string(by.id);
   if (kx != 0 || ky != 0) w.key("kx").number(round1(kx)).key("ky").number(round1(ky));
   w.endObject();
@@ -787,7 +842,7 @@ void Room::revive(Player& p, double x, double y, int hp, const std::string& by) 
   p.y = y;
   p.alive = true;
   p.hp = std::clamp(hp, 1, p.maxHp);
-  if (mode_ == "campaign") p.shieldUntil = Clock::now() + std::chrono::milliseconds(gameConfig().campaign.protectionMs);
+  if (isAdventure()) p.shieldUntil = Clock::now() + std::chrono::milliseconds(gameConfig().campaign.protectionMs);
 
   json::Writer w;
   w.beginObject().key("type").string("playerRespawned").key("id").string(p.id);
@@ -942,9 +997,16 @@ void Room::writePlayer(json::Writer& w, const Player& p) const {
   w.key("x").number(p.x).key("y").number(p.y);
   if (p.faction == Faction::Red || p.faction == Faction::Blue || p.faction == Faction::Gold) w.key("team").string(teamName(p.faction));
   w.key("role").string(roleConfig(p.role).key);
-  if (mode_ == "campaign") w.key("attackMs").integer(p.attackMs);
+  if (isAdventure()) w.key("attackMs").integer(p.attackMs);
   w.key("hp").integer(p.hp).key("maxHp").integer(p.maxHp);
   w.key("alive").boolean(p.alive).key("kills").integer(p.kills);
+  if (mode_ == "boss") {
+    const auto now = Clock::now();
+    if (!p.alive) w.key("respawnMs").integer(msLeft(p.respawnAt, now)).key("killerId").string(p.killerId);
+    if (p.shieldUntil > now) w.key("shieldMs").integer(msLeft(p.shieldUntil, now));
+    if (p.rageUntil > now) w.key("rageMs").integer(msLeft(p.rageUntil, now));
+    if (p.hasteUntil > now) w.key("hasteMs").integer(msLeft(p.hasteUntil, now));
+  }
   w.endObject();
 }
 
@@ -980,7 +1042,10 @@ void Room::writeMonster(json::Writer& w, const Monster& m) const {
   w.key("x").number(round1(m.x)).key("y").number(round1(m.y));
   w.key("hp").integer(m.hp).key("maxHp").integer(m.maxHp);
   w.key("radius").number(m.stats->radius).key("boss").boolean(m.stats->boss);
-  if (mode_ == "campaign") w.key("aggro").boolean(m.aggro);
+  if (isAdventure()) w.key("aggro").boolean(m.aggro);
+  const auto now = Clock::now();
+  if (!m.tauntedBy.empty() && m.tauntedUntil > now)
+    w.key("tauntedBy").string(m.tauntedBy).key("tauntMs").integer(msLeft(m.tauntedUntil,now));
   if (m.elite) w.key("elite").boolean(true);
   w.endObject();
 }

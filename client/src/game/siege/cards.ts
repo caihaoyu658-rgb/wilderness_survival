@@ -1,5 +1,7 @@
 import type { CardKind, Point, SiegeCard, SiegeConfig, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
+import { isSwordHero } from '../animeHeroes'
 import { renderHero } from '../heroes'
+import { isRole } from '../roles'
 
 export const monsters: CardKind[] = ['imp','wolf','moth','ram','brute','witch','drake','wisp']
 export const buildings: CardKind[] = ['bolt','frost','flare','wall','spring','bloom']
@@ -45,7 +47,7 @@ const heroes = ['tank','shooter','assassin','mage','druid','sniper','berserker',
 // 新英雄尚未收录到攻防图集，直接复用闯关中的待机和出手帧。
 const extraFrames = new Map<string, HTMLCanvasElement>()
 export function extraGuardian(kind: string, frame = 0) {
-  if (kind !== 'fox' && kind !== 'smith' && kind !== 'sol') return
+  if (heroes.includes(kind) || !isRole(kind) || isSwordHero(kind)) return
   const key = kind + frame
   if (!extraFrames.has(key)) extraFrames.set(key, renderHero(kind, frame ? 9 : 0))
   return extraFrames.get(key)

@@ -1,6 +1,7 @@
 #include "game_server.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "levels.hpp"
 #include "rules.hpp"
@@ -195,7 +196,7 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     authResult(session.account ? std::nullopt : std::optional<std::string>("登录已失效，请重新登录"), token);
     return true;
   }
-  if (type != "buy" && type != "equipRelic" && type != "setLoadout") return false;
+  if (type != "buy" && type != "equipRelic" && type != "setLoadout" && type != "equipGear" && type != "salvageGear") return false;
 
   auto shopResult = [&](const std::optional<std::string>& error) {
     json::Writer w;
@@ -209,8 +210,16 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     return true;
   }
   std::optional<std::string> error;
-  if (type == "equipRelic") {
-    error = accounts().equipRelic(*session.account, str(msg.get("id")));
+  auto role = roleByKey(str(msg.get("role")));
+  if ((msg.get("role") || type == "equipGear") && (!role || !session.account->ownsRole(*role))) {
+    error = "请选择已拥有的英雄";
+  } else if (type == "equipGear" || type == "salvageGear") {
+    const double uid = msg.get("uid") ? msg.get("uid")->number().value_or(-1) : -1;
+    if (uid < 0 || uid > 1000000000 || uid != std::floor(uid)) error = "装备编号无效";
+    else if (type == "salvageGear") error = accounts().salvageGear(*session.account, static_cast<int>(uid));
+    else error = accounts().equipGear(*session.account, *role, str(msg.get("slot")), static_cast<int>(uid));
+  } else if (type == "equipRelic") {
+    error = accounts().equipRelic(*session.account, str(msg.get("id")), role);
   } else if (type == "buy") {
     const auto count = msg.get("count") ? msg.get("count")->number() : std::nullopt;
     error = accounts().buy(*session.account, str(msg.get("kind")), str(msg.get("id")), static_cast<int>(count.value_or(1)));
@@ -219,7 +228,7 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     if (const auto* list = msg.get("skills") ? msg.get("skills")->array() : nullptr) {
       for (const json::Value& v : *list) skills.push_back(v.string() ? *v.string() : std::string());
     }
-    error = accounts().setLoadout(*session.account, skills, str(msg.get("item")));
+    error = accounts().setLoadout(*session.account, skills, str(msg.get("item")), role);
   }
   // 花了钱的操作马上存盘，免得刚买完服务端就被关掉
   accounts().flush(Clock::now(), true);
@@ -249,7 +258,7 @@ std::optional<std::string> GameServer::readProfile(const Session& session, const
 
 void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg) {
   const std::string mode = str(msg.get("mode"));
-  if (mode != "team" && mode != "campaign" && mode != "arena" && mode != "siege") {
+  if (mode != "team" && mode != "campaign" && mode != "boss" && mode != "arena" && mode != "siege") {
     sendJoinFailed(id, "未知的游戏模式");
     return;
   }
@@ -293,7 +302,7 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
   } else {
     // 不指定房间就新建一个、直接开始；指定了就检查它还能不能加入
     std::string partyId = str(msg.get("party"));
-    if (partyId.empty()) {
+    if (partyId.empty() && mode == "campaign") {
       Party& party = createParty(req.name + "的房间");
       party.game = std::make_unique<CampaignRoom>(party.id, send_, Clock::now());
       party.lastOccupied = Clock::now();
@@ -307,6 +316,12 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
       if (!party->game) {
         sendJoinFailed(id, "这个房间还没开始，请在大厅里加入房间，等房主开始游戏");
         return;
+      }
+      if (party->boss != (mode == "boss")) return sendJoinFailed(id, "房间模式不匹配");
+      if (party->boss) {
+        auto member = party->bossRoster.find(req.name);
+        if (member == party->bossRoster.end() || req.role != member->second)
+          return sendJoinFailed(id, "首领战已开始，仅限原队员使用出战英雄重连");
       }
       if (party->game->complete()) {
         sendJoinFailed(id, "这个房间已经通关了，请新建一个房间");
@@ -372,6 +387,13 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       sendRoomError(id, *error);
       return;
     }
+    const auto* bossLevel = msg.get("bossLevel");
+    if (bossLevel) {
+      const auto stage = bossLevel->number().value_or(0);
+      if (msg.get("siegeSize") || msg.get("arenaSize") || stage < 1 ||
+          stage > bossLevels().size() || stage != std::floor(stage))
+        return sendRoomError(id, "请选择有效的首领关卡");
+    }
     const auto* size = msg.get("siegeSize");
     if (size && size->number() != 2 && size->number() != 3) return sendRoomError(id, "请选择 1 守 1 攻或 2 守 1 攻");
     const size_t siegeSize = size ? static_cast<size_t>(*size->number()) : 0;
@@ -385,7 +407,10 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     leaveWaitingRoom(id, session);
     std::string name = sanitizeText(str(msg.get("roomName")), rules::kRoomNameMaxChars);
     Party& party = createParty(name.empty() ? req.name + "的房间" : name);
-    if (siegeSize) {
+    if (bossLevel) {
+      party.boss = true;
+      party.startLevel = static_cast<size_t>(*bossLevel->number()) - 1;
+    } else if (siegeSize) {
       party.siegeSize = siegeSize;
       party.bots = bots;
       if (const auto* map = msg.get("siegeMap")) party.startLevel = map->number() == 2 ? 1 : 0;
@@ -411,7 +436,8 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       return;
     }
     if (party->id == session.waitingRoom) return;
-    if (party->arena || party->siege || ((party->arenaSize || party->siegeSize) && std::any_of(party->waiting.begin(), party->waiting.end(),
+    if (party->arena || party->siege || (party->boss && party->started()) ||
+        ((party->arenaSize || party->siegeSize || party->boss) && std::any_of(party->waiting.begin(), party->waiting.end(),
         [&](const Member& m) { return m.profile.name == req.name; }))) {
       sendRoomError(id, "对局已开始或账号已在房间中");
       return;
@@ -477,7 +503,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     const json::Value* level = msg.get("level");
     auto n = level ? level->number() : std::nullopt;
     if (!n) return;
-    const auto count = party->siegeSize ? 2.0 : static_cast<double>(campaignLevels().size());
+    const auto count = party->siegeSize ? 2.0 : static_cast<double>(party->boss ? bossLevels().size() : campaignLevels().size());
     party->startLevel = static_cast<size_t>(std::clamp(*n, 1.0, count) - 1);
     sendRoomState(*party);
   } else if (type == "kickMember" && isHost) {
@@ -524,7 +550,11 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       }
       party->arena = std::make_unique<ArenaRoom>(send_, std::move(roster), now);
     } else {
-      party->game = std::make_unique<CampaignRoom>(party->id, send_, now, party->startLevel, party->waiting.front().profile.name);
+      if (party->boss) {
+        for (const auto& m : party->waiting) party->bossRoster.emplace(m.profile.name, m.profile.role);
+      }
+      party->game = std::make_unique<CampaignRoom>(party->id, send_, now, party->startLevel,
+          party->waiting.front().profile.name, static_cast<int>(party->bossRoster.size()));
     }
     party->lastOccupied = now;
     // 大家收到后跳到游戏页面、用新连接加入，大厅的连接随之断开
@@ -558,7 +588,7 @@ void GameServer::leaveWaitingRoom(ConnId id, Session& session) {
 }
 
 void GameServer::sendRoomState(const Party& party) {
-  const auto& levels = campaignLevels();
+  const auto& levels = party.boss ? bossLevels() : campaignLevels();
   const auto bots = party.botProfiles();
   const auto& attacker = party.bots.attack ? bots.front().name : party.attacker;
   for (const Member& self : party.waiting) {
@@ -568,6 +598,7 @@ void GameServer::sendRoomState(const Party& party) {
     w.key("selfId").string(memberId(self.conn)).key("hostId").string(memberId(party.waiting.front().conn));
     w.key("startLevel").integer(static_cast<long long>(party.startLevel) + 1);
     w.key("maxPlayers").integer(party.capacity()).key("arena").boolean(party.arenaSize != 0);
+    if (party.boss) w.key("boss").boolean(true);
     if (party.siegeSize) w.key("siege").boolean(true).key("attacker").string(attacker);
     w.key("members").beginArray();
     auto writeMember = [&](const std::string& id, const JoinRequest& profile) {
@@ -646,7 +677,7 @@ std::string GameServer::lobbyMessage() const {
   w.endObject().endObject();
   w.key("rooms").beginArray();
   for (const auto& party : parties_) {
-    if (party->arena || party->siege || (!party->game && party->waiting.empty())) continue;
+    if (party->arena || party->siege || (party->boss && party->started()) || (!party->game && party->waiting.empty())) continue;
     const auto bots = party->botProfiles();
     std::vector<std::string> members;
     if (party->game) {
@@ -663,7 +694,9 @@ std::string GameServer::lobbyMessage() const {
     w.endArray();
     w.key("status").string(status);
     w.key("level").integer(party->game ? party->game->currentLevel() : static_cast<long long>(party->startLevel) + 1);
-    w.key("levelCount").integer(party->siegeSize ? 2 : static_cast<long long>(campaignLevels().size()));
+    const auto levels = party->boss ? bossLevels().size() : campaignLevels().size();
+    w.key("levelCount").integer(party->siegeSize ? 2 : static_cast<long long>(levels));
+    if (party->boss) w.key("boss").boolean(true);
     if (party->siegeSize) {
       w.key("siege").boolean(true).key("attacker").string(party->bots.attack ? bots.front().name : party->attacker);
       w.key("botCount").integer(static_cast<long long>(bots.size()));

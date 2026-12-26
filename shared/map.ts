@@ -271,6 +271,19 @@ export function generateMap(width: number, height: number, seed: string): TileMa
     })
   }
 
+  if (seed === 'dragon-caldera') {
+    const radius = Math.floor(Math.min(width,height)/2) - 2
+    const corner = Math.floor((radius+1)*3/8)
+    return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => {
+      const a = Math.abs(x - Math.floor(width/2)), b = Math.abs(y - Math.floor(height/2))
+      const edge = Math.max(a, b, a + b - corner)
+      if (edge > radius) return Math.max(a,b) === radius+1 && Math.min(a,b) === corner+1 ? Tile.Rock : Tile.Water
+      if (edge === radius || (a*a + b*b >= 47 && a*a + b*b <= 55)) return Tile.Sand
+      if (a === b || !a || !b || edge === radius-1 || a*a + b*b <= 9) return Tile.Dirt
+      return Tile.Grass
+    }))
+  }
+
   if (seed === 'arena-tides' || seed === 'campaign-brook') {
     return Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x): Tile => {
       const a = Math.abs(x - Math.floor(width / 2)), b = Math.abs(y - Math.floor(height / 2))

@@ -8,14 +8,17 @@
 namespace game {
 
 /** 职业：顺序与 config.cpp 的 kRoleKeys 一致，是否需要购买由 special 决定 */
-enum class Role { Tank, Shooter, Assassin, Mage, Sniper, Berserker, Paladin, Lancer, Gunner, Druid, Fox, Smith, Sol, Count };
+enum class Role {
+  Tank, Shooter, Assassin, Mage, Sniper, Berserker, Paladin, Lancer, Gunner, Druid, Fox, Smith, Sol,
+  Ember, Tide, Kestrel, Count
+};
 /** 技能：在商店买下后放进出战栏（最多两个），战斗中按 Q / E 释放 */
-enum class SkillType { Dash, Heal, Shockwave, Shield, Frost, Rage, Star, Nova, Vortex, Chain, Beam, Aegis, Count };
+enum class SkillType { Dash, Heal, Shockwave, Shield, Frost, Rage, Star, Nova, Vortex, Chain, Beam, Aegis, Taunt, Count };
 /** 道具：在商店买的消耗品，出战栏只能带一种，战斗中按 F 使用，用一次少一个 */
 enum class ItemType { Potion, Bomb, Revive, Haste, Mine };
 enum class MonsterType {
   Slime, Wolf, Archer, Golem, Bat, Bomber, WolfKing, Lich, Ghost, Charger, Bloom, Splitter, Prism,
-  Moth, Bell, Astrarch, Count
+  Moth, Bell, Astrarch, Dragon, Count
 };
 
 namespace rules {

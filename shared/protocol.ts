@@ -4,7 +4,7 @@
  */
 
 /** 游戏模式：团队对战只有一个房间；闯关模式可以开很多个房间，由房主在大厅创建 */
-export type GameMode = 'team' | 'campaign' | 'arena' | 'siege'
+export type GameMode = 'team' | 'campaign' | 'boss' | 'arena' | 'siege'
 
 export type Team = 'red' | 'blue' | 'gold'
 /** 加入时选择的队伍，auto 表示由服务端分到人少的一队 */
@@ -15,16 +15,34 @@ export type TeamChoice = 'red' | 'blue' | 'auto'
  * 数值见 rules.ts 的 ROLE_STATS
  */
 export type Role = 'tank' | 'shooter' | 'assassin' | 'mage' | 'sniper' | 'berserker' | 'paladin' | 'lancer' | 'gunner' | 'druid' | 'fox' | 'smith' | 'sol'
+  | 'ember' | 'tide' | 'kestrel'
 
 /** 技能解锁后放进出战栏（最多两个），战斗中按 Q / E 释放 */
-export type SkillId = 'dash' | 'heal' | 'shockwave' | 'shield' | 'frost' | 'rage' | 'star' | 'nova' | 'vortex' | 'chain' | 'beam' | 'aegis'
+export type SkillId = 'dash' | 'heal' | 'shockwave' | 'shield' | 'frost' | 'rage' | 'star' | 'nova' | 'vortex' | 'chain' | 'beam' | 'aegis' | 'taunt'
 /** 道具：生命药水、炸弹、复活十字、疾风药剂、地雷。消耗品，出战栏只能带一种，战斗中按 F 使用 */
 export type ItemId = 'potion' | 'bomb' | 'revive' | 'haste' | 'mine'
 /** 商店里的三类商品 */
 export type ShopKind = 'role' | 'skill' | 'item' | 'relic'
 
+export type GearSlot = 'helmet' | 'chest' | 'weapon' | 'pants' | 'boots'
+export type GearStat = 'hp' | 'damage' | 'haste' | 'skillHaste' | 'crit' | 'critDamage' | 'guard' | 'drain'
+export interface GearItem {
+  uid: number
+  id: string
+  affixes: { stat: GearStat; value: number }[]
+}
+export interface RoleBuild {
+  slots: Partial<Record<GearSlot, number>>
+  skills: SkillId[]
+  item?: ItemId
+  relic: string
+}
+
 /** 账号的货币、背包和出战栏（登录后服务端推送，购买、换装后更新） */
 export interface AccountState {
+  gear: GearItem[]
+  /** 没有单独保存过的英雄沿用旧账号的默认出战栏。 */
+  builds: Partial<Record<Role, RoleBuild>>
   relics: string[]
   equippedRelic: string
   username: string
@@ -40,13 +58,13 @@ export interface AccountState {
 
 /** 进入游戏时自己的出战栏和货币（welcome 里），冷却时间以毫秒计 */
 export interface LoadoutState {
-  skills: { id: SkillId; cooldown: number }[]
-  item?: { id: ItemId; count: number }
+  skills: { id: SkillId; cooldown: number; remaining?: number }[]
+  item?: { id: ItemId; count: number; remaining?: number }
   gold?: number
   diamonds?: number
 }
 
-export type MonsterType = 'slime' | 'wolf' | 'archer' | 'golem' | 'bat' | 'bomber' | 'wolfking' | 'lich' | 'ghost' | 'charger' | 'bloom' | 'splitter' | 'prism' | 'moth' | 'bell' | 'astrarch'
+export type MonsterType = 'slime' | 'wolf' | 'archer' | 'golem' | 'bat' | 'bomber' | 'wolfking' | 'lich' | 'ghost' | 'charger' | 'bloom' | 'splitter' | 'prism' | 'moth' | 'bell' | 'astrarch' | 'dragon'
 
 
 export interface ArenaState {
@@ -75,6 +93,7 @@ export type RoomStatus = 'waiting' | 'playing' | 'complete'
 
 /** 大厅中显示的闯关房间 */
 export interface RoomInfo {
+  boss?: boolean
   siege?: boolean
   attacker?: string
   botCount?: number
@@ -108,10 +127,22 @@ export type LevelFeature = 'fog' | 'meteors' | 'defend' | 'shrink' | 'survive' |
   | TrialKind | 'finale'
 
 export type TrialKind = 'pearls' | 'tide' | 'escort' | 'whirlpool' | 'tiles' | 'mirror' | 'shade' | 'bounty'
-  | 'buds' | 'chain' | 'turrets' | 'beam'
+  | 'buds' | 'chain' | 'turrets' | 'beam' | 'dragon'
+
+/** 龙巢的预警和判定采用相同的服务器坐标。angle 是扇形半角（弧度）。 */
+export interface DragonCast {
+  id: string
+  action: 'hunt' | 'breath' | 'blaze' | 'tail' | 'sweep' | 'aim' | 'dive' | 'flight' | 'stunned' | 'nova' | 'eruption'
+  from: { x: number; y: number }
+  to: { x: number; y: number }
+  radius: number
+  inner: number
+  angle: number
+}
 
 export interface TrialState {
   kind: TrialKind
+  dragon?: DragonCast
   cycle: number
   progress: number
   /** 本轮周期与剩余时间（毫秒）。非周期机关的 period 为 0。 */
@@ -133,6 +164,7 @@ export interface LevelBrief {
 
 /** 自己所在的、等待开始的房间。成员第一个是房主 */
 export interface WaitingRoom {
+  boss?: boolean
   siege?: boolean
   attacker?: string
   arena: boolean
@@ -159,6 +191,12 @@ export interface WorldConfig {
 
 export interface PlayerState {
   attackMs?: number
+  /** 首领战中恢复重连玩家的倒地倒计时和效果，时长均为剩余毫秒。 */
+  respawnMs?: number
+  killerId?: string
+  shieldMs?: number
+  rageMs?: number
+  hasteMs?: number
   id: string
   name: string
   x: number
@@ -197,6 +235,8 @@ export interface MonsterState {
   boss: boolean
   /** 已经发现玩家、正在追击；false 表示还在原地游荡（闯关模式才有） */
   aggro?: boolean
+  tauntedBy?: string
+  tauntMs?: number
   /** 精英怪（精英关卡），名字前面带"精英" */
   elite?: boolean
 }
@@ -266,6 +306,7 @@ export interface CampStats {
   bloomHeal?: number
 }
 export interface RunState extends CampStats {
+  gearLoot?: GearItem
   relic: string
   loot: string[]
   name: string
@@ -288,6 +329,7 @@ export interface RunState extends CampStats {
 }
 
 export interface CampaignState {
+  bossPhase?: number
   trial?: TrialState
   beacons?: { x: number; y: number; radius: number; progress: number }[]
   timeSavedMs?: number
@@ -327,7 +369,9 @@ export interface CampaignState {
 
 /** 客户端 → 服务端 */
 export type ClientMessage =
-  | { type: 'equipRelic'; id: string }
+  | { type: 'equipRelic'; role: Role; id: string }
+  | { type: 'equipGear'; role: Role; slot: GearSlot; uid: number }
+  | { type: 'salvageGear'; uid: number }
   // ---------- 账号（还没进入游戏时）：注册、登录的回复是 authResult，成功后再推送 account
   | { type: 'register'; username: string; password: string }
   | { type: 'login'; username: string; password: string }
@@ -336,7 +380,7 @@ export type ClientMessage =
   /** 在商店购买，count 只对道具有效（一次买几个）。回复 shopResult，成功后推送 account */
   | { type: 'buy'; kind: ShopKind; id: string; count?: number }
   /** 设置出战栏：最多两个技能、一种道具（都要已经拥有） */
-  | { type: 'setLoadout'; skills: SkillId[]; item?: ItemId }
+  | { type: 'setLoadout'; role: Role; skills: SkillId[]; item?: ItemId }
   /**
    * 进入游戏（名字取自账号）。team 只用于团队对战；party 用于竞技场或闯关模式：要进入的房间 id（房间要已经开始），
    * 不填表示新建一个房间并直接开始
@@ -348,6 +392,7 @@ export type ClientMessage =
       type: 'createRoom'
       role: Role
       roomName?: string
+      bossLevel?: number
       arenaSize?: 2 | 3
       siegeSize?: 2 | 3
       siegeMap?: 1 | 2
@@ -433,7 +478,7 @@ export type ServerMessage =
    * 玩家或怪物受到伤害，hp 为剩余生命值，by 为攻击者 id。
    * (kx, ky) 为击退位移：怪物由服务端推开；玩家由被打中的那个客户端自己推开
    */
-  | { type: 'damaged'; id: string; hp: number; amount: number; by: string; kx?: number; ky?: number }
+  | { type: 'damaged'; crit?: boolean; guarded?: boolean; id: string; hp: number; amount: number; by: string; kx?: number; ky?: number }
   /**
    * 以 (x, y) 为中心、半径 radius 的爆炸（法师的法球、爆炸蘑菇自爆、陨石），id 为攻击者（陨石是 METEOR_ID），
    * hits 为被炸到的玩家 / 怪物 id（之后会各收到一条 damaged）
@@ -461,8 +506,8 @@ export type ServerMessage =
   /** 首领生命值过半，进入狂暴：移动更快、出手更频繁 */
   | { type: 'monsterEnraged'; id: string }
   | { type: 'pickupSpawned'; pickup: PickupState }
-  /** 有人释放了技能：(x, y) 是出手位置，(dirX, dirY) 是方向，cooldown 是冷却，ms 是持续时间（护盾、狂热） */
-  | { type: 'skillUsed'; id: string; skill: SkillId; slot: number; x: number; y: number; dirX: number; dirY: number; cooldown: number; ms?: number; allies?: string[] }
+  /** 有人释放了技能：(x, y) 是出手位置，(dirX, dirY) 是方向，cooldown 是冷却，ms 是持续时间，targets 是群体嘲讽命中的怪物编号 */
+  | { type: 'skillUsed'; id: string; skill: SkillId; slot: number; x: number; y: number; dirX: number; dirY: number; cooldown: number; ms?: number; allies?: string[]; targets?: string[] }
   /** 连锁雷击和日蚀射线共用的命中轨迹，职业被动触发时也会广播 */
   | { type: 'strikePath'; id: string; skill: 'chain' | 'beam'; path: { x: number; y: number }[]; radius: number }
   /** 被冰霜新星减速 ms 毫秒（玩家或怪物）；被减速的玩家自己的客户端放慢移动 */

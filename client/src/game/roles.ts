@@ -9,6 +9,7 @@ export interface RoleInfo {
   desc: string
   /** AppIcon 的图标名 */
   icon: 'shield' | 'target' | 'dagger' | 'wand' | 'scope' | 'axe' | 'hammer' | 'spear' | 'cannon' | 'heart' | 'feather' | 'thunder' | 'solar'
+    | 'flame' | 'waves' | 'wind'
   /** 特殊角色：要在商店买下才能选 */
   special: boolean
   /** 职业主色：徽章、挥砍特效、选中边框 */
@@ -31,6 +32,9 @@ export const ROLES: RoleInfo[] = [
   role('shooter', 'target', 0xeaa944),
   role('assassin', 'dagger', 0xb987ea),
   role('mage', 'wand', 0x5cc8f0),
+  role('ember', 'flame', 0xff7982),
+  role('tide', 'waves', 0x8ac9ff),
+  role('kestrel', 'wind', 0x71f0bd),
   role('druid', 'heart', 0x6debc3),
   role('fox', 'feather', 0xff86a7),
   role('smith', 'thunder', 0x68e4ff),

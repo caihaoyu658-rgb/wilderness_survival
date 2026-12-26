@@ -18,14 +18,44 @@ bool inside(const auto& unit, const auto& point) {
 }
 }  // namespace
 
+void CampaignRoom::updateBossPhase(Clock::time_point now) {
+  // 本场只生成一个首领。血线切换机关，不重置仇恨、已预警的攻击、弹幕或玩家冷却。
+  for (auto& m : monsters_) {
+    if (!m.alive || !m.stats->boss) continue;
+    const int next = m.hp * 3 <= m.maxHp ? 3 : m.hp * 3 <= m.maxHp * 2 ? 2 : 1;
+    if (next <= bossPhase_) return;
+    bossPhase_ = next;
+    beginTrial(now);
+    // 金冠开场就有猎物。召唤仍受存活数量上限限制。
+    if (trial_.kind == F::Bounty) m.lastSummonAt = now - Ms(m.stats->summonIntervalMs);
+    return;
+  }
+  trial_ = {};
+}
+
 void CampaignRoom::beginTrial(Clock::time_point now) {
   auto kind = level().feature;
+  if (bossMode()) {
+    if (bossPhase_ == 2) kind = level().challenge.middle;
+    if (bossPhase_ == 3) kind = level().challenge.finale;
+    if (level().twist == Twist::ClosingRing) {
+      zoneFrom_ = zoneRadius(now);
+      zoneTo_ = 320 - (bossPhase_ - 1) * 74;
+      zoneShrinkStart_ = now;
+      zoneShrinkEnd_ = now + Ms(10000);
+      nextMeteorAt_ = now + Ms(1500);
+    }
+  }
   if (kind == F::Finale) kind = wave_ == 1 ? F::Bounty : wave_ == 2 ? F::Mirror : F::Beam;
   auto& t = trial_;
   t = {};
   const auto [x, y] = tileCenter(world_.width / 2, world_.height / 2);
   const double d = world_.tileSize;
   switch (kind) {
+    case F::Dragon:
+      t.dragon.id = monsters_.front().id;
+      t.period = bossPhase_ == 1 ? 850 : 300;
+      break;
     case F::Pearls:
       t.points = {{x,y,64}, {x-10*d,y,42}, {x,y-10*d,42}, {x+10*d,y,42}};
       break;
@@ -48,6 +78,7 @@ void CampaignRoom::beginTrial(Clock::time_point now) {
       break;
     case F::Mirror:
       t.points = {{x-5*d,y,104}, {x+5*d,y,104}};
+      if (bossMode() && bossPhase_ == 3) t.period = 5000;
       break;
     case F::Turrets:
       t.points = {{x-6*d,y,88}, {x+6*d,y,88}};
@@ -126,8 +157,20 @@ void CampaignRoom::updateTransport(double dt, Clock::time_point now) {
 void CampaignRoom::updateBatteries(Clock::time_point now) {
   auto& t = trial_;
   const bool turret = t.kind == F::Turrets;
-  if (turret && now < t.next) return;
-  if (turret) t.next = now + Ms(t.period);
+  if (turret) {
+    if (now < t.next) return;
+    t.next = now + Ms(t.period);
+  } else if (t.period && now >= t.next) {
+    // 镜宫的终局两阵交替落在东西、南北走廊。每帧反射，不受换位时钟影响。
+    for (auto& p : t.points) {
+      const double dx = p.x - zoneX_;
+      p.x = zoneX_ - (p.y - zoneY_);
+      p.y = zoneY_ + dx;
+    }
+    ++t.version;
+    ++t.cycle;
+    t.next = now + Ms(t.period);
+  }
   for (const auto& point : t.points) {
     Player* p = nearestAlivePlayer(point.x, point.y);
     if (!p || !inside(*p, point)) continue;
@@ -176,10 +219,11 @@ void CampaignRoom::updateHunt(Clock::time_point now) {
       ++t.version;
       break;
     }
-    // 优先标记随从，首领最后受赏。自爆和召唤者消亡也要让金冠继续转移。
+    // 远征最后标记首领，狼王战只标记随从，避免新召唤的狼无法获得金冠。
     for (const auto& m : monsters_) {
-      if (!m.alive) continue;
+      if (!m.alive || (bossMode() && m.stats->boss)) continue;
       t.marked = m.id;
+      ++t.version;
       if (!m.stats->boss) break;
     }
     return;
@@ -226,6 +270,7 @@ void CampaignRoom::updateHunt(Clock::time_point now) {
 void CampaignRoom::updateTrial(double dt, Clock::time_point now) {
   auto& t = trial_;
   switch (t.kind) {
+    case F::Dragon: return updateDragon(now);
     case F::Pearls: case F::Escort: return updateTransport(dt, now);
     case F::Turrets: case F::Mirror: return updateBatteries(now);
     case F::Chain: case F::Bounty: case F::Buds: return updateHunt(now);
@@ -278,6 +323,17 @@ void CampaignRoom::updateTrial(double dt, Clock::time_point now) {
     }
   } else if (t.kind == F::Shade && pulse) {
     for (auto& p : players_) if (!inside(p,a)) damagePlayer(p,3,ground,now);
+    if (bossMode()) {
+      // 近战也能隔着水域还击。多人共同守住绿洲时只触发一次，威力按开局人数计算。
+      auto* keeper = nearestAlivePlayer(a.x, a.y);
+      if (keeper && inside(*keeper, a)) {
+        for (const auto& m : monsters_) {
+          if (!m.alive || !m.stats->boss) continue;
+          explode({keeper->id, Faction::Heroes}, m.x, m.y, 120, 8 + 3 * (bossPartySize_ - 1), 0, now);
+          break;
+        }
+      }
+    }
     const double d = 6*world_.tileSize;
     a.x = zoneX_ + (t.cycle%2 ? 0 : t.cycle%4 == 0 ? d : -d);
     a.y = zoneY_ + (t.cycle%2 == 0 ? 0 : t.cycle%4 == 1 ? d : -d);
@@ -294,6 +350,7 @@ void CampaignRoom::writeTrial(json::Writer& w, Clock::time_point now) const {
   w.key("trial").beginObject().key("kind").string(featureName(t.kind));
   w.key("cycle").integer(t.cycle).key("progress").integer(t.progress);
   w.key("period").integer(t.period).key("left").integer(remaining(t.next,now));
+  if (t.kind == F::Dragon) writeDragon(w);
   if (!t.marked.empty()) w.key("marked").string(t.marked);
   w.key("points").beginArray();
   for (const auto& a : t.points) {

@@ -10,6 +10,7 @@
 #include "../net/websocket_server.hpp"
 #include "../util/json.hpp"
 #include "rules.hpp"
+#include "gear.hpp"
 
 namespace game {
 
@@ -26,15 +27,24 @@ struct Account {
   long long diamonds = 0;
   /** 买下的特殊角色和技能 */
   std::vector<std::string> relics;
-  std::string equippedRelic;
   bool ownsRelic(std::string_view id) const;
   std::vector<Role> roles;
   std::vector<SkillType> skills;
   /** 每种道具的数量，下标是 ItemType */
   std::vector<int> items;
-  /** 出战栏：最多 kMaxLoadoutSkills 个技能、一种道具 */
-  std::vector<SkillType> loadoutSkills;
-  std::optional<ItemType> loadoutItem;
+  /** 旧存档的出战栏作为未单独配置的职业的初始值。 */
+  RoleBuild defaults;
+  std::map<Role, RoleBuild> builds;
+  std::vector<GearItem> gear;
+  int nextGearUid = 1;
+  const RoleBuild& buildFor(Role role) const;
+  RoleBuild& editBuild(Role role);
+  GearBonuses gearFor(Role role) const;
+  const GearItem* findGear(int uid) const;
+  bool wearing(int uid) const;
+  void ensureStarterGear();
+  void readGear(const json::Value& data);
+  void writeGear(json::Writer& w) const;
   /** 上次领取每日首次通关奖励的日期（YYYY-MM-DD，服务端本地时间） */
   std::string dailyBonusDate;
   /** 最近几次登录的令牌，任何一个都能用来连接 */
@@ -65,7 +75,10 @@ class AccountStore {
 
   // ---------- 以下修改都会存盘
   bool grantRelic(Account& a, const std::string& id);
-  std::optional<std::string> equipRelic(Account& a, const std::string& id);
+  std::optional<std::string> equipRelic(Account& a, const std::string& id, std::optional<Role> role);
+  std::optional<std::string> equipGear(Account& a, Role role, const std::string& slot, int uid);
+  std::optional<std::string> salvageGear(Account& a, int uid);
+  GearItem awardGear(Account& a, int stage, std::mt19937& rng);
   void writeBalances(json::Writer& w) const;
   bool setWallet(Account& a, long long gold, long long diamonds);
   void addCurrency(Account& account, long long gold, long long diamonds);
@@ -75,7 +88,7 @@ class AccountStore {
   std::optional<std::string> buy(Account& account, std::string_view kind, std::string_view key, int count);
   /** 设置出战栏：技能和道具都要已经拥有。失败时返回原因 */
   std::optional<std::string> setLoadout(Account& account, const std::vector<std::string>& skills,
-                                        const std::string& item);
+                                        const std::string& item, std::optional<Role> role);
   /** 今天还没领过每日首次通关奖励就领取（记下日期）并返回 true */
   bool claimDailyBonus(Account& account);
 

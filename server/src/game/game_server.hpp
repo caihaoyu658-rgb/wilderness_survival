@@ -75,6 +75,9 @@ class GameServer : public net::WebSocketHandler {
     size_t startLevel = 0;
     /** 开始之后的游戏；等待中为空 */
     std::unique_ptr<CampaignRoom> game;
+    bool boss = false;
+    // 独立首领战按开局名单和职业锁定，断线可用原账号返回。
+    std::unordered_map<std::string, Role> bossRoster;
     size_t arenaSize = 0;
     std::unique_ptr<ArenaRoom> arena;
     size_t siegeSize = 0;

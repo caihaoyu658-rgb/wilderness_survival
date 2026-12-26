@@ -1,0 +1,31 @@
+[
+  { "id": "scoutHelm",  "name": "林巡皮盔", "slot": "helmet", "tier": 0, "stat": "hp",         "value": 1 },
+  { "id": "scoutChest", "name": "林巡轻甲", "slot": "chest",  "tier": 0, "stat": "hp",         "value": 2 },
+  { "id": "scoutBlade", "name": "林巡短剑", "slot": "weapon", "tier": 0, "stat": "damage",     "value": 1 },
+  { "id": "scoutPants", "name": "林巡长裤", "slot": "pants",  "tier": 0, "stat": "guard",      "value": 4 },
+  { "id": "scoutBoots", "name": "林巡皮靴", "slot": "boots",  "tier": 0, "stat": "haste",      "value": 4 },
+
+  { "id": "tideHelm",   "name": "浪牙战盔", "slot": "helmet", "tier": 1, "stat": "crit",       "value": 9 },
+  { "id": "tideChest",  "name": "碧海鳞甲", "slot": "chest",  "tier": 1, "stat": "hp",         "value": 4 },
+  { "id": "tideSpear",  "name": "破浪长戟", "slot": "weapon", "tier": 1, "stat": "damage",     "value": 2 },
+  { "id": "tidePants",  "name": "潮汐腿甲", "slot": "pants",  "tier": 1, "stat": "drain",      "value": 8 },
+  { "id": "tideBoots",  "name": "逐浪飞靴", "slot": "boots",  "tier": 1, "stat": "haste",      "value": 10 },
+
+  { "id": "duskHelm",   "name": "镜月冠",   "slot": "helmet", "tier": 2, "stat": "skillHaste", "value": 12 },
+  { "id": "duskChest",  "name": "幻镜法袍", "slot": "chest",  "tier": 2, "stat": "guard",      "value": 12 },
+  { "id": "duskStaff",  "name": "蚀日权杖", "slot": "weapon", "tier": 2, "stat": "drain",      "value": 12 },
+  { "id": "duskPants",  "name": "流沙长裤", "slot": "pants",  "tier": 2, "stat": "critDamage", "value": 30 },
+  { "id": "duskBoots",  "name": "踏影长靴", "slot": "boots",  "tier": 2, "stat": "skillHaste", "value": 10 },
+
+  { "id": "emberHelm",  "name": "熔核重盔", "slot": "helmet", "tier": 3, "stat": "guard",      "value": 12 },
+  { "id": "emberChest", "name": "赤焰重铠", "slot": "chest",  "tier": 3, "stat": "damage",     "value": 1 },
+  { "id": "emberAxe",   "name": "陨星巨斧", "slot": "weapon", "tier": 3, "stat": "critDamage", "value": 35 },
+  { "id": "emberPants", "name": "玄铁腿铠", "slot": "pants",  "tier": 3, "stat": "hp",         "value": 4 },
+  { "id": "emberBoots", "name": "踏火战靴", "slot": "boots",  "tier": 3, "stat": "crit",       "value": 12 },
+
+  { "id": "dawnHelm",   "name": "晨曦王冠", "slot": "helmet", "tier": 4, "stat": "critDamage", "value": 35 },
+  { "id": "dawnChest",  "name": "日冕圣铠", "slot": "chest",  "tier": 4, "stat": "drain",      "value": 12 },
+  { "id": "dawnBlade",  "name": "破晓圣剑", "slot": "weapon", "tier": 4, "stat": "damage",     "value": 2 },
+  { "id": "dawnPants",  "name": "辉光腿甲", "slot": "pants",  "tier": 4, "stat": "crit",       "value": 12 },
+  { "id": "dawnBoots",  "name": "曙光翼靴", "slot": "boots",  "tier": 4, "stat": "haste",      "value": 12 }
+]

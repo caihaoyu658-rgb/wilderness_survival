@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <unordered_map>
 #include <string>
@@ -25,8 +26,11 @@ class CampaignRoom : public Room {
 
  public:
   /** startLevel 是从第几关开始（从 0 开始数），通关后重新开始也回到这一关 */
-  CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel = 0, std::string host = {});
+  /** bossPartySize 为 0 时进行远征，独立首领战按大厅锁定的人数缩放。 */
+  CampaignRoom(std::string id, SendFn send, Clock::time_point now, size_t startLevel = 0, std::string host = {},
+               int bossPartySize = 0);
 
+  bool bossMode() const { return bossPartySize_ > 0; }
   const std::string& id() const { return id_; }
   bool full() const { return playerCount() >= static_cast<size_t>(rules::kPartyMaxPlayers); }
   bool complete() const { return phase_ == Phase::Complete; }
@@ -42,7 +46,7 @@ class CampaignRoom : public Room {
   void tick(double dt, Clock::time_point now) override;
 
  protected:
-  std::string label() const override { return "闯关房间 #" + id_; }
+  std::string label() const override { return (bossMode() ? "首领战 #" : "闯关房间 #") + id_; }
   void placeNewPlayer(Player& p, const JoinRequest& req) override;
   std::pair<double, double> respawnPoint(const Player& p) override;
   void writeWelcomeExtras(json::Writer& w) const override;
@@ -124,7 +128,8 @@ class CampaignRoom : public Room {
   // ---------- 怪物 AI
   void updateMonster(Monster& m, double dt, Clock::time_point now);
   /** 选择攻击目标：一般是最近的玩家；守护关卡里除非玩家就在身边，否则冲向水晶 */
-  std::optional<Target> chooseTarget(const Monster& m, Player* nearest, double nearestDist) const;
+  Player* tauntTarget(Monster& m);
+  std::optional<Target> chooseTarget(Monster& m, Player* nearest, double nearestDist);
   /** 还没发现玩家时：检查要不要开始追击（玩家进入索敌范围、被同伴惊动、这一波拖得太久），否则游荡 */
   bool checkAggro(Monster& m, const Player* target, double dist, Clock::time_point now);
   void wander(Monster& m, double dt, Clock::time_point now);
@@ -168,7 +173,16 @@ class CampaignRoom : public Room {
     std::string carrier{};
     Clock::time_point expires{};
   };
+  enum class DragonAction { Hunt, Breath, Blaze, Tail, Sweep, Aim, Dive, Flight, Stunned, Nova, Eruption };
+  struct DragonCast {
+    DragonAction action = DragonAction::Hunt;
+    std::string id;
+    double x = 0, y = 0, toX = 0, toY = 0, radius = 0, inner = 0, angle = 0;
+    int step = 0;
+    Clock::time_point syncAt{};
+  };
   struct Trial {
+    DragonCast dragon;
     LevelFeature kind = LevelFeature::None;
     std::vector<Marker> points;
     int progress = 0, cycle = 0, version = 0, period = 0;
@@ -177,7 +191,10 @@ class CampaignRoom : public Room {
     std::unordered_map<std::string, Clock::time_point> hitUntil;
   } trial_;
   void beginTrial(Clock::time_point now);
+  void updateBossPhase(Clock::time_point now);
   void updateTrial(double dt, Clock::time_point now);
+  void updateDragon(Clock::time_point now);
+  void writeDragon(json::Writer& w) const;
   void updateTransport(double dt, Clock::time_point now);
   void updateBatteries(Clock::time_point now);
   void updateHunt(Clock::time_point now);
@@ -224,8 +241,12 @@ class CampaignRoom : public Room {
   std::string id_;
   std::string host_;
   Clock::time_point hostDeadline_{};
-  std::unordered_map<std::string, Run> disconnected_;
+  std::map<std::pair<std::string, Role>, Run> disconnected_;
+  /** 首领战锁定了名单和角色，暂存掉线玩家的血量、出战栏、位置和实际冷却。 */
+  std::unordered_map<std::string, Player> bossReserve_;
   int runVersion_ = 0;
+  int bossPartySize_ = 0;
+  int bossPhase_ = 1;
   bool secondWind_ = true;
   bool awaitingRevive_ = false;
   size_t startLevel_ = 0;
@@ -238,6 +259,8 @@ class CampaignRoom : public Room {
   Clock::time_point finishedAt_;
   Clock::time_point waveStartedAt_;
   FlowField flow_;
+  // 每帧只为需要绕路的嘲讽者生成一次单目标距离场。
+  std::unordered_map<std::string, FlowField> tauntFlows_;
   int nextMonsterId_ = 0;
   /** 这一帧召唤出来的怪物：遍历 monsters_ 时不能往里加，等遍历完再加进去 */
   std::vector<Monster> pendingSpawns_;

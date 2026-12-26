@@ -108,6 +108,16 @@ int main(int argc, char** argv) {
     util::log("启动失败：配置文件 " + pathText(configPath) + " 有误：" + error);
     return 1;
   }
+  // 自定义测试/平衡配置可以只覆盖 game-config.json，此时仍使用随程序分发的装备目录。
+  auto gearPath = configPath.parent_path() / "gear.json";
+  if (!fs::exists(gearPath)) {
+    auto bundled = findConfig(1, argv, tried);
+    if (!bundled.empty()) gearPath = bundled.parent_path() / "gear.json";
+  }
+  if (!game::loadGear(gearPath, error)) {
+    util::log("启动失败：装备目录 " + pathText(gearPath) + " 有误：" + error);
+    return 1;
+  }
   util::log("已读取配置：" + pathText(configPath));
 
   // 账号存档：--data 指定的路径优先，否则放在 exe 旁边的 ../data（exe 在 server/build/ 里，即 server/data）

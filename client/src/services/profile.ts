@@ -24,7 +24,7 @@ export function loadProfile(): Profile {
     if (!raw) return defaultProfile()
     // 逐项校验，旧版本保存的数据（没有职业字段）也能正常读取
     return {
-      mode: raw.mode === 'arena' || raw.mode === 'campaign' || raw.mode === 'siege' ? raw.mode : 'team',
+      mode: raw.mode === 'boss' || raw.mode === 'arena' || raw.mode === 'campaign' || raw.mode === 'siege' ? raw.mode : 'team',
       team: raw.team === 'red' || raw.team === 'blue' ? raw.team : 'auto',
       role: isRole(raw.role) ? raw.role : DEFAULT_ROLE,
     }
