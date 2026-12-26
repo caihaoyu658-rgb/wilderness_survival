@@ -17,6 +17,6 @@ g++ -std=c++20 -pthread -O2 -Wall -Wextra -ffp-contract=off \
   "${flags[@]}" -o "build/$target" \
   src/main.cpp src/net/platform.cpp src/net/websocket_server.cpp \
   src/util/json.cpp src/util/crypto.cpp \
-  src/game/config.cpp src/game/accounts.cpp src/game/journey.cpp src/game/map.cpp src/game/pathfinding.cpp src/game/levels.cpp \
+  src/game/config.cpp src/game/accounts.cpp src/game/journey.cpp src/game/gear.cpp src/game/dragon.cpp src/game/map.cpp src/game/pathfinding.cpp src/game/levels.cpp \
   src/game/room.cpp src/game/team_room.cpp src/game/arena_room.cpp src/game/campaign_room.cpp src/game/trials.cpp src/game/siege_room.cpp src/game/game_server.cpp -lsqlite3
 echo "[编译] 完成：build/$target"

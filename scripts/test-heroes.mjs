@@ -1,14 +1,11 @@
 // Node 22+，只使用本机临时存档和配置。可用 FIXTURE_TEST_EXE 指定已编译的位置夹具版本。
 import assert from 'node:assert/strict'
-import { serverReady } from './test-server-ready.mjs'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { heroServer } from './hero-fixture.mjs'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const exe = process.env.FIXTURE_TEST_EXE ?? ('server/build/wilderness-fixtures' + (process.platform === 'win32' ? '.exe' : ''))
 const config = JSON.parse(readFileSync('shared/game-config.json', 'utf8'))
 Object.assign(config.rewards, { startingGold: 8000, startingDiamonds: 500 })
 // 第一波固定为不移动的靶子，确保能区分普攻、远征第三击和主动技能。
@@ -17,42 +14,25 @@ Object.assign(config.skills.shockwave, { cooldown: 500, damage: 50, radius: 10 }
 for (const role of ['fox', 'smith', 'sol', 'shooter']) {
   Object.assign(config.roles[role], { maxHp: 100, cooldown: 100 })
 }
+const recruits = ['ember', 'tide', 'kestrel']
+for (const role of recruits) {
+  assert.ok(!config.roles[role].special)
+  if (role !== 'ember') assert.equal(config.roles[role].base, 'ember')
+}
+config.roles.ember.cooldown = 100
 config.roles.shooter.bulletSpeed = 50
 const dir = mkdtempSync(join(tmpdir(), 'ws-heroes-'))
 const file = join(dir, 'config.json')
 writeFileSync(file, JSON.stringify(config))
-const port = String(35000 + Math.floor(Math.random() * 10000))
-const server = spawn(exe, ['--config', file, '--data', join(dir, 'accounts.json')], {
-  env: { ...process.env, PORT: port, EDITOR_PORT: '0', WS_LOOPBACK_ONLY:'1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
-})
-const sockets = []
+let server
 const right = { dirX: 1, dirY: 0 }
 
 async function player(username, role, relic, skills, team) {
-  const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws')
-  sockets.push(ws)
-  const messages = []
-  ws.onmessage = e => messages.push(JSON.parse(e.data))
-  await once(ws, 'open', { signal: AbortSignal.timeout(5000) })
-  const send = (type, fields) => ws.send(JSON.stringify({ type, ...fields }))
-  async function take(type, check = () => true) {
-    for (let i = 0; i < 300; i++) {
-      const index = messages.findIndex(m => m.type === type && check(m))
-      if (index >= 0) return messages.splice(index, 1)[0]
-      await delay(20)
-    }
-    throw Error(username + ' 等待 ' + type + ' 超时，消息有 ' + messages.map(m => m.type).join(','))
-  }
+  const { send, take, shop, messages } = await server.connect(username)
   send('register', { username, password: 'test-only' })
   const { token } = await take('authResult')
   assert.ok(token)
   await take('account')
-  async function shop(type, request) {
-    send(type, request)
-    const result = await take('shopResult')
-    assert.ok(result.ok, result.reason)
-    return (await take('account')).account
-  }
   if (config.roles[role].special) await shop('buy', { kind: 'role', id: role })
   await shop('buy', { kind: 'relic', id: relic })
   assert.equal((await shop('equipRelic', { id: relic })).equippedRelic, relic)
@@ -63,7 +43,7 @@ async function player(username, role, relic, skills, team) {
   const me = players.find(p => p.id === id)
   assert.equal(me.role, role)
   assert.deepEqual(loadout.skills.map(s => s.id), skills)
-  const stats = config.roles[role]
+  const stats = config.roles[config.roles[role].base ?? role]
   const gear = config.relics.find(r => r.id === relic)
   if (team) assert.equal(me.maxHp, stats.maxHp)
   else {
@@ -107,6 +87,23 @@ async function hero(role, relic) {
   send('skill', { slot: 1, ...right })
   await take('strikePath', m => m.skill === 'chain')
   await damage(config.skills.chain.damage + config.skills.chain.campaignBonus)
+}
+
+async function recruit(role) {
+  const { id, send, take, messages } = await player(role, role, 'nectar', ['beam'])
+  const { monster } = await take('monsterSpawned')
+  send('move', { x: monster.x - 20, y: monster.y })
+  // 三套外观使用相同的普攻，第三击也不能产生外观专属被动。
+  for (let i = 0; i < 3; i++) {
+    send('attack', right)
+    const slash = await take('melee', m => m.id === id)
+    assert.equal(slash.range, config.roles.ember.range + config.player.radius)
+    assert.equal(slash.arc, config.roles.ember.arc)
+    const hit = await take('damaged', m => m.by === id && m.id === monster.id)
+    assert.equal(hit.amount, config.roles.ember.damage)
+    await delay(125)
+  }
+  assert.ok(!messages.some(m => m.type === 'slowed' || m.type === 'explosion' || m.type === 'bulletFired'))
 }
 
 async function harvest() {
@@ -154,12 +151,10 @@ async function teams() {
 }
 
 try {
-  await serverReady(server, port)
-  assert.equal(server.exitCode, null)
-  await Promise.all([hero('fox', 'plume'), hero('smith', 'spark'), hero('sol', 'nectar'), harvest(), teams()])
-  console.log('三名英雄的远征被动、四件装备、连锁和贯穿、友军保护与清弹通过')
+  server = await heroServer(join(dir, 'accounts.json'), file)
+  await Promise.all([...recruits.map(recruit), hero('fox', 'plume'), hero('smith', 'spark'), hero('sol', 'nectar'), harvest(), teams()])
+  console.log('三个外观同属性同招式、三名英雄的远征被动、四件装备、连锁和贯穿、友军保护与清弹通过')
 } finally {
-  for (const ws of sockets) ws.close()
-  if (server.exitCode === null && server.kill()) await once(server, 'exit')
+  await server?.stop()
   rmSync(dir, { recursive: true, force: true })
 }

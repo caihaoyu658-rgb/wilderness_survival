@@ -39,10 +39,11 @@ class HostEditor final : public net::WebSocketHandler {
   void describe() {
     auto unit = [&](std::string group, auto& u) {
       return [&, group](const char* key, const char* label, auto& value, double min, double max) {
-        fields_.push_back({group, u.key, u.name, key, label, min, max, double(value), &value});
+        fields_.push_back({group, u.key, group == "roles" && u.key == "ember" ? "绯月 / 澜音 / 风铃" : u.name, key, label, min, max, double(value), &value});
       };
     };
     for (auto& r : draft_.roles) {
+      if (r.key == "tide" || r.key == "kestrel") continue;
       auto add = unit("roles", r);
       add("maxHp", "生命上限", r.maxHp, 1, 1000);
       add("speed", "移速倍率", r.speed, 0.1, 5);

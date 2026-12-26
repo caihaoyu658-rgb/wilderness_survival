@@ -68,6 +68,7 @@ export const SKILLS: Product[] = [
   skill('chain', 'thunder', '#7eedff'),
   skill('beam', 'solar', '#ffce72'),
   skill('aegis', 'aegis', '#7fffe0'),
+  skill('taunt', 'taunt', '#ff945a'),
 ]
 
 export const ITEMS: Product[] = [
@@ -102,7 +103,7 @@ export function priceText(price: Price, count = 1): string {
   const parts: string[] = []
   if (price.gold) parts.push(`${price.gold * count} 金币`)
   if (price.diamonds) parts.push(`${price.diamonds * count} 钻石`)
-  return parts.join(' + ')
+  return parts.join(' + ') || '免费'
 }
 
 export function canAfford(account: AccountState, price: Price, count = 1): boolean {

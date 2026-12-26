@@ -17,12 +17,12 @@ GameConfig g_config;
 
 /** 配置文件中的键名，顺序与 Role、MonsterType 枚举一致 */
 constexpr const char* kRoleKeys[] = {"tank", "shooter", "assassin", "mage", "sniper", "berserker", "paladin",
-                                   "lancer", "gunner", "druid", "fox", "smith", "sol"};
+                                   "lancer", "gunner", "druid", "fox", "smith", "sol", "ember", "tide", "kestrel"};
 constexpr const char* kSkillKeys[] = {"dash", "heal", "shockwave", "shield", "frost", "rage", "star", "nova",
-                                    "vortex", "chain", "beam", "aegis"};
+                                    "vortex", "chain", "beam", "aegis", "taunt"};
 constexpr const char* kItemKeys[5] = {"potion", "bomb", "revive", "haste", "mine"};
 constexpr const char* kMonsterKeys[] = {"slime", "wolf", "archer", "golem", "bat", "bomber", "wolfking", "lich",
-                                       "ghost", "charger", "bloom", "splitter", "prism", "moth", "bell", "astrarch"};
+                                       "ghost", "charger", "bloom", "splitter", "prism", "moth", "bell", "astrarch", "dragon"};
 constexpr int kRoleCount = std::size(kRoleKeys);
 constexpr int kMonsterCount = std::size(kMonsterKeys);
 static_assert(kRoleCount == std::extent_v<decltype(GameConfig::roles)>, "kRoleKeys 和 GameConfig::roles 的长度要一致");
@@ -185,11 +185,11 @@ void readMonster(Reader& r, const json::Value& monsters, const char* key, Monste
     out.arcDeg = r.number(*v, "arc", path, 1, 360);
     out.knockback = r.number(*v, "knockback", path, 0, 300);
   }
-  if (out.key == "charger" || out.key == "prism" || out.key == "moth" || out.key == "bell" || out.key == "astrarch") {
+  if (out.key == "charger" || out.key == "prism" || out.key == "moth" || out.key == "bell" || out.key == "astrarch" || out.key == "dragon") {
     out.warningMs = r.integer(*v, "warningMs", path, 250, 5000);
-    const bool melee = out.key == "charger" || out.key == "bell";
+    const bool melee = out.key == "charger" || out.key == "bell" || out.key == "dragon";
     if (melee == out.ranged) r.fail(path + " 攻击类型不匹配");
-    if (out.key == "bell" || out.key == "astrarch") {
+    if (out.key == "bell" || out.key == "astrarch" || out.key == "dragon") {
       out.innerRadius = r.number(*v, "innerRadius", path, 30, 300);
       if (out.innerRadius >= (melee ? out.range : out.shootRange)) r.fail(path + ".innerRadius 必须小于攻击距离");
     }
@@ -237,7 +237,7 @@ void readSkill(Reader& r, const json::Value& skills, int index, SkillConfig& out
   out.key = key;
   out.name = r.text(*v, "name", path);
   r.text(*v, "description", path);
-  out.price = readPrice(r, *v, path);
+  if (static_cast<SkillType>(index) != SkillType::Taunt) out.price = readPrice(r, *v, path);
   out.cooldownMs = r.integer(*v, "cooldown", path, 500, 120000);
   // 每个技能需要的字段不同
   switch (static_cast<SkillType>(index)) {
@@ -251,6 +251,7 @@ void readSkill(Reader& r, const json::Value& skills, int index, SkillConfig& out
       out.amount = r.integer(*v, "damage", path, 1, 50);
       out.campaignBonus = r.integer(*v, "campaignBonus", path, 0, 100);
       break;
+    case SkillType::Taunt:
     case SkillType::Aegis:
       out.radius = r.number(*v, "radius", path, 10, 500);
       out.durationMs = r.integer(*v, "duration", path, 100, 30000);
@@ -507,7 +508,20 @@ bool loadGameConfig(const std::filesystem::path& path, std::string& error) {
     cfg.bulletRadius = r.number(*bullet, "radius", "bullet", 1, 20);
   }
   if (const json::Value* roles = r.object(*root, "roles", "")) {
-    for (int i = 0; i < kRoleCount; i++) readRole(r, *roles, kRoleKeys[i], cfg.roles[i]);
+    for (int i = 0; i < kRoleCount; i++) {
+      const auto id = static_cast<Role>(i);
+      if (id != Role::Tide && id != Role::Kestrel) {
+        readRole(r, *roles, kRoleKeys[i], cfg.roles[i]);
+        continue;
+      }
+      const auto* skin = r.object(*roles, kRoleKeys[i], "roles");
+      if (!skin) continue;
+      const auto path = std::string("roles.") + kRoleKeys[i];
+      if (r.text(*skin, "base", path) != "ember") r.fail(path + ".base 必须为 ember");
+      cfg.roles[i] = cfg.roles[static_cast<int>(Role::Ember)];
+      cfg.roles[i].key = kRoleKeys[i];
+      cfg.roles[i].name = r.text(*skin, "name", path);
+    }
   }
   if (const json::Value* monsters = r.object(*root, "monsters", "")) {
     for (int i = 0; i < kMonsterCount; i++) readMonster(r, *monsters, kMonsterKeys[i], cfg.monsters[i]);
@@ -602,7 +616,13 @@ const RelicConfig* relicByKey(std::string_view id) {
 
 void applyBalance(const GameConfig& cfg) {
   g_config.siege = cfg.siege;
-  for (int i = 0; i < kRoleCount; ++i) g_config.roles[i] = cfg.roles[i];
+  for (int i = 0; i < kRoleCount; ++i) {
+    auto& role = g_config.roles[i];
+    const auto id = static_cast<Role>(i);
+    role = id == Role::Tide || id == Role::Kestrel ? cfg.roles[static_cast<int>(Role::Ember)] : cfg.roles[i];
+    role.key = cfg.roles[i].key;
+    role.name = cfg.roles[i].name;
+  }
   for (int i = 0; i < kMonsterCount; ++i) g_config.monsters[i] = cfg.monsters[i];
 }
 

@@ -22,6 +22,8 @@ import ReplayActions from '@/components/ReplayActions.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
 import ForestBackdrop from '@/components/ForestBackdrop.vue'
 import TouchControls from '@/components/TouchControls.vue'
+import { describeGear, gearInfo, GEAR_COLORS } from '@/game/gear'
+import GearIcon from '@/components/GearIcon.vue'
 import CampaignCamp from '@/components/CampaignCamp.vue'
 import ExpeditionDraft from '@/components/ExpeditionDraft.vue'
 import { perks } from '@/game/expedition'
@@ -78,9 +80,11 @@ const wallet = ref({ gold: 0, diamonds: 0 })
 const earned = ref({ gold: 0, diamonds: 0 })
 const campaign = ref<CampaignState | null>(null)
 const run = computed(() => campaign.value?.runs?.find(p => p.name === playerName))
+const bossMode = computed(() => mode.value === 'boss')
+const loot = computed(() => run.value?.gearLoot)
 const inCamp = computed(() => {
   const c = campaign.value
-  return c?.phase === 'cleared' && c.level < c.levelCount && !!run.value
+  return mode.value === 'campaign' && c?.phase === 'cleared' && c.level < c.levelCount && !!run.value
 })
 function command(action: CampAction, key?: CampKey) {
   if (!inCamp.value || !campaign.value || !run.value) return
@@ -99,6 +103,8 @@ function clearWarning() {
 }
 function announceBoss(name: string) {
   playCue('warning')
+  // 独立挑战已有开场介绍，战斗开始时要立刻看清龙息等地面预警。
+  if (bossMode.value) return
   arrivals.value.push(name)
   window.clearTimeout(warningTimer)
   warningTimer = window.setTimeout(clearWarning, 3000)
@@ -124,7 +130,7 @@ let selfId = ''
 const objectiveText = computed(() => {
   const c = campaign.value
   if (c?.phase !== 'fighting' || !c.trial) return ''
-  return trialHint(c.trial, Math.max(0,trialEndsAt.value-now.value), selfId)
+  return trialHint(c.trial, Math.max(0,trialEndsAt.value-now.value), selfId, bossMode.value)
 })
 
 let game: Phaser.Game | null = null
@@ -165,6 +171,7 @@ const banner = computed<Banner | null>(() => {
   const s = phaseLeft.value
   switch (c.phase) {
     case 'intro':
+      if (bossMode.value) return { tone: 'info', title: c.levelName, desc: c.levelDesc, count: `${s} 秒后首领出现` }
       return { tone: 'info', title: `第 ${c.level} 关 · ${c.levelName}`, desc: c.levelDesc, count: `${s} 秒后怪物出现` }
     case 'break':
       return { tone: 'info', title: `第 ${c.wave + 1} 波`, desc: `第 ${c.wave} 波已清除，抓紧时间调整位置`, count: `${s} 秒后出现` }
@@ -223,7 +230,7 @@ async function start() {
     }
     client = c
     retryCount.value = 0
-    resumeParty = welcome.mode === 'campaign' ? welcome.campaign?.partyId : undefined
+    resumeParty = welcome.mode === 'campaign' || welcome.mode === 'boss' ? welcome.campaign?.partyId : undefined
     if (!resuming) {
       report.value = newBattleLog()
       earned.value = { gold: 0, diamonds: 0 }
@@ -335,6 +342,9 @@ function setCampaign(c: CampaignState) {
     if (c.phase === 'failed') playCue('loss')
   }
   if (campaign.value?.epoch === c.epoch && c.phase === 'fighting') {
+    if (c.bossPhase && campaign.value.bossPhase && c.bossPhase > campaign.value.bossPhase && c.trial) {
+      pushToast(`阶段 ${c.bossPhase} · ${trialHint(c.trial, c.trial.left, selfId, bossMode.value)}`)
+    }
     const next = c.runs?.find(p => p.name === playerName)
     if (run.value?.tonic && next && !next.tonic) pushToast('月露药剂已自动回复生命')
     if (run.value?.feather && next && !next.feather) pushToast('不死鸟之羽让你原地复活')
@@ -345,6 +355,7 @@ function setCampaign(c: CampaignState) {
     if (selected?.length) pushToast('星火 · ' + selected.map(k => perks[k].name).join(' · '))
     playCue('pickup')
   }
+  if (c.phase === 'complete' && bossMode.value) toasts.value = []
   campaign.value = c
   if (c.trial) trialEndsAt.value = Date.now() + c.trial.left
   // 服务端给的是"还剩多少毫秒"而不是结束时刻：两台电脑的时钟不一定对得上，
@@ -464,7 +475,7 @@ function backToLobby() {
 
 <template>
   <SiegeView v-if="profile.mode === 'siege'" :party="partyId" :role="profile.role" />
-  <main v-else class="game-page" :class="{ camping: inCamp, touch: touchMode, campaign: mode === 'campaign', 'boss-on': !!boss || !!campaign?.objective }">
+  <main v-else class="game-page" :class="{ camping: inCamp, touch: touchMode, campaign: !!campaign, challenge: bossMode, 'boss-on': !!boss || !!campaign?.objective }">
     <div ref="container" class="game-container"></div>
     <div class="vignette" aria-hidden="true" :class="{ danger: status === 'playing' && !inCamp && !death && hpRatio > 0 && hpRatio <= .3 }"></div>
 
@@ -495,7 +506,11 @@ function backToLobby() {
             <span class="hp-bar"><span class="hp-fill" :style="{ width: `${hpRatio * 100}%`, background: hpColor }"></span></span>
             <span class="hp-text">{{ selfHp.hp }}/{{ selfHp.maxHp }}</span>
           </div>
-          <div v-if="run" class="run-slots" aria-label="远征装备">
+          <div v-if="bossMode && run" class="run-slots">
+            <span><AppIcon name="swords" :size="12" /> 普攻 {{ run.damage }}</span>
+            <span>间隔 {{ run.attackMs / 1000 }} 秒</span>
+          </div>
+          <div v-else-if="run" class="run-slots" aria-label="远征装备">
             <span><AppIcon :name="run.useFocus ? 'wand' : 'swords'" :size="12" /> {{ run.useFocus ? '法典 '+run.focus : run.blade ? '焰刃 '+run.blade : '主手 —' }}</span>
             <span><AppIcon :name="run.useWind ? 'wind' : 'shield'" :size="12" /> {{ run.useWind ? '风靴 '+run.wind : run.armor ? '石甲 '+run.armor : '防具 —' }}</span>
             <AppIcon v-if="run.pulse" name="zap" :size="13" />
@@ -507,7 +522,7 @@ function backToLobby() {
             </span>
           </div>
           <div class="player-meta">
-            <span class="online"><i class="online-dot"></i>{{ mode === 'campaign' ? '小队' : '在线' }} {{ stats.online }}</span>
+            <span class="online"><i class="online-dot"></i>{{ campaign ? '小队' : '在线' }} {{ stats.online }}</span>
             <span class="sep"></span>
             <span>击败 <b class="kills">{{ stats.kills }}</b></span>
             <span class="sep"></span>
@@ -519,7 +534,7 @@ function backToLobby() {
         </div>
       </section>
 
-      <section v-if="mode === 'campaign' && teammates.length" class="hud hud-party panel" aria-label="队友">
+      <section v-if="campaign && teammates.length" class="hud hud-party panel" aria-label="队友">
         <div v-for="m in teammates" :key="m.id" class="member" :class="{ down: !m.alive }">
           <AppIcon :name="roleInfo(m.role).icon" :size="13" :style="{ color: roleInfo(m.role).css }" />
           <span class="member-name">{{ m.name }}</span>
@@ -570,8 +585,9 @@ function backToLobby() {
 
       <section v-else-if="campaign" class="hud hud-level panel" aria-label="关卡进度">
         <div class="level-title">
-          <AppIcon name="flag" :size="14" />
-          第 {{ campaign.level }}/{{ campaign.levelCount }} 关 · {{ campaign.levelName }}
+          <AppIcon :name="bossMode ? 'skull' : 'flag'" :size="14" />
+          <template v-if="bossMode">{{ campaign.levelName }} · 阶段 {{ campaign.bossPhase }}/3</template>
+          <template v-else>第 {{ campaign.level }}/{{ campaign.levelCount }} 关 · {{ campaign.levelName }}</template>
         </div>
         <div v-if="campaign.beacons" class="level-meta light-progress">
           <span>站圈点灯 {{ campaign.beacons.filter(b => b.progress === 100).length }}/{{ campaign.beacons.length }}</span>
@@ -592,7 +608,8 @@ function backToLobby() {
           <span class="enemies"><AppIcon name="skull" :size="12" />{{ campaign.enemiesLeft }}</span>
         </div>
         <div v-else class="level-meta">
-          <span>第 {{ Math.max(1, campaign.wave) }}/{{ campaign.waveCount }} 波</span>
+          <span v-if="bossMode">BOSS 挑战</span>
+          <span v-else>第 {{ Math.max(1, campaign.wave) }}/{{ campaign.waveCount }} 波</span>
           <span class="sep"></span>
           <span class="enemies"><AppIcon name="skull" :size="12" />剩余 {{ campaign.enemiesLeft }}</span>
           <template v-if="campaign.feature === 'survive' && campaign.phase === 'fighting'">
@@ -600,7 +617,7 @@ function backToLobby() {
             <span class="survive">坚守 {{ phaseLeft }} 秒</span>
           </template>
         </div>
-        <div v-if="boss" class="boss">
+        <div v-if="boss && campaign.phase !== 'complete'" class="boss">
           <div class="boss-head">
             <span>首领 · {{ boss.name }}<b v-if="boss.enraged" class="enraged">狂暴</b></span>
             <span class="boss-hp">{{ boss.hp }}/{{ boss.maxHp }}</span>
@@ -675,7 +692,7 @@ function backToLobby() {
 
       <Transition name="death">
         <div v-if="death && arena?.phase !== 'finished'" class="death-overlay" role="status">
-          <p class="death-title">{{ mode === 'campaign' ? '你倒下了' : '你被击败了' }}</p>
+          <p class="death-title">{{ campaign ? '你倒下了' : '你被击败了' }}</p>
           <p class="death-by">击败你的是 <strong>{{ death.killer }}</strong></p>
           <div v-if="report.recent.length" class="hit-log">
             <span>倒下前 5 秒 · 最近受击</span>
@@ -683,9 +700,9 @@ function backToLobby() {
           </div>
           <div v-if="mode === 'team'" class="team-recap"><BattleSummary :log="report" /></div>
           <p class="death-count">
-            <span>{{ deathLeft }}</span> 秒后{{ mode === 'campaign' ? '原地复活' : '复活' }}
+            <span>{{ deathLeft }}</span> 秒后{{ campaign ? '原地复活' : '复活' }}
           </p>
-          <p v-if="mode === 'campaign' && teammates.length" class="death-rescue" :class="{ active: death.rescue > 0 }">
+          <p v-if="campaign && teammates.length" class="death-rescue" :class="{ active: death.rescue > 0 }">
             <template v-if="death.rescue > 0">队友正在救你… {{ Math.round(death.rescue * 100) }}%</template>
             <template v-else>队友站到你倒下的地方，就能把你原地救起来</template>
           </p>
@@ -696,8 +713,9 @@ function backToLobby() {
         <div v-if="campaign?.phase === 'complete'" class="victory">
           <div class="victory-card panel" role="dialog" aria-labelledby="victory-title">
             <span class="trophy"><AppIcon name="trophy" :size="30" /></span>
-            <h2 id="victory-title">通关！</h2>
-            <p class="victory-time">
+            <h2 id="victory-title">{{ bossMode ? '首领讨伐成功' : '通关！' }}</h2>
+            <p v-if="bossMode" class="victory-time">{{ campaign.levelName }} · 用时 {{ formatTime(campaign.elapsedMs) }}</p>
+            <p v-else class="victory-time">
               {{ campaign.startLevel > 1 ? `第 ${campaign.startLevel}~${campaign.levelCount} 关` : `${campaign.levelCount} 关` }}全部完成 · 用时
               {{ formatTime(campaign.elapsedMs) }}
             </p>
@@ -705,6 +723,13 @@ function backToLobby() {
             <p v-if="run?.rewardPending" class="victory-time" role="status">存档待确认，奖励将在保存成功后到账。</p>
             <BattleSummary :log="report" :cooperative="showRescues" />
             <p v-for="(drop,i) in run?.loot" :key="i" class="drop" :class="{ legendary: drop.startsWith('传说 · ') }">首领掉落 · {{ drop }}</p>
+            <div v-if="loot" class="boss-drop" :style="{ '--rarity': GEAR_COLORS[gearInfo(loot.id).tier] }">
+              <GearIcon :id="loot.id" :size="54" />
+              <div>
+                <strong>{{ gearInfo(loot.id).name }}</strong> · 已存入背包
+                <div>{{ describeGear(loot) }}</div>
+              </div>
+            </div>
             <p v-if="earned.gold || earned.diamonds" class="victory-earned">
               这一趟赚到
               <span class="money gold"><AppIcon name="coin" :size="13" />{{ earned.gold }}</span>
@@ -721,9 +746,12 @@ function backToLobby() {
             <div class="overlay-actions">
               <button v-if="!campaign.host || campaign.host===playerName" class="btn btn-primary" @click="restartCampaign">
                 <AppIcon name="refresh" :size="16" />
-                再闯一次
+                {{ bossMode ? '再次挑战' : '再闯一次' }}
               </button>
-              <button class="btn btn-ghost" @click="backToLobby">返回大厅</button>
+              <button v-if="loot" class="btn btn-ghost" @click="router.replace({ name:'lobby', query:{ gear: loot.uid } })">
+                回大厅配装
+              </button>
+              <button v-else class="btn btn-ghost" @click="backToLobby">返回大厅</button>
             </div>
           </div>
         </div>
@@ -1168,7 +1196,7 @@ function backToLobby() {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  margin: -6px 0 14px;
+  margin: 12px 0 0;
   font-size: 13px;
   color: var(--text-muted);
 }
@@ -1846,4 +1874,15 @@ kbd.on {
 .game-page.camping,.game-page:has(.victory),.game-page:has(.draft) { touch-action:pan-y }
 @media (max-height:520px) { .run-slots { display:none } }
 @media (max-width:1080px) and (min-height:521px) { .campaign .hud-level { top:114px } }
+.challenge .boss-bar { height:11px }
+.challenge .boss-bar::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent 33%,#231523 33% 33.8%,transparent 33.8% 66%,#231523 66% 66.8%,transparent 66.8%) }
+.challenge .victory { overflow:auto; align-items:safe center; touch-action:pan-y }
+.boss-drop {
+  display:flex; gap:10px; align-items:center; text-align:left; width:100%;
+  padding:12px; margin-top:14px; border:1px solid var(--rarity); border-radius:9px;
+  background:linear-gradient(120deg,color-mix(in srgb,var(--rarity) 14%,#0a1025),#0a1025);
+  font-size:12px; color:var(--text-muted); line-height:1.8;
+}
+.boss-drop svg { flex:none }
+.boss-drop strong { font-size:17px; color:var(--rarity) }
 </style>

@@ -1,6 +1,7 @@
 import type Phaser from 'phaser'
 import type { TrialState } from '../../../shared/protocol'
 import { fillRing } from './encounterEffects'
+import { dragonHint, paintDragon } from './dragonFx'
 
 type G = Phaser.GameObjects.Graphics
 type Position = { x: number; y: number }
@@ -9,18 +10,19 @@ const AQUA = 0x65ffe3, GOLD = 0xffcd59, CORAL = 0xff5551
 const TAU = Math.PI * 2
 
 /** 机关时钟只做预告与插值，伤害、载物、计数一律等服务端。 */
-export function trialHint(t: TrialState, left: number, self: string) {
+export function trialHint(t: TrialState, left: number, self: string, bossMode = false) {
   const wait = Math.ceil(left / 1000) + '秒'
   switch (t.kind) {
+    case 'dragon': return dragonHint(t,left,self)
     case 'pearls':
       return (t.points.some(p => p.carrier === self) ? '携珠返回中央' : '拾取珍珠') + ' · ' + t.progress + '/3'
     case 'escort': return '伴行护送 ' + t.progress + '%'
     case 'tide': return (t.cycle % 2 ? '←' : '→') + ' 穿青色浪口'
     case 'whirlpool': return '引怪入涡 · ' + wait
     case 'tiles': return '离开橙格 · ' + wait
-    case 'shade': return '入青圈避暑 · ' + wait
+    case 'shade': return (bossMode ? '入绿洲反击 · ' : '入青圈避暑 · ') + wait
     case 'beam': return left > 7000 ? '光束预热' : '避光束 · 圈内安全'
-    case 'mirror': return '入阵反弹敌弹'
+    case 'mirror': return t.period ? '镜阵反弹 · ' + wait + '后换位' : '入阵反弹敌弹'
     case 'bounty': return '击杀金冠回血'
     case 'buds': return '踩花回血 · 躲开爆裂'
     case 'chain': return '团队雷击 ' + t.progress + '/4' + (t.progress ? ' · 剩 ' + (left/1000).toFixed(1) + ' 秒' : ' · 5 秒内')
@@ -154,6 +156,7 @@ export function paintTrial(
   const a = t.points[0]
   const bob = Math.sin(time*.004)*3
   switch (t.kind) {
+    case 'dragon': paintDragon(g,t,age,time,width,height,player,locate); break
     case 'pearls':
       ring(g,a,GOLD,time,t.progress/3)
       for (let i=0;i<3;i++) {
@@ -213,7 +216,20 @@ export function paintTrial(
       }
       break
     case 'mirror': case 'turrets':
-      for (const p of t.points) battery(g,p,time,t.kind==='mirror',occupied(p))
+      for (const p of t.points) {
+        battery(g,p,time,t.kind==='mirror',occupied(p))
+        if (t.kind !== 'mirror' || !t.period) continue
+        // 蚀日镜宫终局的两座镜阵每次旋转九十度。换位前用虚线标出下个落点。
+        g.lineStyle(4,left < 1500 ? CORAL : GOLD,.95).beginPath()
+          .arc(p.x,p.y,p.radius-5,-TAU/4,(.75-left/t.period)*TAU).strokePath()
+        if (left > 1500) continue
+        const x = width/2 - (p.y-height/2), y = height/2 + (p.x-width/2)
+        g.lineStyle(3,0xb9acff,.85)
+        for (let i=0;i<16;i++) {
+          const angle = i*TAU/16
+          g.beginPath().arc(x,y,p.radius,angle,angle+TAU/25).strokePath()
+        }
+      }
       break
     case 'shade':
       fillRing(g.fillStyle(0xff6a10,.1+.23*elapsed/t.period), a.x,a.y,a.radius,Math.hypot(width,height))
@@ -259,10 +275,14 @@ export function paintTrial(
 export function objectives(t:TrialState,self:string,player:Position,locate:(id:string)=>Position|null) {
   const [a,...rest] = t.points
   switch (t.kind) {
+    case 'dragon':
+      if (t.dragon?.action === 'aim' && t.marked === self && !t.progress)
+        return t.points.filter(p => p.carrier === 'ice')
+      return t.points.filter(p => p.carrier === 'shelter')
     case 'pearls': return rest.some(p=>p.carrier===self) ? [a] : rest.filter(p=>p.radius && !p.carrier)
     case 'escort': case 'shade': case 'beam': return [a]
     case 'tide': return [{...a,x:player.x}]
-    case 'mirror': case 'turrets': return t.points
+    case 'mirror': case 'turrets': case 'whirlpool': return t.points
     case 'bounty': {
       const m = t.marked && locate(t.marked)
       return m ? [{...m,radius:34}] : []

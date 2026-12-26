@@ -158,4 +158,12 @@ export interface GameConfig {
   rewards: RewardsConfig
 }
 
-export const GAME_CONFIG = raw as GameConfig
+// 三个外观使用同一组战斗参数，仍保留独立角色编号供账号存档与配装。
+export const GAME_CONFIG = {
+  ...raw,
+  roles: {
+    ...raw.roles,
+    tide: { ...raw.roles.ember, name: raw.roles.tide.name },
+    kestrel: { ...raw.roles.ember, name: raw.roles.kestrel.name },
+  },
+} as GameConfig

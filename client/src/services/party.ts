@@ -1,15 +1,15 @@
 import type { ClientMessage, Role, RoomInfo, WaitingRoom } from '../../../shared/protocol'
 
-type RoomKind = 'campaign' | 'siege' | 'arena'
-export function roomKind(room: Pick<RoomInfo, 'arena' | 'siege'>): RoomKind {
-  return room.siege ? 'siege' : room.arena ? 'arena' : 'campaign'
+type RoomKind = 'campaign' | 'siege' | 'arena' | 'boss'
+export function roomKind(room: Pick<RoomInfo, 'arena' | 'siege' | 'boss'>): RoomKind {
+  return room.siege ? 'siege' : room.arena ? 'arena' : room.boss ? 'boss' : 'campaign'
 }
 
 // 邀请只定位公开房间；不带登录凭据、账号名、任意跳转地址或原页面的其它参数。
 export function inviteQuery(query: Record<string, unknown>) {
   const { invite, kind } = query
   if (typeof invite !== 'string' || !/^[1-9]\d{0,15}$/.test(invite)) return undefined
-  if (kind !== 'campaign' && kind !== 'siege' && kind !== 'arena') return undefined
+  if (kind !== 'campaign' && kind !== 'siege' && kind !== 'arena' && kind !== 'boss') return undefined
   return { invite, kind: kind as RoomKind }
 }
 

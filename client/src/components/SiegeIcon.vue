@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import SwordPortrait from './SwordPortrait.vue'
+import { isSwordHero } from '@/game/animeHeroes'
 import { extraGuardian, region } from '@/game/siege/cards'
 const props = defineProps<{ kind: string }>()
 const icon = computed(() => {
@@ -14,7 +16,8 @@ const icon = computed(() => {
 })
 </script>
 <template>
-  <span aria-hidden="true" class="siege-icon" :style="icon"></span>
+  <SwordPortrait v-if="isSwordHero(kind)" :role="kind" class="siege-icon" />
+  <span v-else aria-hidden="true" class="siege-icon" :style="icon"></span>
 </template>
 <style scoped>
 .siege-icon { display: inline-block; aspect-ratio: 1; background-repeat: no-repeat; pointer-events: none; flex-shrink: 0 }

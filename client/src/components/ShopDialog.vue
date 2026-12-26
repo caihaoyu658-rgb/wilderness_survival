@@ -76,7 +76,7 @@ function roleStats(id: string): string {
     </p>
 
     <details v-if="tab === 'relic'" class="drop-rates">
-      <summary>永久装备 · 背包穿戴 1 件，仅闯关生效。查看掉率</summary>
+      <summary>远征装备 · 每个英雄可穿 1 件，闯关和 BOSS 战生效。查看闯关掉率</summary>
       <div v-for="(table,id) in GAME_CONFIG.bossLoot" :key="id">
         {{ id === 'faust' ? 'Faust' : GAME_CONFIG.monsters[id].name }}　掉落 {{ table.chance }}%　其中史诗 {{ table.epic }}% / 传说 {{ table.legend }}%
       </div>

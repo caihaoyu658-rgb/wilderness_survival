@@ -222,7 +222,7 @@ bool AccountStore::loadJson(const fs::path& file, std::string& error) {
     return false;
   }
 
-  if (root->get("version") && root->get("version")->number() != 1) {
+  if (root->get("version") && root->get("version")->number() != 1 && root->get("version")->number() != 2) {
     error = "不支持的 JSON 存档版本";
     return false;
   }
@@ -264,7 +264,7 @@ bool AccountStore::readRecord(const json::Value& v, std::string& error) {
     error = "已穿戴的装备不在背包";
     return false;
   }
-  if (a->ownsRelic(selected)) a->equippedRelic = selected;
+  if (a->ownsRelic(selected)) a->defaults.relic = selected;
   a->roles = keysOf<Role>(v.get("roles"), roleByKey);
   a->skills = keysOf<SkillType>(v.get("skills"), skillByKey);
   const auto listMatches = [](const json::Value* value, size_t size) {
@@ -291,18 +291,20 @@ bool AccountStore::readRecord(const json::Value& v, std::string& error) {
     }
   }
   if (const json::Value* loadout = v.get("loadout")) {
-    a->loadoutSkills = keysOf<SkillType>(loadout->get("skills"), skillByKey);
-    a->loadoutItem = itemByKey(str(loadout->get("item")));
-    if (!loadout->isObject() || !listMatches(loadout->get("skills"), a->loadoutSkills.size()) ||
-        a->loadoutSkills.size() > rules::kMaxLoadoutSkills ||
-        (!str(loadout->get("item")).empty() && !a->loadoutItem)) {
+    a->defaults.skills = keysOf<SkillType>(loadout->get("skills"), skillByKey);
+    a->defaults.item = itemByKey(str(loadout->get("item")));
+    if (!loadout->isObject() || !listMatches(loadout->get("skills"), a->defaults.skills.size()) ||
+        a->defaults.skills.size() > rules::kMaxLoadoutSkills ||
+        (!str(loadout->get("item")).empty() && !a->defaults.item)) {
       error = "出战栏配置无效";
       return false;
     }
     // 旧存档可能仍选着已耗尽的道具；否则下一次只换技能也会因库存为零而失败。
-    if (a->loadoutItem && !a->itemCount(*a->loadoutItem)) a->loadoutItem.reset();
+    if (a->defaults.item && !a->itemCount(*a->defaults.item)) a->defaults.item.reset();
   }
   a->dailyBonusDate = str(v.get("dailyBonus"));
+  if (!a->ownsSkill(SkillType::Taunt)) a->skills.push_back(SkillType::Taunt);
+  a->readGear(v);
   if (const auto* value = v.get("journey"); value && !a->journey.load(*value)) {
     error = "任务与成就数据无效，拒绝重置已领取记录";
     return false;
@@ -323,10 +325,23 @@ bool AccountStore::readRecord(const json::Value& v, std::string& error) {
   return true;
 }
 
-static void writeRelics(json::Writer& w, const Account& a) {
-  w.key("equippedRelic").string(a.equippedRelic).key("relics").beginArray();
+static void writeProfile(json::Writer& w, const Account& a) {
+  w.key("equippedRelic").string(a.defaults.relic).key("relics").beginArray();
   for (const auto& id : a.relics) w.string(id);
   w.endArray();
+  a.writeGear(w);
+  w.key("username").string(a.username).key("gold").integer(a.gold).key("diamonds").integer(a.diamonds);
+  w.key("roles").beginArray();
+  for (Role r : a.roles) w.string(roleConfig(r).key);
+  w.endArray().key("skills").beginArray();
+  for (SkillType s : a.skills) w.string(skillConfig(s).key);
+  w.endArray().key("items").beginObject();
+  for (size_t i = 0; i < a.items.size(); i++) w.key(itemConfig(static_cast<ItemType>(i)).key).integer(a.items[i]);
+  w.endObject().key("loadout").beginObject().key("skills").beginArray();
+  for (SkillType s : a.defaults.skills) w.string(skillConfig(s).key);
+  w.endArray();
+  if (a.defaults.item) w.key("item").string(itemConfig(*a.defaults.item).key);
+  w.endObject();
 }
 
 bool Account::ownsRelic(std::string_view id) const {
@@ -400,9 +415,10 @@ void AccountStore::flushBattle() {
   if (!retryPending_) flush(net::Clock::now(), true);
 }
 
-std::optional<std::string> AccountStore::equipRelic(Account& a, const std::string& id) {
+std::optional<std::string> AccountStore::equipRelic(Account& a, const std::string& id, std::optional<Role> role) {
   if (!id.empty() && !a.ownsRelic(id)) return "尚未获得这件装备";
-  a.equippedRelic = id;
+  auto& build = role ? a.editBuild(*role) : a.defaults;
+  build.relic = id;
   markDirty(a);
   return std::nullopt;
 }
@@ -430,20 +446,9 @@ bool AccountStore::setWallet(Account& a, long long gold, long long diamonds) {
 
 static void writeRecord(json::Writer& w, const Account* a) {
   w.beginObject();
-  w.key("username").string(a->username).key("salt").string(a->salt).key("hash").string(a->passwordHash);
-  writeRelics(w, *a);
-  w.key("gold").integer(a->gold).key("diamonds").integer(a->diamonds);
-  w.key("roles").beginArray();
-  for (Role r : a->roles) w.string(roleConfig(r).key);
-  w.endArray().key("skills").beginArray();
-  for (SkillType s : a->skills) w.string(skillConfig(s).key);
-  w.endArray().key("items").beginObject();
-  for (size_t i = 0; i < a->items.size(); i++) w.key(itemConfig(static_cast<ItemType>(i)).key).integer(a->items[i]);
-  w.endObject().key("loadout").beginObject().key("skills").beginArray();
-  for (SkillType s : a->loadoutSkills) w.string(skillConfig(s).key);
-  w.endArray();
-  if (a->loadoutItem) w.key("item").string(itemConfig(*a->loadoutItem).key);
-  w.endObject();
+  writeProfile(w, *a);
+  w.key("salt").string(a->salt).key("hash").string(a->passwordHash);
+  w.key("nextGearUid").integer(a->nextGearUid);
   w.key("dailyBonus").string(a->dailyBonusDate);
   w.key("journey");
   a->journey.save(w);
@@ -489,7 +494,7 @@ bool AccountStore::commit(sqlite3* db, const Rows& rows, std::string& error) {
 bool AccountStore::save(std::string& error) const {
   if (db_) return commit(db_, snapshot(), error);
   json::Writer w;
-  w.beginObject().key("version").integer(1).key("accounts").beginArray();
+  w.beginObject().key("version").integer(2).key("accounts").beginArray();
   for (const auto& a : accounts_) writeRecord(w, a.get());
   w.endArray().endObject();
 
@@ -607,7 +612,9 @@ std::optional<std::string> AccountStore::registerUser(const std::string& usernam
   a->gold = gameConfig().rewards.startingGold;
   a->diamonds = gameConfig().rewards.startingDiamonds;
   a->items.assign(kItemCount, 0);
-  a->skills = a->loadoutSkills = {SkillType::Dash, SkillType::Star};
+  a->skills = a->defaults.skills = {SkillType::Dash, SkillType::Star};
+  a->skills.push_back(SkillType::Taunt);
+  a->ensureStarterGear();
   token = newToken(*a);
   accounts_.push_back(std::move(a));
   if (!flush(net::Clock::now(), true)) {
@@ -660,7 +667,10 @@ bool AccountStore::consumeItem(Account& account, ItemType item) {
   const auto i = static_cast<size_t>(item);
   if (i >= account.items.size() || account.items[i] <= 0) return false;
   account.items[i]--;
-  if (!account.items[i] && account.loadoutItem == item) account.loadoutItem.reset();
+  if (!account.items[i]) {
+    if (account.defaults.item == item) account.defaults.item.reset();
+    for (auto& entry : account.builds) if (entry.second.item == item) entry.second.item.reset();
+  }
   markDirty(account);
   return true;
 }
@@ -700,7 +710,7 @@ std::optional<std::string> AccountStore::buy(Account& account, std::string_view 
 }
 
 std::optional<std::string> AccountStore::setLoadout(Account& account, const std::vector<std::string>& skills,
-                                                    const std::string& item) {
+                                                    const std::string& item, std::optional<Role> role) {
   if (skills.size() > rules::kMaxLoadoutSkills) return "最多带 " + std::to_string(rules::kMaxLoadoutSkills) + " 个技能";
   std::vector<SkillType> chosen;
   for (const std::string& key : skills) {
@@ -714,8 +724,9 @@ std::optional<std::string> AccountStore::setLoadout(Account& account, const std:
     chosenItem = itemByKey(item);
     if (!chosenItem || account.itemCount(*chosenItem) <= 0) return "背包里没有这个道具";
   }
-  account.loadoutSkills = std::move(chosen);
-  account.loadoutItem = chosenItem;
+  auto& build = role ? account.editBuild(*role) : account.defaults;
+  build.skills = std::move(chosen);
+  build.item = chosenItem;
   markDirty(account);
   return std::nullopt;
 }
@@ -732,19 +743,8 @@ void AccountStore::writeAccount(json::Writer& w, const Account& a) {
   w.beginObject();
   w.key("journey");
   a.journey.writeGoals(w);
-  writeRelics(w, a);
-  w.key("username").string(a.username).key("gold").integer(a.gold).key("diamonds").integer(a.diamonds);
-  w.key("roles").beginArray();
-  for (Role r : a.roles) w.string(roleConfig(r).key);
-  w.endArray().key("skills").beginArray();
-  for (SkillType s : a.skills) w.string(skillConfig(s).key);
-  w.endArray().key("items").beginObject();
-  for (size_t i = 0; i < a.items.size(); i++) w.key(itemConfig(static_cast<ItemType>(i)).key).integer(a.items[i]);
-  w.endObject().key("loadout").beginObject().key("skills").beginArray();
-  for (SkillType s : a.loadoutSkills) w.string(skillConfig(s).key);
-  w.endArray();
-  if (a.loadoutItem) w.key("item").string(itemConfig(*a.loadoutItem).key);
-  w.endObject().endObject();
+  writeProfile(w, a);
+  w.endObject();
 }
 
 }  // namespace game

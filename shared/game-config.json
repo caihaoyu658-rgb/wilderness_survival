@@ -191,7 +191,7 @@
     },
     "fox": {
       "name": "绯羽狐",
-      "description": "轻巧的短弓游侠。闯关时每第三箭额外射出两支绯羽箭，贴身时三箭可同时命中。",
+      "description": "轻巧的短弓游侠。闯关和 BOSS 战中，每第三箭额外射出两支绯羽箭，贴身时三箭可同时命中。",
       "campaignHp": 2, "campaignHaste": 6,
       "maxHp": 4, "speed": 1.18,
       "attack": "ranged", "damage": 1, "cooldown": 440,
@@ -199,7 +199,7 @@
     },
     "smith": {
       "name": "雷锻师",
-      "description": "挥动雷锤向前踏步横扫。闯关时每第三锤引雷，自动跳向身边最多四个敌人。",
+      "description": "挥动雷锤向前踏步横扫。闯关和 BOSS 战中，每第三锤引雷，自动跳向身边最多四个敌人。",
       "special": true, "price": { "gold": 1200 },
       "campaignHp": 3, "campaignHaste": 8,
       "maxHp": 9, "speed": 1.04,
@@ -208,13 +208,22 @@
     },
     "sol": {
       "name": "逐日使",
-      "description": "用日轮发射光弹。闯关时每第三发变为贯穿整排敌人的光束，多造成 2 点伤害。树木和岩石能挡住光束。",
+      "description": "用日轮发射光弹。闯关和 BOSS 战中，每第三发变为贯穿整排敌人的光束，多造成 2 点伤害。树木和岩石能挡住光束。",
       "special": true, "price": { "diamonds": 55 },
       "campaignHp": 2, "campaignHaste": 10,
       "maxHp": 5, "speed": 1,
       "attack": "ranged", "damage": 2, "cooldown": 720,
       "bulletSpeed": 650, "bulletRange": 600
     },
+    "ember": {
+      "name": "绯月",
+      "description": "单手剑横斩。绯月、澜音、风铃的基础属性和招式相同，每人可独立搭配装备与技能。",
+      "maxHp": 8, "speed": 1.1,
+      "attack": "melee", "damage": 2, "cooldown": 540,
+      "range": 52, "arc": 150, "knockback": 8, "lunge": 0
+    },
+    "tide":    { "name": "澜音", "base": "ember" },
+    "kestrel": { "name": "风铃", "base": "ember" },
     "sniper": {
       "campaignHp": 1, "campaignHaste": 12,
       "name": "狙击手",
@@ -308,6 +317,12 @@
       "price": { "gold": 950 },
       "cooldown": 11500, "damage": 2, "campaignBonus": 4,
       "range": 630, "radius": 22
+    },
+    "taunt": {
+      "name": "群体嘲讽",
+      "description": "让周围 320 像素内的所有怪物和首领优先攻击你，持续 5 秒。已锁定的攻击不会转向。仅闯关与 BOSS 战生效。",
+      "price": { "gold": 0 },
+      "cooldown": 15000, "duration": 5000, "radius": 320
     },
     "aegis": {
       "name": "星幕结界",
@@ -720,6 +735,24 @@
       "arc": 360,
       "knockback": 0,
       "warningMs": 1050
+    },
+    "dragon": {
+      "name": "永烬魔龙",
+      "boss": true,
+      "maxHp": 360,
+      "speed": 118,
+      "radius": 46,
+      "bodyRadius": 15,
+      "knockbackTaken": 0,
+      "attack": "melee",
+      "damage": 3,
+      "cooldown": 1350,
+      "range": 480,
+      "innerRadius": 78,
+      "arc": 76,
+      "knockback": 0,
+      "warningMs": 1450,
+      "burst": { "interval": 4500, "count": 10, "damage": 1, "speed": 210, "range": 800 }
     },
     "astrarch": {
       "name": "天穹之主",

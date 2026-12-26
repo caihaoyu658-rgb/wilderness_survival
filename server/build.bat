@@ -28,6 +28,6 @@ g++ -std=c++20 -O2 -Wall -Wextra -ffp-contract=off -D_WIN32_WINNT=0x0A00 -static
   %TESTFLAGS% -I"%SQLITE_DIR%" -o build\%TARGET%.exe ^
   src\main.cpp src\net\platform.cpp src\net\websocket_server.cpp ^
   src\util\json.cpp src\util\crypto.cpp ^
-  src\game\config.cpp src\game\accounts.cpp src\game\journey.cpp src\game\map.cpp src\game\pathfinding.cpp src\game\levels.cpp src\game\room.cpp src\game\team_room.cpp src\game\arena_room.cpp src\game\campaign_room.cpp src\game\trials.cpp src\game\siege_room.cpp src\game\game_server.cpp ^
+  src\game\config.cpp src\game\accounts.cpp src\game\journey.cpp src\game\gear.cpp src\game\dragon.cpp src\game\map.cpp src\game\pathfinding.cpp src\game\levels.cpp src\game\room.cpp src\game\team_room.cpp src\game\arena_room.cpp src\game\campaign_room.cpp src\game\trials.cpp src\game\siege_room.cpp src\game\game_server.cpp ^
   build\sqlite3550000.o -lws2_32 || exit /b 1
 echo [编译] 完成：build\%TARGET%.exe

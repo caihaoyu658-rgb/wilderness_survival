@@ -10,7 +10,7 @@
  *   键盘 / 鼠标 / 触屏摇杆 → updateMovement、updateAim → tryAttack 发送 attack
  *   服务端消息 → onServerMessage → 更新各单位的状态和外观 → 通过 hooks 通知 Vue 界面（血量、比分、关卡进度）
  *
- * 生命周期：Phaser 依次调用 init → create → 每帧 update。闯关换关时服务端发 levelStart，
+ * 生命周期：Phaser 依次调用 init → preload → create → 每帧 update。闯关换关时服务端发 levelStart，
  * 这里调用 scene.restart 用新地图重建整个场景；注意 restart 复用同一个实例，所以 init 里要把所有状态清空。
  */
 import Phaser from 'phaser'
@@ -58,6 +58,8 @@ import { GAME_CONFIG } from '../../../../shared/config'
 import { drawBeacons, drawMonsterHalo, encounterSeal, fillRing, shatterMonster, warnAttack } from '../encounterEffects'
 import { effectiveDamage } from '../battleLog'
 import { heroKey } from '../heroes'
+import { SWORD_HEROES, SWORD_SIZE, SWORD_FEET, barOffset, isSwordHero, poseUrl } from '../animeHeroes'
+import { decorateDragonArena } from '../dragonArena'
 import { objectives, paintTrial } from '../trials'
 import { drawAegis, drawSignature, drawStrike } from '../heroEffects'
 import type { VirtualInput } from '../input'
@@ -192,7 +194,7 @@ const MONSTER_DISPLAY_SCALE = 2.5
 const DASH_MS = 90
 /** 冲刺技能持续多久（毫秒），距离见配置 */
 const SKILL_DASH_MS = 160
-const AURA_COLORS = { shield: 0xf2d36b, aegis: 0x82ffdf, rage: 0xff6b5b, slow: 0x8fd4ff, haste: 0x9be37a }
+const AURA_COLORS = { taunt: 0xff8646, shield: 0xf2d36b, aegis: 0x82ffdf, rage: 0xff6b5b, slow: 0x8fd4ff, haste: 0x9be37a }
 type AuraKind = keyof typeof AURA_COLORS
 /** 毒圈的颜色 */
 const ZONE_COLOR = 0x7ac943
@@ -387,7 +389,7 @@ export class MainScene extends Phaser.Scene {
   private handledSkillTaps: number[] = [0, 0]
   private handledItemTaps = 0
   /** 跟着某个玩家或怪物走的光环（护盾、狂热、减速、疾风）：键是"id:种类"，结束时刻是场景时钟 */
-  private auras = new Map<string, { id: string; arc: Phaser.GameObjects.Arc; until: number }>()
+  private auras = new Map<string, { id: string; arc: Phaser.GameObjects.Arc; until: number; caster?: string }>()
   private mines = new Map<number, Phaser.GameObjects.Image>()
   private initialMines: MineState[] = []
   private barrels = new Map<number, Phaser.GameObjects.Image>()
@@ -459,6 +461,14 @@ export class MainScene extends Phaser.Scene {
     this.crystal = null
     // 不可能出现的值，保证新场景第一次一定会通知首领状态（可能需要清掉上一关的首领血条）
     this.lastBossKey = '-'
+  }
+
+  preload() {
+    // 中途加入的队员和对手也可能使用剑士。换关时沿用已经解码的图集。
+    for (const role of SWORD_HEROES) {
+      const key = heroKey(role)
+      if (!this.textures.exists(key)) this.load.image(key, poseUrl(role))
+    }
   }
 
   create() {
@@ -816,6 +826,24 @@ export class MainScene extends Phaser.Scene {
         drawAegis(this, x, y, SKILL_STATS.aegis.radius ?? 185)
         for (const ally of msg.allies ?? []) this.addAura(ally, 'aegis', ms)
         break
+      case 'taunt': {
+        const radius = SKILL_STATS.taunt.radius ?? 320
+        const targets = msg.targets ?? []
+        const wave = this.add.circle(x, y, radius, 0xff7136, .12).setStrokeStyle(4, 0xffbb62).setDepth(6.9).setScale(.1)
+        this.tweens.add({ targets: wave, scale: 1, duration: 360, ease: 'Quad.easeOut' })
+        this.tweens.add({ targets: wave, alpha: 0, delay: 320, duration: 400, onComplete: () => wave.destroy() })
+        for (const enemy of targets) {
+          const m = this.monsters.get(enemy)
+          if (!m) continue
+          m.alerted = true
+          this.addAura(enemy, 'taunt', ms ?? 0, id)
+          this.floatText(m.image.x, m.image.y - m.size / 2 - 8, '!', '#ffb65b', 23)
+        }
+        if (id === this.self.id) {
+          this.hooks.onNotice?.(targets.length ? `群体嘲讽 · 已吸引 ${targets.length} 个敌人` : '群体嘲讽 · 范围内没有敌人')
+        }
+        break
+      }
       case 'rage':
         this.addAura(id, 'rage', ms)
         break
@@ -844,7 +872,7 @@ export class MainScene extends Phaser.Scene {
 
   /** welcome 和 playerJoined 都可能携带倒地或剩余增益，不能等下一次战斗事件。 */
   private restorePlayerState(p: PlayerState) {
-    if (!p.alive && this.mode === 'campaign') {
+    if (!p.alive && this.campaign) {
       this.addDownMarker(p.id, p.x, p.y, p.rescueProgress)
       if (p.id !== this.self.id && p.respawnMs != null) this.respawnAt.set(p.id, Date.now() + p.respawnMs)
     }
@@ -859,13 +887,14 @@ export class MainScene extends Phaser.Scene {
     return this.auras.size > 0 && time < (this.auras.get(`${this.self.id}:${kind}`)?.until ?? 0)
   }
 
-  private addAura(id: string, kind: AuraKind, ms?: number) {
+  private addAura(id: string, kind: AuraKind, ms?: number, caster?: string) {
     if (!ms || ms <= 0) return
     const key = `${id}:${kind}`
     // 网络事件可能在首帧前或标签页挂起时到达，不能从上一帧的 time.now 起算。
     const until = performance.now() + ms
     const active = this.auras.get(key)
     if (active) {
+      active.caster = caster
       active.until = kind === 'shield' || kind === 'aegis' ? Math.max(active.until, until) : until
       return
     }
@@ -874,7 +903,7 @@ export class MainScene extends Phaser.Scene {
     const radius = monster ? monster.size / 2 + 4 : HERO_DISPLAY_SIZE / 2 + 9
     const arc = this.add.circle(0, 0, radius, color, 0.14).setStrokeStyle(3, color, 0.9).setDepth(9.6)
     this.tweens.add({ targets: arc, alpha: 0.55, duration: 300, yoyo: true, repeat: -1 })
-    this.auras.set(key, { id, arc, until })
+    this.auras.set(key, { id, arc, until, caster })
     const p = this.positionOf(id)
     if (p) arc.setPosition(p.x, p.y)
   }
@@ -891,7 +920,8 @@ export class MainScene extends Phaser.Scene {
   private updateShields(time: number) {
     for (const [key, a] of this.auras) {
       const p = this.positionOf(a.id)
-      if (!p || time >= a.until) {
+      const casterLost = a.caster && !(a.caster === this.self.id ? this.alive : this.remotes.get(a.caster)?.alive)
+      if (!p || time >= a.until || casterLost) {
         this.removeAura(key)
       } else {
         const alive = a.id === this.self.id ? this.alive : this.remotes.get(a.id)?.alive ?? true
@@ -906,7 +936,7 @@ export class MainScene extends Phaser.Scene {
     if (this.mines.has(m.id)) return
     // 自己人埋的雷看得清楚；团队对战里敌人埋的只有淡淡的影子
     const ownerTeam = this.teamOf(m.ownerId)
-    const ally = this.mode === 'campaign' || ownerTeam === this.self.team
+    const ally = !!this.campaign || ownerTeam === this.self.team
     const image = this.add.image(m.x, m.y, 'mine').setDepth(6.7).setAlpha(ally ? 1 : 0.3)
     image.setScale(0.3)
     this.tweens.add({ targets: image, scale: 1, duration: 200, ease: 'Back.easeOut' })
@@ -991,7 +1021,8 @@ export class MainScene extends Phaser.Scene {
       this.setHpBar(r.hpBar, hp, r.maxHp)
     }
     const p = this.positionOf(id)
-    if (p) this.floatText(p.x + 12, p.y - HERO_DISPLAY_SIZE / 2, `+${amount}`, '#9be37a', 15)
+    const role = id === this.self.id ? this.self.role : this.remotes.get(id)?.role
+    if (p && role) this.floatText(p.x + 12, p.y - barOffset(role), `+${amount}`, '#9be37a', 15)
   }
 
   private onReward(msg: RewardInfo) {
@@ -999,7 +1030,7 @@ export class MainScene extends Phaser.Scene {
     const parts: string[] = []
     if (msg.gold > 0) parts.push(`+${msg.gold} 金`)
     if (msg.diamonds > 0) parts.push(`+${msg.diamonds} 钻`)
-    if (parts.length) this.floatText(this.player.x, this.player.y - HERO_DISPLAY_SIZE / 2 - 14, parts.join(' '), '#f2c14e', 14)
+    if (parts.length) this.floatText(this.player.x, this.player.y - barOffset(this.self.role) - 14, parts.join(' '), '#f2c14e', 14)
   }
 
   private updateMovement(time: number) {
@@ -1249,7 +1280,12 @@ export class MainScene extends Phaser.Scene {
     for (const m of this.monsters.values()) {
       const dx = m.targetX - m.image.x
       const dy = m.targetY - m.image.y
-      if (Math.abs(dx) > 0.5) m.image.setFlipX(dx < 0)
+      const cast = m.type === 'dragon' ? this.campaign?.trial?.dragon : undefined
+      const action = cast?.action
+      const down = action === 'stunned'
+      if (cast && (action === 'breath' || action === 'blaze' || action === 'aim' || action === 'dive' || action === 'flight'))
+        m.image.setFlipX(cast.to.x < cast.from.x)
+      else if (Math.abs(dx) > 0.5) m.image.setFlipX(dx < 0)
       const x = m.image.x + dx * t, y = m.image.y + dy * t
       this.placeMonster(m, x, y)
       // 只偏移绘制原点，保持瞄准与插值坐标不受飞行、出招动作影响。
@@ -1258,20 +1294,21 @@ export class MainScene extends Phaser.Scene {
       const flying = winged || m.type === 'ghost' || m.type === 'lich'
       const step = Math.hypot(dx, dy) * t
       m.stride += step * .18
-      const bob = flying ? Math.sin(phase * .006) * 2.3 + 2 : Math.abs(Math.sin(m.stride)) * Math.min(1.7, step)
+      const bob = down ? -8 : action === 'dive' ? 13 : flying ? Math.sin(phase * .006) * 2.3 + 2 : Math.abs(Math.sin(m.stride)) * Math.min(1.7, step)
       const recoil = Math.sin(Math.min(1, (now - m.attackAt) / 210) * Math.PI)
       if (winged) {
-        const fold = (1 - Math.cos(phase * (m.boss ? .007 : .023))) / 2
+        const fold = down ? 1 : action === 'blaze' || action === 'eruption' ? 0
+          : (1 - Math.cos(phase * (action === 'nova' || action === 'dive' ? .016 : m.boss ? .007 : .023))) / 2
         const frame = 'wing' + Math.round(fold * (WING_FRAMES - 1))
         if (m.image.frame.name !== frame) m.image.setFrame(frame)
       }
       if (m.type !== 'prism') {
-        const sway = flying ? Math.sin(phase * .005) * .04 : Math.sin(m.stride) * Math.min(.075, step * .04)
+        const sway = down ? -.20 : flying ? Math.sin(phase * .005) * .04 : Math.sin(m.stride) * Math.min(.075, step * .04)
         m.image.setRotation(sway + (m.image.flipX ? -1 : 1) * recoil * .15)
         m.image.setOrigin(.5, .5 + bob / m.size + recoil * .055)
         m.shadow.setScale(1 - bob * .035)
       }
-      if (m.boss || m.glow)
+      if (m.type !== 'dragon' && (m.boss || m.glow))
         drawMonsterHalo(this.monsterHalos, x, y, m.size, phase, MONSTER_COLORS[m.type], m.boss, m.enraged)
     }
   }
@@ -1319,7 +1356,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   private emitParty() {
-    if (this.mode !== 'campaign') return
+    if (!this.campaign) return
     const s = this.self
     const members: PartyMember[] = [
       { id: s.id, name: s.name, role: s.role, hp: s.hp, maxHp: s.maxHp, alive: this.alive, kills: s.kills, self: true },
@@ -1380,6 +1417,8 @@ export class MainScene extends Phaser.Scene {
       case 'playerLeft': {
         const name = this.remotes.get(msg.id)?.name
         this.removeRemote(msg.id)
+        this.removeDownMarker(msg.id)
+        this.respawnAt.delete(msg.id)
         if (name) this.hooks.onNotice?.(`${name} 离开了`)
         break
       }
@@ -1424,7 +1463,7 @@ export class MainScene extends Phaser.Scene {
             this.hooks.onDamage?.(amount, hitSelf ? this.nameOf(msg.by) : undefined)
           }
         }
-        this.onDamaged(msg.id, msg.hp, msg.amount, msg.kx ?? 0, msg.ky ?? 0)
+        this.onDamaged(msg)
         break
       }
       case 'explosion':
@@ -1571,6 +1610,13 @@ export class MainScene extends Phaser.Scene {
         const run = msg.campaign.runs?.find(p => p.name === this.self.name)
         if (run && run.attackMs > 0) this.self.attackMs = run.attackMs
         const t = msg.campaign.trial
+        const action = t?.dragon?.action
+        if (t?.dragon && action !== previous?.trial?.dragon?.action) {
+          const dragon = this.monsters.get(t.dragon.id)
+          if (dragon && (action === 'blaze' || action === 'sweep')) dragon.attackAt = this.time.now
+          if (action === 'stunned' || action === 'eruption') this.cameras.main.shake(200,.006)
+          if (action === 'stunned') this.hooks.onNotice?.('冰晶碎裂！全队回复 2 点生命，趁机进攻')
+        }
         if (t?.kind === 'pearls' && t.progress > (previous?.trial?.progress ?? 0)) {
           const altar = t.points[0]
           this.burst(altar.x,altar.y,0x93ffde,1.7)
@@ -1725,12 +1771,14 @@ export class MainScene extends Phaser.Scene {
     })
   }
 
-  private onDamaged(id: string, hp: number, amount: number, kx: number, ky: number) {
+  private onDamaged(msg: Extract<ServerMessage, { type: 'damaged' }>) {
+    const { id, hp, amount, kx = 0, ky = 0, crit, guarded } = msg
+    const label = guarded ? '格挡' : crit ? '暴击' : ''
     const knocked = kx !== 0 || ky !== 0
     if (id === this.self.id) {
       this.self.hp = hp
       this.setHpBar(this.selfView.hpBar, hp, this.self.maxHp)
-      this.hitEffect(this.selfView.image, this.player.x, this.player.y - HERO_DISPLAY_SIZE / 2, amount, '#ff8a7a')
+      this.hitEffect(this.selfView.image, this.player.x, this.player.y - barOffset(this.self.role), amount, '#ff8a7a', label)
       if (amount > 0) playCue('hurt')
       this.shake(120, 0.005)
       // 被击退：自己的位置由自己计算，所以在这里推开自己，之后照常上报
@@ -1745,7 +1793,7 @@ export class MainScene extends Phaser.Scene {
     if (r) {
       r.hp = hp
       this.setHpBar(r.hpBar, hp, r.maxHp)
-      this.hitEffect(r.image, r.image.x, r.image.y - HERO_DISPLAY_SIZE / 2, amount, '#ff8a7a')
+      this.hitEffect(r.image, r.image.x, r.image.y - barOffset(r.role), amount, '#ff8a7a', label)
       if (knocked) {
         r.targetX += kx
         r.targetY += ky
@@ -1756,7 +1804,7 @@ export class MainScene extends Phaser.Scene {
     if (m) {
       m.hp = hp
       if (m.hpBar) this.setHpBar(m.hpBar, hp, m.maxHp)
-      this.hitEffect(m.image, m.image.x, m.image.y - m.size / 2, amount, '#ffe08a', m.enraged ? ENRAGE_TINT : undefined)
+      this.hitEffect(m.image, m.image.x, m.image.y - m.size / 2, amount, '#ffe08a', label, m.enraged ? ENRAGE_TINT : undefined)
       // 怪物已经在服务端被推开：立刻跳过去一大半，剩下的交给插值，看起来是被"打飞"的
       if (knocked) {
         this.placeMonster(m, m.image.x + kx * 0.7, m.image.y + ky * 0.7)
@@ -1767,7 +1815,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** 受击反馈：贴图闪白，头顶飘出伤害数字。tint 是闪白之后要恢复的染色（狂暴的首领） */
-  private hitEffect(image: Phaser.GameObjects.Image, x: number, y: number, amount: number, color: string, tint?: number) {
+  private hitEffect(image: Phaser.GameObjects.Image, x: number, y: number, amount: number, color: string, label: string, tint?: number) {
     this.spark(image.x, image.y)
     image.setTintFill(0xffffff)
     this.time.delayedCall(90, () => {
@@ -1775,7 +1823,8 @@ export class MainScene extends Phaser.Scene {
       image.clearTint()
       if (tint !== undefined) image.setTint(tint)
     })
-    this.floatText(x, y, `-${amount}`, color)
+    if (label) this.floatText(x, y, label + (amount ? ' −' + amount : ''), label === '暴击' ? '#ffb836' : '#81f5ff', 19)
+    else this.floatText(x, y, `-${amount}`, color)
   }
 
   /** 头顶飘出一行字（伤害数字、回血数字、感叹号），向上飘并淡出 */
@@ -1816,7 +1865,7 @@ export class MainScene extends Phaser.Scene {
       if (id !== this.self.id) this.hooks.onNotice?.(`${killerName} 击败了 ${victimName}`)
     }
 
-    if (this.mode === 'campaign') {
+    if (this.campaign) {
       const p = this.positionOf(id)
       if (p) this.addDownMarker(id, p.x, p.y)
       if (id !== this.self.id) this.respawnAt.set(id, Date.now() + respawnMs)
@@ -1845,7 +1894,7 @@ export class MainScene extends Phaser.Scene {
     this.respawnAt.delete(id)
     this.removeAura(`${id}:haste`)
     this.removeAura(`${id}:slow`)
-    if (this.mode === 'campaign') this.addAura(id, 'shield', GAME_CONFIG.campaign.protectionMs)
+    if (this.campaign) this.addAura(id, 'shield', GAME_CONFIG.campaign.protectionMs)
     if (this.mode === 'arena') {
       this.removeAura(`${id}:rage`)
       this.addAura(id, 'shield', GAME_CONFIG.arena.protectionMs)
@@ -1917,10 +1966,11 @@ export class MainScene extends Phaser.Scene {
     if (id === this.self.id) return this.self.name
     if (id === METEOR_ID) return '陨石'
     if (id === ZONE_ID) return '毒雾'
+    if (id === 'field') return '场地机关'
     const name = this.remotes.get(id)?.name ?? this.monsters.get(id)?.name
     if (name) return name
     // 攻击者已经离开（玩家退出或怪物先被击败），闯关模式中多半是怪物
-    return this.mode === 'campaign' ? '怪物' : '神秘人'
+    return this.campaign ? '怪物' : '神秘人'
   }
 
   private teamOf(id: string): Team | undefined {
@@ -1940,6 +1990,7 @@ export class MainScene extends Phaser.Scene {
     const monster = this.monsters.get(ownerId)
     if (monster?.type === 'prism') return 0xffad35
     if (monster?.type === 'moth') return MONSTER_COLORS.moth
+    if (monster?.type === 'dragon') return 0xff7024
     if (monster?.type === 'astrarch') return 0xff5478
     if (monster?.type === 'lich') return 0xe581ff
     if (monster || ownerId.startsWith('m')) return ENEMY_BULLET_COLOR
@@ -1997,8 +2048,8 @@ export class MainScene extends Phaser.Scene {
     const sprite = this.add.image(b.x, b.y, arrow ? 'arrow' : 'bullet').setDepth(12)
     if (arrow) sprite.setRotation(Math.atan2(b.vy, b.vx)).setScale(role === 'sniper' ? 1.25 : 1)
     else sprite.setTint(this.bulletColor(b.ownerId)).setScale(enemy ? 1.2 : 1)
-    if (this.mode === 'campaign' && role === 'fox') sprite.setTint(0xff96bb)
-    if (this.mode === 'campaign' && role === 'sol') sprite.setTint(0xffc357).setScale(1.45)
+    if (this.campaign && role === 'fox') sprite.setTint(0xff96bb)
+    if (this.campaign && role === 'sol') sprite.setTint(0xffc357).setScale(1.45)
     this.bullets.set(b.id, { sprite, vx: b.vx, vy: b.vy, enemy })
   }
 
@@ -2282,7 +2333,7 @@ export class MainScene extends Phaser.Scene {
   private addMonster(m: MonsterState, animate = false) {
     if (this.monsters.has(m.id)) return
     // 精英怪画得大一点，脚下一圈金光（受击范围不变）
-    const size = m.radius * MONSTER_DISPLAY_SCALE * (m.faust ? 1.35 : m.elite ? ELITE_SCALE : 1)
+    const size = m.radius * MONSTER_DISPLAY_SCALE * (m.type === 'dragon' ? 1.65 : m.faust ? 1.35 : m.elite ? ELITE_SCALE : 1)
     const glow = m.elite ? this.add.ellipse(m.x, m.y, size * 0.95, size * 0.36, ELITE_COLOR, 0.35).setDepth(6.95) : null
     const shadow = this.add.ellipse(m.x, m.y, size * 0.75, size * 0.26, 0x000000, 0.3).setDepth(7)
     const image = this.add.image(m.x, m.y, m.faust ? 'faust' : monsterTextureKey(m.type), hasWings(m.type) ? 'wing0' : undefined)
@@ -2314,6 +2365,7 @@ export class MainScene extends Phaser.Scene {
     if (hpBar) this.setHpBar(hpBar, m.hp, m.maxHp)
     this.placeMonster(view, m.x, m.y)
     this.monsters.set(m.id, view)
+    if (m.tauntedBy && m.tauntMs) this.addAura(m.id, 'taunt', m.tauntMs, m.tauntedBy)
 
     const alpha = m.type === 'ghost' ? GHOST_ALPHA : 1
     image.setAlpha(alpha)
@@ -2375,6 +2427,10 @@ export class MainScene extends Phaser.Scene {
       else if (light < .5) t.tint = 0xeef7ff
       else if (light > 1.6) t.tint = 0xfffbd2
     })
+    if (this.world.seed === 'dragon-caldera') {
+      decorateDragonArena(this, this.map, tileSize)
+      return layer
+    }
     if (region) {
       decorateRegion(this, this.map, region, tileSize, variantAt)
       return layer
@@ -2477,9 +2533,12 @@ export class MainScene extends Phaser.Scene {
       .ellipse(p.x, p.y, 36, 13, color, 0.28)
       .setStrokeStyle(2.5, color, 0.95)
       .setDepth(depth - 0.5)
+    const hd = isSwordHero(p.role)
+    const size = hd ? SWORD_SIZE : HERO_DISPLAY_SIZE
     const image = this.add
       .image(p.x, p.y, heroKey(p.role), 'pose0')
-      .setDisplaySize(HERO_DISPLAY_SIZE, HERO_DISPLAY_SIZE)
+      .setDisplaySize(size, size)
+      .setOrigin(.5, hd ? SWORD_FEET - 17 / size : .5)
       .setDepth(depth)
     const label = this.add
       .text(p.x, p.y, p.name, {
@@ -2521,8 +2580,9 @@ export class MainScene extends Phaser.Scene {
     image.setPosition(x, y).setFrame('pose' + pose)
     ring.setPosition(x, y + 17)
     shadow.setPosition(x + 1, y + 18)
-    this.placeHpBar(hpBar, x, y - 27)
-    label.setPosition(x, y - 31)
+    const barY = y - barOffset(view.role)
+    this.placeHpBar(hpBar, x, barY)
+    label.setPosition(x, barY - 4)
   }
 
   private strike(view: PlayerView, dx: number, dy: number) {

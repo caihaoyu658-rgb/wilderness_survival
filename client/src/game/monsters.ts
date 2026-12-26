@@ -1,4 +1,5 @@
 import type { MonsterType } from '../../../shared/protocol'
+import { drawDragon } from './dragonArt'
 
 /**
  * 闯关模式的怪物外观：和预设角色一样用 Canvas 代码绘制，不需要美术素材。
@@ -10,7 +11,7 @@ export const MONSTER_TEXTURE_SIZE = 96
 export const WING_FRAMES = 5
 
 export function hasWings(type: MonsterType) {
-  return type === 'moth' || type === 'bat' || type === 'astrarch'
+  return type === 'moth' || type === 'bat' || type === 'astrarch' || type === 'dragon'
 }
 
 /** 怪物主色：被击败时的碎片、受击特效 */
@@ -31,6 +32,7 @@ export const MONSTER_COLORS: Record<MonsterType, number> = {
   moth: 0xff79cd,
   bell: 0xffb84a,
   astrarch: 0x70e6ff,
+  dragon: 0xff542c,
 }
 
 type Ctx = CanvasRenderingContext2D
@@ -531,6 +533,7 @@ const DRAW: Record<MonsterType, (ctx: Ctx, fold: number) => void> = {
     polygon(ctx, [27, 47, 32, 41, 37, 47, 32, 55], '#de4591')
     polygon(ctx, [27, 47, 32, 41, 32, 50], '#ffecd3')
   },
+  dragon: drawDragon,
 }
 
 export function monsterTextureKey(type: MonsterType): string {
@@ -543,6 +546,12 @@ export function renderMonster(type: MonsterType, size = MONSTER_TEXTURE_SIZE): H
   canvas.width = size * frames
   canvas.height = size
   const ctx = canvas.getContext('2d')!
+  // 魔龙的扫描线只有一像素高，先按原图生成再缩放，避免非整数尺寸出现透底细缝。
+  if (type === 'dragon' && size !== MONSTER_TEXTURE_SIZE) {
+    ctx.imageSmoothingEnabled = size < MONSTER_TEXTURE_SIZE
+    ctx.drawImage(renderMonster(type), 0, 0, canvas.width, canvas.height)
+    return canvas
+  }
   ctx.scale(size / 64, size / 64)
   for (let i = 0; i < frames; i++) {
     ctx.save()

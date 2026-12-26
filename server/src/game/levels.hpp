@@ -28,7 +28,7 @@ struct WaveSpawn {
  */
 enum class LevelFeature {
   None, Fog, Meteors, Defend, Shrink, Survive, Treasure, Elite, Barrels, Beacons,
-  Pearls, Tide, Escort, Whirlpool, Tiles, Mirror, Shade, Bounty, Buds, Chain, Turrets, Beam, Finale
+  Pearls, Tide, Escort, Whirlpool, Tiles, Mirror, Shade, Bounty, Buds, Chain, Turrets, Beam, Finale, Dragon
 };
 
 /** 协议中的名字（"fog" / "meteors" / "defend"），None 返回空指针 */
@@ -50,6 +50,11 @@ struct LevelDef {
   /** 坚守关卡要坚持多久（毫秒）；这时 waves 只有一项，是随机刷怪的种类和权重 */
   int surviveMs = 0;
   Twist twist = Twist::None;
+  /** 独立首领战用同一波敌人打完三阶段。初始机关取 feature，转阶段保留首领和随从。 */
+  struct Challenge {
+    LevelFeature middle, finale;
+    double hpScale;
+  } challenge{};
 };
 
 /** 这一关有没有首领 */
@@ -57,5 +62,8 @@ bool hasBoss(const LevelDef& level);
 
 /** 闯关模式的全部关卡，按顺序挑战 */
 const std::vector<LevelDef>& campaignLevels();
+
+/** 独立选择，胜利即结算。与 40 关远征的关号、装备强化和通关奖励隔离。 */
+const std::vector<LevelDef>& bossLevels();
 
 }  // namespace game

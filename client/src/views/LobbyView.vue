@@ -7,6 +7,7 @@ import type {
   ClientMessage,
   GameMode,
   GoalResult,
+  GearSlot,
   ItemId,
   LevelFeature,
   Role,
@@ -21,6 +22,12 @@ import { liveRoles as ROLE_STATS } from '@/net/GameClient'
 import { ROOM_NAME_MAX_CHARS } from '../../../shared/rules'
 import AppIcon from '@/components/AppIcon.vue'
 import AvatarImage from '@/components/AvatarImage.vue'
+import SwordPortrait from '@/components/SwordPortrait.vue'
+import SwordGallery from '@/components/SwordGallery.vue'
+import { isSwordHero, type SwordHero } from '@/game/animeHeroes'
+import BossBriefing from '@/components/BossBriefing.vue'
+import GearIcon from '@/components/GearIcon.vue'
+import { GEAR_SLOTS, BOSS_NAMES, gearBonuses, gearInfo } from '@/game/gear'
 import BagDialog from '@/components/BagDialog.vue'
 import JourneyDialog from '@/components/JourneyDialog.vue'
 import { readyCount } from '@/game/journey'
@@ -61,6 +68,9 @@ const status = ref<LobbyStatus>('connecting')
 const teamRoom = computed(() => lobby.value?.team)
 const arenaSize = ref<2 | 3>(2)
 const expedition = ref(false)
+const bossMode = computed(() => profile.mode === 'boss')
+const adventure = computed(() => bossMode.value || profile.mode === 'campaign')
+const bossLevel = ref(1)
 const arenaMode = computed(() => profile.mode === 'arena')
 const siegeMode = computed(() => profile.mode === 'siege')
 const needsSiegeUpdate = computed(() => siegeMode.value && status.value === 'online' && !lobby.value?.supportsSiege)
@@ -84,7 +94,7 @@ const draftBots = computed(() => {
   return { botAttacker, botDefenders: total - Number(botAttacker) }
 })
 const rooms = computed(() => lobby.value?.rooms.filter(r =>
-  !!r.arena === arenaMode.value && !!r.siege === siegeMode.value,
+  !!r.boss === bossMode.value && !!r.arena === arenaMode.value && !!r.siege === siegeMode.value,
 ) ?? [])
 const arena = GAME_CONFIG.arena
 /** 自己所在的等待室。进入房间后以服务器下发的阵营和地图为准。 */
@@ -144,6 +154,7 @@ const MODES = [
   { id: 'campaign', name: '组队闯关', icon: 'flag', desc: '1–4 人 · 40 关荒野远征' },
   { id: 'arena', name: '好友竞技', icon: 'swords', desc: '双人决斗 · 三人混战' },
   { id: 'team', name: '团队对战', icon: 'users', desc: '红蓝阵营 · 随时加入' },
+  { id: 'boss', name: 'BOSS 挑战', icon: 'skull', desc: '1–4 人 · 四场高难首领战 · 掉落永久装备' },
 ] as const satisfies readonly { id: GameMode; name: string; icon: string; desc: string }[]
 
 const TEAM_OPTIONS: { value: TeamChoice; label: string }[] = [
@@ -164,7 +175,7 @@ const FEATURE_NAMES: Record<LevelFeature, string> = {
   beacons: '点灯',
   pearls: '运珠', tide: '潮汐', escort: '护送', whirlpool: '涡流',
   tiles: '地刺', mirror: '反弹', shade: '避暑', bounty: '悬赏',
-  buds: '采花', chain: '连杀', turrets: '炮台', beam: '光束', finale: '终章',
+  buds: '采花', chain: '连杀', turrets: '炮台', beam: '光束', finale: '终章', dragon: '龙巢',
 }
 
 const selectedRole = computed(() => roleInfo(profile.role))
@@ -174,7 +185,10 @@ function heroHp(role: Role) {
   const stats = ROLE_STATS[role]
   // 守方采用独立的战斗倍率，和 SiegeRoom 中的换算一致。
   if (siegeMode.value) return stats.maxHp * 10 + 55
-  return stats.maxHp + (arenaMode.value ? arena.bonusHp : profile.mode === 'campaign' ? stats.campaignHp ?? 0 : 0)
+  if (!adventure.value) return stats.maxHp + (arenaMode.value ? arena.bonusHp : 0)
+  const a = account.value
+  const relic = GAME_CONFIG.relics.find(r => r.id === (a?.builds?.[role]?.relic ?? a?.equippedRelic))
+  return stats.maxHp + (stats.campaignHp ?? 0) + (relic?.hp ?? 0) + (a ? gearBonuses(a, role).hp : 0)
 }
 
 // ---------------------------------------------------------------- 账号、商店、背包
@@ -216,11 +230,20 @@ function onGoalResult(result: GoalResult) {
   goalPending.value = ''
   goalResult.value = result
 }
+const equipment = computed(() => {
+  const a = account.value
+  const slots = a?.builds?.[profile.role]?.slots
+  return (Object.keys(GEAR_SLOTS) as GearSlot[]).map(slot => ({
+    slot, item: a?.gear?.find(item => item.uid === slots?.[slot]),
+  }))
+})
 const shopOpen = ref(false)
 const shopTab = ref<ShopKind>('skill')
 const bagOpen = ref(false)
+const galleryOpen = ref(false)
+const initialSlot = ref<GearSlot>()
 // 购买、装备和出战栏共用一个 shopResult；出战栏是全量覆盖，必须等最新账号快照再改下一次。
-type ShopAction = Extract<ClientMessage, { type: 'buy' | 'equipRelic' | 'setLoadout' }>
+type ShopAction = Extract<ClientMessage, { type: 'buy' | 'equipRelic' | 'setLoadout' | 'equipGear' | 'salvageGear' }>
 const shopPending = ref<{ type: ShopAction['type']; confirmed: boolean } | null>(null)
 const shopBusy = computed(() => !!shopPending.value)
 const shopMessage = ref<{ ok: boolean; text: string } | null>(null)
@@ -238,6 +261,7 @@ function openShop(tab: ShopKind) {
 }
 
 function openBag() {
+  initialSlot.value = undefined
   shopMessage.value = null
   bagOpen.value = true
 }
@@ -246,6 +270,12 @@ function openBag() {
 function pickRole(role: Role) {
   if (ownsRole(account.value, role)) profile.role = role
   else openShop('role')
+}
+
+function chooseSword(role: SwordHero, equip: boolean) {
+  galleryOpen.value = false
+  pickRole(role)
+  if (equip) openBag()
 }
 
 function sendShopAction(action: ShopAction) {
@@ -260,11 +290,19 @@ function buy(kind: ShopKind, id: string, count: number) {
 }
 
 function equipRelic(id: string) {
-  sendShopAction({ type: 'equipRelic', id })
+  sendShopAction({ type: 'equipRelic', role: profile.role, id })
+}
+
+function equipGear(slot: GearSlot, uid: number) {
+  sendShopAction({ type: 'equipGear', role: profile.role, slot, uid })
+}
+
+function salvageGear(uid: number) {
+  sendShopAction({ type: 'salvageGear', uid })
 }
 
 function setLoadout(skills: SkillId[], item: ItemId | undefined) {
-  sendShopAction({ type: 'setLoadout', skills, item })
+  sendShopAction({ type: 'setLoadout', role: profile.role, skills, item })
 }
 
 function onShopResult(ok: boolean, reason?: string) {
@@ -278,6 +316,14 @@ function onShopResult(ok: boolean, reason?: string) {
 
 function onAccount(a: AccountState) {
   account.value = a
+  if (route.query.gear) {
+    const drop = a.gear.find(item => item.uid === Number(route.query.gear))
+    if (drop) {
+      initialSlot.value = gearInfo(drop.id).slot
+      bagOpen.value = true
+    }
+    router.replace({ name: 'lobby' })
+  }
   // 领取奖励、其他设备也会推送账号；只有本次成功回执之后的快照才能解除锁定。
   if (!shopPending.value?.confirmed) return
   if (shopPending.value.type === 'buy' && shopOpen.value) {
@@ -293,16 +339,18 @@ function attackRangeText(role: Role): string {
 
 const previewRing = computed(() => {
   if (arenaMode.value) return '#ffce69'
-  if (profile.mode === 'campaign') return ALLY_CSS
+  if (adventure.value) return ALLY_CSS
   return profile.team === 'auto' ? 'var(--accent)' : TEAM_CSS[profile.team]
 })
 const previewModeText = computed(() => {
   if (arenaMode.value) return (myRoom.value?.maxPlayers ?? arenaSize.value) === 3 ? '双溪渡口 · 三人混战' : '星湖林地 · 双人决斗'
+  if (bossMode.value) return BOSS_NAMES[myRoom.value?.startLevel ?? bossLevel.value]
   if (profile.mode === 'campaign') return myRoom.value ? `房间：${myRoom.value.name}` : '创建或加入一个房间'
   return profile.team === 'auto' ? '进入后分到人少的一队' : `加入${TEAM_NAMES[profile.team]}`
 })
 const startText = computed(() => {
   if (profile.mode === 'team') return '开始游戏'
+  if (bossMode.value && (!myRoom.value || isHost.value)) return myRoom.value ? '开始挑战' : '创建 BOSS 房间'
   if (!myRoom.value) return siegeMode.value ? '创建攻防房间' : arenaMode.value ? '创建竞技房间' : '创建闯关房间'
   if ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value) return '等待玩家加入…'
   return isHost.value ? '开始游戏' : '等待房主开始…'
@@ -313,6 +361,7 @@ const startDisabled = computed(
 )
 
 function roomStatusText(room: RoomInfo): string {
+  if (room.boss) return '待挑战 · ' + BOSS_NAMES[room.level]
   if (room.siege) return `${siegeMaps[room.level - 1]?.name} · ${room.maxPlayers - 1} 守 1 攻`
   if (room.arena) return room.maxPlayers === 2 ? '双人决斗' : '三人混战'
   if (room.expedition) return '星火远征 · ' + (room.status === 'complete' ? '已通关' : '第 ' + room.level + ' 关')
@@ -350,6 +399,7 @@ function createRoom() {
     ...member(),
     roomName: roomName.value.trim() || undefined,
     expedition: profile.mode === 'campaign' && expedition.value && lobby.value?.supportsExpedition || undefined,
+    bossLevel: bossMode.value ? bossLevel.value : undefined,
     arenaSize: arenaMode.value ? arenaSize.value : undefined,
     siegeSize: siegeMode.value ? siegeSize.value : undefined,
     siegeMap: siegeMode.value ? siegeMap.value : undefined,
@@ -361,6 +411,7 @@ function createRoom() {
 function joinRoom(room: RoomInfo) {
   if (busy.value || !account.value || status.value !== 'online' || !canJoin(room) || myRoom.value) return
   profile.mode = roomKind(room)
+  if (room.boss) bossLevel.value = room.level
   roomError.value = ''
   roomBusy.value = true
   // 已经开始的房间直接进游戏中途加入；等待中的房间先进去等房主开始
@@ -465,6 +516,7 @@ function receiveRoom(room: WaitingRoom | null) {
   if (!room) { resetRequest(); return }
   dismissInvite()
   profile.mode = roomKind(room)
+  if (room.boss) bossLevel.value = room.startLevel
   roomError.value = ''
   if (autoStart) {
     autoStart = false
@@ -682,7 +734,8 @@ onBeforeUnmount(() => {
               <template v-else>无法连接服务器，正在重试…</template>
             </div>
 
-            <template v-if="arenaMode">
+            <BossBriefing v-if="bossMode" :stage="bossLevel" :locked="false" @choose="bossLevel = $event" />
+            <template v-else-if="arenaMode">
               <h2>星湖竞技场</h2>
               <div class="sizes">
                 <button v-for="n in [2,3] as const" :key="n" class="btn btn-ghost" :class="{chosen:arenaSize===n}"
@@ -757,14 +810,15 @@ onBeforeUnmount(() => {
                 : '好友可在水晶攻防列表加入。开局前可在空位添加人机。' }}
             </p>
             <p v-else-if="siegeMode" class="hint tight">好友可在水晶攻防列表加入。房主可在开局前更换地图和进攻者。</p>
+            <p v-else-if="bossMode" class="hint tight">建房后可单人开始，或等好友加入。开战后锁定阵容。</p>
             <p v-else class="hint tight">{{ arenaMode ? '朋友可在好友竞技列表加入，满员后由房主开始。' : '建房后可选关，单人也能直接开局。' }}</p>
 
-            <h2 v-if="!siegeMode || rooms.length" id="room-title">房间列表</h2>
+            <h2 v-if="(!siegeMode && !bossMode) || rooms.length" id="room-title">房间列表</h2>
             <p v-if="roomError" class="room-alert room-error" role="alert">
               <AppIcon name="alert" :size="14" />
               {{ roomError }}
             </p>
-            <ul v-if="!siegeMode || rooms.length" class="parties" aria-labelledby="room-title">
+            <ul v-if="(!siegeMode && !bossMode) || rooms.length" class="parties" aria-labelledby="room-title">
               <li v-for="r in rooms" :key="r.id" class="party-option" :class="{ off: !canJoin(r) }">
                 <img v-if="r.siege" class="party-map" :src="siegeMaps[r.level - 1]?.art" alt="" loading="lazy" decoding="async" />
                 <span v-else class="party-icon" :class="r.status"><AppIcon :name="r.status === 'waiting' ? 'users' : 'flag'" :size="18" /></span>
@@ -857,6 +911,7 @@ onBeforeUnmount(() => {
               <template v-else-if="defenderBots.length">人机只占用空位。移除人机后，好友就能加入。</template>
               <template v-else>选择一名守护者改为进攻，原进攻者会自动换到守方。</template>
             </p>
+            <BossBriefing v-else-if="myRoom.boss" :stage="myRoom.startLevel" :locked="!isHost" @choose="chooseLevel" />
             <template v-else-if="myRoom.arena">
               <h2>{{ previewModeText }}</h2>
               <p class="hint">先得 {{ arena.target }} 分或限时结束时领先即可获胜。复活保护 {{ arena.protectionMs / 1000 }} 秒。可在背包更换技能，空技能栏默认携带冲刺和星芒。</p>
@@ -914,21 +969,27 @@ onBeforeUnmount(() => {
             :locked="!!myRoom && !isHost" @choose="chooseMap"
           />
           <template v-if="!attacking">
-          <h2 id="role-title">选择英雄</h2>
+          <div class="role-head">
+            <h2 id="role-title">选择英雄</h2>
+            <button class="view-art" @click="galleryOpen = true">
+              <AppIcon name="eye" :size="15" />剑士立绘
+            </button>
+          </div>
           <div class="roles" role="radiogroup" aria-labelledby="role-title">
             <button
               v-for="r in ROLES"
               :key="r.id"
               class="role-option"
-              :class="{ selected: profile.role === r.id, locked: !ownsRole(account, r.id) }"
+              :class="{ selected: profile.role === r.id, locked: !ownsRole(account, r.id), sword: isSwordHero(r.id) }"
               :style="{ '--role': r.css }"
               role="radio"
               :aria-checked="profile.role === r.id"
               :title="ownsRole(account, r.id) ? '' : `特殊角色，在商店购买：${priceText(ROLE_STATS[r.id].price ?? {})}`"
               @click="pickRole(r.id)"
             >
-              <span class="role-icon">
-                <SiegeIcon v-if="siegeMode && myRoom" :kind="r.id" style="width:50px"/>
+              <SwordPortrait v-if="isSwordHero(r.id)" :role="r.id" />
+              <span v-else class="role-icon">
+                <SiegeIcon v-if="siegeMode" :kind="r.id" style="width:50px"/>
                 <AvatarImage v-else :role="r.id" :size="50" />
                 <span v-if="!ownsRole(account, r.id)" class="lock"><AppIcon name="lock" :size="11" /></span>
               </span>
@@ -946,15 +1007,29 @@ onBeforeUnmount(() => {
             <br />自动攻击身边的怪物，倒下后自动复活。本模式不使用背包技能和道具。
           </p>
           <p v-else class="role-desc">{{ selectedRole.desc }}
-            <template v-if="profile.mode === 'campaign'">
+            <template v-if="adventure">
               <span v-if="profile.role === 'mage'">远征中每第三发伤害 +1，爆炸半径增大 40%。</span>
               <span v-if="ROLE_STATS[profile.role].campaignHaste">远征攻击间隔缩短 {{ ROLE_STATS[profile.role].campaignHaste }}%。</span>
             </template>
           </p>
 
           <p v-if="profile.mode==='campaign'" class="hint">过关赚星砂，强化主手和防具。同槽装备共享等级，回营可免费切换。单人挑战每局可免费原地复活一次。</p>
-          <div v-if="!siegeMode" class="preview" :style="{ '--glow': previewRing }">
-            <AvatarImage :key="lightEffects() ? 'still' : 'animated'" :role="profile.role" :size="112" :animated="!lightEffects()" />
+          <button v-if="adventure && account" class="kit" @click="openBag" :aria-label="selectedRole.name + '的角色装备'">
+            <span v-for="{ slot, item } in equipment" :key="slot" :title="item ? gearInfo(item.id).name : GEAR_SLOTS[slot]">
+              <GearIcon v-if="item" :id="item.id" :size="29" />
+              <template v-else>{{ GEAR_SLOTS[slot] }}</template>
+            </span>
+            <b>配装 <AppIcon name="bag" :size="15" /></b>
+          </button>
+          <button v-if="isSwordHero(profile.role)" class="sword-preview" :style="{ '--tone': selectedRole.css }"
+                  @click="galleryOpen = true" :aria-label="'查看' + selectedRole.name + '全身立绘'">
+            <SwordPortrait :role="profile.role" />
+            <strong>{{ selectedRole.name }}</strong>
+            <span v-if="!siegeMode" class="subtitle">{{ previewModeText }}</span>
+            <span class="full"><AppIcon name="eye" :size="14" />查看全身</span>
+          </button>
+          <div v-else-if="!siegeMode" class="preview" :style="{ '--glow': previewRing }">
+            <AvatarImage :role="profile.role" :size="112" :animated="!lightEffects()" />
             <div class="preview-info">
               <strong>{{ selectedRole.name }}</strong>
               <span>{{ previewModeText }}</span>
@@ -976,6 +1051,8 @@ onBeforeUnmount(() => {
       <JourneyDialog v-if="journalOpen && account?.journey" :journey="account.journey"
         :gold="account.gold" :diamonds="account.diamonds" :pending="goalPending" :result="goalResult"
         @claim="claimGoals" @close="journalOpen = false" />
+      <SwordGallery v-if="galleryOpen" :selected="profile.role" :can-equip="adventure && !!account" @close="galleryOpen = false"
+                    @choose="chooseSword" />
       <ShopDialog
         v-if="shopOpen && account"
         v-model:tab="shopTab"
@@ -990,6 +1067,11 @@ onBeforeUnmount(() => {
         :account="account"
         :message="shopMessage"
         :busy="shopBusy"
+        :role="profile.role"
+        :initial-slot="initialSlot"
+        @change-role="pickRole"
+        @equip-gear="equipGear"
+        @salvage-gear="salvageGear"
         @set-loadout="setLoadout"
         @equip-relic="equipRelic"
         @open-shop="openShop"
@@ -1878,9 +1960,101 @@ onBeforeUnmount(() => {
 }
 
 /* 职业选择 */
+.role-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:10px;
+}
+.role-head:not(:first-child) { margin-top:22px }
+.role-head h2 { margin:0 }
+.view-art,.full {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  font-size:12px;
+  color:var(--accent);
+}
+.view-art { cursor:pointer; background:none; border:0; padding:4px 0 4px 6px }
+.view-art:hover { color:var(--accent-hover) }
+.role-option.sword {
+  isolation:isolate;
+  position:relative;
+  overflow:hidden;
+  justify-content:flex-end;
+  min-height:106px;
+  padding:6px 0;
+  gap:2px;
+  color:#f5f4ff;
+  text-shadow:0 1px 5px #020817;
+}
+.role-option.sword.selected { box-shadow:0 0 0 1px var(--role) }
+.role-option.sword .portrait-crop {
+  position:absolute;
+  z-index:-2;
+  inset:0;
+  width:100%;
+  height:100%;
+  --crop-radius:0;
+  --crop-y:30%;
+  --crop-zoom:clamp(275px,265%,370px);
+}
+.role-option.sword::before {
+  content:'';
+  position:absolute;
+  z-index:-1;
+  inset:0;
+  background:linear-gradient(transparent 30%,#0b142977 53%,#0b1429ed 85%);
+}
+.role-option.sword.selected .role-name { color:var(--role) }
+.role-option.sword:hover { border-color:var(--role) }
+.sword-preview {
+  display:flex;
+  position:relative;
+  isolation:isolate;
+  flex-direction:column;
+  width:100%;
+  min-height:162px;
+  justify-content:center;
+  text-align:left;
+  padding:20px 55% 20px 20px;
+  gap:8px;
+  background:color-mix(in srgb,var(--tone) 22%,#0e1a34);
+  border:1px solid color-mix(in srgb,var(--tone) 56%,#0e1a34);
+  border-radius:var(--radius-sm);
+  overflow:hidden;
+  cursor:pointer;
+}
+.sword-preview .portrait-crop {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  --crop-x:71%;
+  --crop-zoom:max(122%,460px);
+  --crop-y:34%;
+  --crop-radius:0;
+  z-index:-2;
+}
+.sword-preview::before {
+  content:'';
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  background:linear-gradient(95deg,#0a152f 15%, #0a152fe8 25%, #0a152f00 63%);
+}
+.sword-preview:hover { border-color:var(--tone) }
+.sword-preview strong { font-size:24px; color:var(--tone); letter-spacing:.14em }
+.sword-preview .subtitle { font-size:13px; overflow-wrap:anywhere }
+.full { margin-top:8px }
+@media(max-width:380px) {
+  .sword-preview { padding-left:12px }
+}
+
 .roles {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -2094,7 +2268,7 @@ onBeforeUnmount(() => {
   .lobby-grid > section:nth-child(2) { grid-area:1/2/3/3 }
   .lobby-actions { grid-area:2/1; margin:0; padding:0; position:static }
   .start { width:100% }
-  .siege-draft .lobby-actions { position:sticky }
+  .siege-draft .lobby-actions, .boss-draft .lobby-actions { position:sticky }
   .siege-draft .card:first-child > h2:not(:first-child) { margin-top:16px }
 }
 @media(min-width:1021px) {
@@ -2103,9 +2277,9 @@ onBeforeUnmount(() => {
   .siege-options .btn { padding-inline:6px; gap:5px }
 }
 @media(min-width:1021px) and (max-height:755px) {
-  .siege-draft .card:first-child { padding-block:14px }
-  .siege-draft .mode { padding-block:7px }
-  .siege-draft .server-status.standalone { margin-top:8px; padding-block:6px }
+  .siege-draft .card:first-child, .boss-draft .card:first-child { padding-block:14px }
+  .siege-draft .mode, .boss-draft .mode { padding-block:7px }
+  .siege-draft .server-status.standalone, .boss-draft .server-status.standalone { margin-top:8px; padding-block:6px }
   .siege-options { margin-top:12px }
 }
 .mode {
@@ -2160,4 +2334,13 @@ onBeforeUnmount(() => {
 .preview::before { content:""; position:absolute; left:34px; bottom:20px; width:76px; height:15px; border:2px solid var(--glow); border-radius:50%; box-shadow:0 0 16px var(--glow),inset 0 0 10px var(--glow); z-index:-1 }
 .preview-info strong { font-size:22px; color:var(--glow) }
 @media(max-width:480px), (min-width:761px) and (max-width:940px) { .roles { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+.mode.boss { grid-column:1/-1; flex-direction:row; align-items:center; padding-block:7px }
+.mode.boss::before { background:linear-gradient(90deg,#321f34 10%,#321f34d9 55%,#381b3055),url('/siege/caldera.png') center 48%/cover }
+.mode.boss .mode-icon { color:#ffac80; background:#ff835622 }
+.mode.boss .mode-title { color:#ffd5a1 }
+.kit { display:flex; width:100%; align-items:center; color:var(--text-faint); padding:9px; gap:5px; background:#0a1530; border:1px solid var(--border); border-radius:8px; cursor:pointer }
+.kit:hover { border-color:var(--accent) }
+.kit span { border:1px dashed var(--border-strong); border-radius:5px; background:#162948; height:35px; display:grid; place-items:center; flex:1; max-width:52px; font-size:11px }
+.kit span:has(svg) { border-style:solid }
+.kit b { font-size:13px; color:var(--accent); margin-left:auto; display:inline-flex; gap:4px; align-items:center }
 </style>

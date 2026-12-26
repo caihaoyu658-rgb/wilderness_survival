@@ -99,7 +99,7 @@ try {
       assert.equal(field.name, card.name)
     }
   }
-  for (const [id,key] of [['charger','chargeSpeed'],['bloom','mendAmount'],['splitter','splitCount'],['prism','warningMs']]) {
+  for (const [id,key] of [['charger','chargeSpeed'],['bloom','mendAmount'],['splitter','splitCount'],['prism','warningMs'],['dragon','warningMs']]) {
     assert.ok(state.fields.some(f=>f.group==='monsters' && f.id===id && f.key===key && f.value>0),
       '编辑器缺少新怪物属性 '+id+'.'+key)
   }
@@ -133,6 +133,14 @@ try {
   assert.equal(update.players[0].hp,update.players[0].maxHp)
   client.send({type:'attack',dirX:1,dirY:0})
   assert.equal((await client.take('bulletFired')).bullet.vx,780)
+  // 三种外观共享一组编辑字段。改动后，三个独立角色编号收到完全相同的数值。
+  assert.ok(!state.fields.some(f=>f.group==='roles' && ['tide','kestrel'].includes(f.id)))
+  assert.equal(await modify('roles','ember',{maxHp:14,damage:3,speed:1.2,cooldown:435}),'ok')
+  const preview = await connect(gameUrl)
+  const {roles} = await preview.take('balance')
+  for (const id of ['ember','tide','kestrel']) {
+    assert.deepEqual(roles.find(r=>r.id===id), {id,maxHp:14,damage:3,speed:1.2,cooldown:435})
+  }
   assert.equal(await modify('monsters','archer',{cooldown:720,bulletSpeed:400}),'ok')
   assert.notEqual(await modify('monsters','splitter',{splitCount:6}),'ok')
   assert.equal(await modify('monsters','prism',{warningMs:900}),'ok')

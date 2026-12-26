@@ -1,4 +1,7 @@
 import type { Role } from '../../../shared/protocol'
+import type { SwordHero } from './animeHeroes'
+
+type PixelHero = Exclude<Role, SwordHero>
 
 // 每位英雄用独立的头饰、服装和手持物。按动作拆分绘制，预生成后战斗中只切帧。
 export const HERO_SIZE = 32
@@ -10,7 +13,7 @@ const ivory = '#fff5ce'
 const steel = '#a4c8df'
 const leather = '#743e36'
 const skin = '#ffbb84'
-const palette: Record<Role, [string,string,string,string]> = {
+const palette: Record<PixelHero, [string,string,string,string]> = {
   tank: ['#34416c','#6287bc','#b7d8ed','#ff634b'],
   shooter: ['#9c4029','#ee762c','#ffc24b','#23cebc'],
   assassin: ['#36235d','#7449ad','#bc84f7','#fa6790'],
@@ -26,7 +29,7 @@ const palette: Record<Role, [string,string,string,string]> = {
   gunner: ['#6e3644','#b26039','#ffaa57','#59e5ed'],
 }
 
-export function renderHero(role: Role, frame = 0) {
+export function renderHero(role: PixelHero, frame = 0) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = HERO_SIZE
   const ctx = canvas.getContext('2d')!
@@ -357,7 +360,7 @@ export function renderHero(role: Role, frame = 0) {
   return canvas
 }
 
-export function heroSheet(role: Role) {
+export function heroSheet(role: PixelHero) {
   const canvas = document.createElement('canvas')
   canvas.width = HERO_SIZE * HERO_FRAMES
   canvas.height = HERO_SIZE

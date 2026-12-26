@@ -109,10 +109,13 @@ class Room {
   virtual void tick(double dt, Clock::time_point now);
 
  protected:
+  bool isAdventure() const { return mode_ == "campaign" || mode_ == "boss"; }
   struct Run {
     Expedition perks;
     int earnedClears = 0;
     int creditedEpoch = -1;  // 参战后离线错过结算，不应在重连时显示已发奖
+    GearBonuses equipment;
+    std::optional<GearItem> gearLoot;
     std::string relic;
     size_t clearBatch = 0;
     struct Drop { size_t batch; std::string text; };
@@ -158,7 +161,7 @@ class Room {
     bool alive = true;
     int kills = 0;
     bool ready = false;
-    Clock::time_point healReadyAt{};
+    Clock::time_point healReadyAt{}, drainReadyAt{};
     bool moved = false;
     Clock::time_point lastAttackAt{};
     Clock::time_point respawnAt{};
@@ -173,8 +176,10 @@ class Room {
     Clock::time_point shieldUntil{};
     /** 狂热持续到这个时刻，之前攻击间隔减半 */
     Clock::time_point rageUntil{};
+    Clock::time_point hasteUntil{};
     // ---------- 以下只有闯关模式使用：倒下的时间（复活时间随人数变化，要从它重新算）和被队友救援的进度
     Clock::time_point downAt{};
+    std::string killerId;
     double rescueMs = 0;
     /** 上次广播的救援进度（十分之几），进度变化到下一格才广播 */
     int sentRescueTenths = 0;
@@ -210,6 +215,8 @@ class Room {
     // ---------- 以下只有闯关模式使用
     /** 发现玩家之前在出生点附近游荡；受到攻击、被同伴惊动或玩家进入索敌范围后一直追击 */
     bool aggro = false;
+    std::string tauntedBy;
+    Clock::time_point tauntedUntil{};
     double homeX = 0;
     double homeY = 0;
     double wanderX = 0;
@@ -319,6 +326,9 @@ class Room {
   /** 给玩家的账号加金币、钻石，并告诉他本人（reward 消息）。reason 显示在界面上，空的不显示 */
   void reward(Player& p, long long gold, long long diamonds, const std::string& reason = "");
   /** 回复生命值（不超过上限）并广播 healed */
+  void loadEquipment(Player& p);
+  void awardBossGear(Player& p, int stage);
+  bool rollChance(int percent);
   void healOnHit(const Attacker& by);
   void healPlayer(Player& p, int amount);
   /** 原地复活玩家并广播 playerRespawned；by 是把他救起来的队友，自动复活时为空 */
@@ -362,6 +372,8 @@ class Room {
     int damage, jumps = 0;
   };
   void strikePath(const Attacker& by, double x, double y, double dx, double dy, Strike cast, Clock::time_point now);
+  void clearEnemyBullets(Faction side, double x, double y, double radius);
+  void slowEnemies(Faction side, double x, double y, double radius, int durationMs, Clock::time_point now);
   /** 出手位置：客户端上报的实时位置和服务端记录的相差不远就用前者（见 attack） */
   std::pair<double, double> actionOrigin(const Player& p, std::optional<double> fromX, std::optional<double> fromY) const;
   void writeLoadout(json::Writer& w, const Player& p) const;

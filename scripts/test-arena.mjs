@@ -15,6 +15,8 @@ const js = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts.Scrip
 const { generateMap } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
 for (const [seed, w, h] of [
   ['arena-grove',31,23], ['arena-tides',31,23], ['campaign-brook',36,36],
+  ['dragon-caldera',35,35], ['campaign-reef-1',45,39],
+  ['campaign-ruins-4',45,45], ['campaign-forge-3',43,43],
   ['campaign-hunt',38,38], ['campaign-forge',42,42], ['campaign-lantern',34,30],
   ['campaign-beacons',38,34], ['campaign-bloodmoon',40,40],
   ...Object.entries({

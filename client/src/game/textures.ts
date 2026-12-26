@@ -2,7 +2,8 @@ import Phaser from 'phaser'
 import { Tile, type Region } from '../../../shared/map'
 import type { WorldConfig } from '../../../shared/protocol'
 import { BULLET_RADIUS, PLAYER_RADIUS } from '../../../shared/rules'
-import { HERO_SIZE, HERO_FRAMES, heroKey, heroSheet } from './heroes'
+import { HERO_FRAMES, heroKey, heroSheet } from './heroes'
+import { isSwordHero } from './animeHeroes'
 import { MONSTER_TYPES, WING_FRAMES, hasWings, monsterTextureKey, renderFaust, renderMonster } from './monsters'
 import { ROLES } from './roles'
 
@@ -237,12 +238,14 @@ export function createTextures(scene: Phaser.Scene, tileSize: number) {
   g.generateTexture('aim', 8, 10)
   g.destroy()
 
-  for (const role of ROLES) {
-    const sheet = scene.textures.addCanvas(heroKey(role.id), heroSheet(role.id))!
-    sheet.setFilter(Phaser.Textures.FilterMode.NEAREST)
-    for (let i = 0; i < HERO_FRAMES; i++) {
-      sheet.add('pose' + i, 0, i * HERO_SIZE, 0, HERO_SIZE, HERO_SIZE)
-    }
+  for (const { id } of ROLES) {
+    const key = heroKey(id)
+    const hd = isSwordHero(id)
+    const sheet = hd ? scene.textures.get(key)
+      : scene.textures.addCanvas(key, heroSheet(id))!
+    sheet.setFilter(hd ? Phaser.Textures.FilterMode.LINEAR : Phaser.Textures.FilterMode.NEAREST)
+    const size = sheet.getSourceImage().height
+    for (let i = 0; i < HERO_FRAMES; i++) sheet.add('pose' + i, 0, i * size, 0, size, size)
   }
   scene.textures.addCanvas('faust', renderFaust())
   for (const type of MONSTER_TYPES) {

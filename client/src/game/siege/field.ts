@@ -1,6 +1,7 @@
 import type { CardKind, Point, SiegeCard, SiegeEffect, SiegeInit, SiegeSpell, SiegeState, SiegeUnit } from '../../../../shared/siege'
 import { blocked, buildings, core, distance, extraGuardian, flying, gateIndex, gateRadius, landing, onTerrain, price, region, spellInfo } from './cards'
 import { gateName, lensBox, placementLimit } from './aim'
+import { SWORD_HEROES, SWORD_FEET, SWORD_SIZE, isSwordHero, poseUrl } from '../animeHeroes'
 import { SiegeCamera } from './camera'
 import { firingArc, march, towerFocus } from './preview'
 import { paintTerrain } from './terrain'
@@ -26,6 +27,12 @@ const sizes: Record<string,number> = {
   imp:56, wolf:68, brute:85, witch:69, ram:74, moth:62, drake:76, wisp:65, hero:79,
 }
 const pi2 = Math.PI * 2
+const loadImage = async (url: string) => {
+  const img = new Image()
+  img.src = url
+  await img.decode()
+  return img
+}
 
 /** 服务器负责碰撞和攻击。只插值画面，不用预测位置提交移动或判定扣血。 */
 export class SiegeField {
@@ -61,6 +68,7 @@ export class SiegeField {
     const isles=this.init.map===1
     const map=this.init.zones ? (isles?'isles':'caldera') : 'map'+this.init.map
     this.art = await loadSiegeArt(map, report)
+    await Promise.all(SWORD_HEROES.map(async role => { this.art[role] = await loadImage(poseUrl(role)) }))
     paintTerrain(this.terrain,this.init,this.art)
     // 小地图的静态图层只缩放一次，逐帧仅更新单位、法术和视口。
     this.overview.width=320
@@ -128,7 +136,10 @@ export class SiegeField {
     // 脚底固定：待机呼吸和塔身压缩不改变实际坐标。
     c.translate(x,y+(1-stretch)*size*.22)
     c.scale(face,stretch)
-    if (guardian) {
+    if (isSwordHero(kind)) {
+      const sheet = this.art[kind], s = sheet.naturalHeight
+      c.drawImage(sheet, frame*s, 0, s, s, -SWORD_SIZE/2, -SWORD_SIZE*SWORD_FEET+4, SWORD_SIZE, SWORD_SIZE)
+    } else if (guardian) {
       c.imageSmoothingEnabled=false
       c.drawImage(guardian,-size/2,-size*.78,size,size)
     } else {
@@ -620,8 +631,13 @@ export class SiegeField {
     const seed=Number(u.id.slice(1))||0
     const beat=feedback.reduced?0:airborne?now/90+seed:a.travel/(heavy?26:18)
     const stride=moving||airborne?Math.floor(beat)%2:0
-    const lift=airborne?10+6*Math.sin(beat*1.5):moving?Math.abs(Math.sin(beat*Math.PI))*(heavy?3:6):0
-    const frame=hero && attacking?1:stride
+    const lift=airborne?10+6*Math.sin(beat*1.5):moving?Math.abs(Math.sin(beat*Math.PI))*6:0
+    const sword = u.role && isSwordHero(u.role)
+    let frame = hero && attacking ? 1 : stride
+    if (sword) {
+      frame = attacking ? 8 + Math.floor(Math.max(0, now-a.strike) / 65)
+        : moving ? 2 + Math.floor(now/65)%6 : Math.floor(now/490)%2
+    }
     const color=mine?'#ffef77':hero || tower?'#63eaff':'#ff8062'
     if (selected) {
       const card:SiegeCard|undefined=hero?undefined:this.init.config[kind]
@@ -662,7 +678,7 @@ export class SiegeField {
       this.sprite('furnace',x-size*.37,y+5,30)
     }
     if (tower && attacking) this.glow(x,y-size*.55,35,colors[kind]||'#fff8ad')
-    const top=Math.max(this.camera.bounds.y+5,y-size*.8-lift-6)
+    const top=Math.max(this.camera.bounds.y+5,y-(sword ? 75 : size*.8)-lift-6)
     if (u.level===2) {
       this.ellipse(x+size*.31,y-4,13,'#3c2750','#ffc957',2)
       this.label('Ⅱ',x+size*.31,y+2,'#ffe16a',16)

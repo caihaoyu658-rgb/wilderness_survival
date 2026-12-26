@@ -50,6 +50,7 @@ export type IconName =
   | 'thunder'
   | 'solar'
   | 'aegis'
+  | 'taunt'
   | 'sickle'
 
 defineProps<{ name: IconName; size?: number }>()
@@ -84,6 +85,10 @@ defineProps<{ name: IconName; size?: number }>()
     </template>
     <template v-else-if="name === 'aegis'">
       <path d="m12 2 9 5v9l-9 6-9-6V7zM12 7l1.5 3.5L17 12l-3.5 1.5L12 17l-1.5-3.5L7 12l3.5-1.5z"/>
+    </template>
+    <template v-else-if="name === 'taunt'">
+      <path d="m12 3 6 3v6c0 4-3 7-6 9-3-2-6-5-6-9V6zM12 8v4m-9-2L1 8m2 6-2 2m20-6 2-2m-2 6 2 2" />
+      <circle cx="12" cy="15.5" r="1.1" fill="currentColor" stroke="none" />
     </template>
     <template v-else-if="name === 'sickle'">
       <path d="M4 21 16 9M4 7C12-4 27 8 17 19 19 10 13 5 4 7zM5 16l3 3"/>
