@@ -8,14 +8,21 @@ export function bearing(dx: number, dy: number) {
 
 export function rescueTarget(
   origin: Point, markers: ReadonlyMap<string, Point>, self: string, pinned: string,
+  steps?: (p: Point) => number,
 ) {
   let nearest = ''
-  let best = Infinity
+  let best = Infinity, bestSteps = Infinity
   for (const [id, p] of markers) {
     if (id === self) continue
+    const n = steps ? steps(p) : 0
+    if (!Number.isFinite(n)) continue
     if (id === pinned) return id
     const d = (origin.x - p.x) ** 2 + (origin.y - p.y) ** 2
-    if (d < best) { nearest = id; best = d }
+    if (n < bestSteps || (n === bestSteps && d < best)) {
+      nearest = id
+      best = d
+      bestSteps = n
+    }
   }
   return nearest || pinned
 }

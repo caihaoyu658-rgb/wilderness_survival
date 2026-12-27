@@ -22,6 +22,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   const mini=ref<HTMLCanvasElement>()
   const zoom=ref(1)
   const following=ref(false)
+  const scouting=ref(false)
   const panning=ref(false)
   const expanded=ref(false)
   const gateAim=shallowRef<{index:number;at:Point;hint:string}>()
@@ -236,6 +237,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     stopGesture()
   }
   function blur() {
+    field?.camera.releaseScout(undefined,true)
     keys.clear()
     resetPointer()
   }
@@ -273,14 +275,22 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     else camera.zoomBy(action==='in'?1.25:.8)
   }
-  function locateFront(ally=false) {
+  function locateFront(ally=false, input?:string|PointerEvent) {
+    if (typeof input==='object' && (input.button!==0 || !input.isPrimary)) return
     if (!field || !inPlay.value || (ally && attacker.value)) return
     const target=ally?front.value.ally:front.value.lead
     if (!target) return
     beforeCameraChange()
-    const b=field.camera.bounds
-    field.camera.jump((target.x-b.x)/b.w,(target.y-b.y)/b.h)
+    if (typeof input==='object') {
+      // 队友可能在按住期间倒下，捕获到不随快照消失的按钮栏。
+      const bar=(input.currentTarget as HTMLElement).parentElement!
+      bar.setPointerCapture(input.pointerId)
+    }
+    field.camera.scout(target,typeof input==='string'?input:input?.pointerId)
     field.spotlight(target.id,ally)
+  }
+  function releaseFront(e:PointerEvent) {
+    field?.camera.releaseScout(e.pointerId,e.type!=='pointerup')
   }
   function locateSpell() {
     const target=state.value?.orders?.[attacker.value?'defend':'attack']
@@ -355,6 +365,8 @@ export function useSiege(props: {party?:string; role:Role}) {
   }
   function down(e:PointerEvent) {
     if (!inPlay.value || !field || e.button>2 || miniPointer!==undefined) return
+    // 在侦察视角开始落牌或走位后，松开侦察键也不能改变手指下的世界坐标。
+    field.camera.keepView()
     gateAim.value=undefined
     const start=screen(e)
     if (e.pointerType==='touch') {
@@ -449,6 +461,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   function key(e:KeyboardEvent) {
     const k=e.key.toLowerCase()
     if (e.type==='keyup') {
+      if (k==='g' || k==='v') field?.camera.releaseScout(k)
       keys.delete(k)
       move(performance.now(),true)
       return
@@ -475,8 +488,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     else if (hotkey) toggleCommand(hotkey.id)
     else if (k==='i' && (target.value || selected.value) && !aiming.value) expanded.value=!expanded.value
-    else if (k==='g') locateFront()
-    else if (k==='v') locateFront(true)
+    else if (k==='g' || k==='v') locateFront(k==='v',k)
     else if (k==='c') cameraAction('core')
     else if (k==='home') cameraAction('reset')
     else if (k==='0') cameraAction('fit')
@@ -500,6 +512,7 @@ export function useSiege(props: {party?:string; role:Role}) {
       hoveringGate.value=!gateAim.value && !!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
       if (mini.value) field.drawMini(mini.value)
       following.value=field.camera.following
+      scouting.value=field.camera.isScouting(now)
       zoom.value=Math.round(field.camera.zoom*100)/100
     }
     frame=requestAnimationFrame(draw)
@@ -645,6 +658,6 @@ export function useSiege(props: {party?:string; role:Role}) {
   })
   return {canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
-    mini,navigate,wheel,front,locateFront,cameraAction,locateSpell,locateFerry,letter,following,panning,zoom,expanded,placementCost,overGate,
+    mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}
 }

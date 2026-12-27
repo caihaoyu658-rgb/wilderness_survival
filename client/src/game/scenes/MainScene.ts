@@ -15,6 +15,7 @@
  */
 import Phaser from 'phaser'
 import { bearing, freeLabelY, rescueTarget } from '../compass'
+import { createTrail } from '../trail'
 import { lightEffects, playCue, sampleFrame } from '../feedback'
 import { createAtmosphere } from '../atmosphere'
 import { Tile, BLOCKING_TILES, blocksBullet, generateMap, type TileMap } from '../../../../shared/map'
@@ -338,6 +339,7 @@ export class MainScene extends Phaser.Scene {
   private epoch: number | undefined
   private world!: WorldConfig
   private map!: TileMap
+  private trail?: ReturnType<typeof createTrail>
   private self!: PlayerState
   private initialPlayers: PlayerState[] = []
   private initialMonsters: MonsterState[] = []
@@ -712,10 +714,13 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  /** 星路始终贴着玩家，远端队友不受边缘 HUD 遮挡。仅作为方位提示，不代替寻路。 */
+  /** 只在定位或救援时计算星路。脚下的箭头指下一段可通行路线，名单仍显示实际方位。 */
   private drawGuide(time: number) {
-    if (!this.remotes.size) return
-    const id = rescueTarget(this.player, this.downMarkers, this.self.id, this.virtualInput.guideId)
+    const pinned = this.virtualInput.guideId
+    if (!this.remotes.size || (!pinned && !this.downMarkers.size)) return
+    const trail = this.trail ??= createTrail(this.map, this.world.tileSize, PLAYER_RADIUS, BLOCKING_TILES)
+    trail.from(this.player)
+    const id = rescueTarget(this.player, this.downMarkers, this.self.id, pinned, trail.steps)
     if (!id) return
     const down = this.downMarkers.get(id)
     const target = down || this.remotes.get(id)?.image
@@ -736,9 +741,41 @@ export class MainScene extends Phaser.Scene {
       }
     }
     if (d < (down ? RESCUE_RADIUS : 48 * unit)) return
-    const ux = dx/d, uy = dy/d
-    const offset = Math.min(76, this.scale.canvasBounds.height * .16, d / unit - 23)
-    if (offset < 28) return
+    const route = trail.to(target)
+    if (!route.length) return
+    const first = route[0]!
+    // 贴墙起步时先回格心，不能从当前偏移位置直接斜切过桥角。
+    const size = this.world.tileSize
+    const viaCenter = !trail.clear(this.player, first)
+    const tx = viaCenter ? (Math.floor(this.player.x / size) + .5) * size : first.x
+    const ty = viaCenter ? (Math.floor(this.player.y / size) + .5) * size : first.y
+    let px = this.player.x, py = this.player.y
+    let length = 0, next = 12
+    const limit = Math.min(224, this.scale.canvasBounds.height * .42)
+    const wave = still ? 0 : (time / 90) % 12
+    // 用短星点而非实心色带，技能预警和田野纹理仍能看清。
+    for (let i = viaCenter ? -1 : 0; i < route.length && length < limit; i++) {
+      const qx = i < 0 ? tx : route[i]!.x, qy = i < 0 ? ty : route[i]!.y
+      const len = Math.hypot(qx-px, qy-py) / unit
+      for (; next + wave < length + len && next + wave < limit; next += 12) {
+        const along = next + wave
+        if (along < 26) continue
+        const t = (along - length) / len
+        const sx = px + (qx-px)*t, sy = py + (qy-py)*t
+        if (Math.hypot(sx-target.x, sy-target.y) < 24) continue
+        const alpha = 1 - .65 * along / limit
+        g.fillStyle(ink, .7 * alpha).fillCircle(sx, sy, 3.3 * unit)
+        g.fillStyle(color, alpha).fillCircle(sx, sy, 2 * unit)
+      }
+      length += len
+      px = qx
+      py = qy
+    }
+    const segment = Math.hypot(tx-this.player.x, ty-this.player.y)
+    if (segment < 22 * unit) return
+    const ux = (tx-this.player.x)/segment, uy = (ty-this.player.y)/segment
+    const offset = Math.min(76, this.scale.canvasBounds.height * .16, segment / unit, d / unit - 23)
+    if (offset < 26) return
     const x = this.player.x + ux * offset * unit, y = this.player.y + uy * offset * unit
     const r = (down ? 10 : 7) * unit
     g.fillStyle(color, .14).fillCircle(x, y, r + (5 + 2*pulse)*unit)
@@ -2472,6 +2509,7 @@ export class MainScene extends Phaser.Scene {
   private createMap(): Phaser.Tilemaps.TilemapLayer {
     const { width, height, tileSize, seed } = this.world
     this.map = generateMap(width, height, seed)
+    this.trail = undefined
     // 每种地块画了几种略有不同的变体，混着用才不显得重复。用坐标做哈希（两个大质数相乘再异或）来选，
     // 而不是随机：这样同一个格子在所有客户端、每次进游戏都是同一个变体
     const variantAt = (x: number, y: number) => {

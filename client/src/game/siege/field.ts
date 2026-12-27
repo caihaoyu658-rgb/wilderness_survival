@@ -4,7 +4,8 @@ import { gateName, lensBox, placementLimit } from './aim'
 import { SWORD_FEET, SWORD_SIZE, isSwordHero, poseUrl, type SwordHero } from '../animeHeroes'
 import { miniInvalidation, type scanFront } from '../compass'
 import { SiegeCamera } from './camera'
-import { firingArc, march, towerFocus } from './preview'
+import { march, towerFocus } from './preview'
+import { createFiringArc } from './sight'
 import { paintTerrain } from './terrain'
 import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
@@ -47,6 +48,7 @@ export class SiegeField {
   private bursts: Burst[] = []
   private ruins:Ruin[]=[]
   private readonly refreshMini = miniInvalidation()
+  private readonly firingArc = createFiringArc()
   private readonly halos = new Map<string,HTMLCanvasElement>()
   private readonly poses = new Map<SwordHero,HTMLImageElement | null>()
   private front?: ReturnType<typeof scanFront>
@@ -714,7 +716,7 @@ export class SiegeField {
     if (selected) {
       const card:SiegeCard|undefined=hero?undefined:this.init.config[kind]
       const range=u.stats?.range ?? card?.range
-      if (range && kind!=='spring') firingArc(c,a,range,this.init.obstacles,'#ffea8d')
+      if (range && kind!=='spring') this.firingArc(c,a,range,this.init.obstacles,'#ffea8d')
       else if (range) this.ellipse(x,y,range,'#ffdb6b20','#ffea8d',2.5)
       if (card?.sight) {
         c.setLineDash([9,6])
@@ -1013,6 +1015,11 @@ export class SiegeField {
     const attack=this.init.self===this.init.attacker
     const touchAim=aim.touch ? aim.screen : undefined
     const hero=!attack && !touchAim ? s.units.find(u=>u.kind==='hero' && u.name===this.init.self) : undefined
+    // 长按盯住按下时那一名单位，不因其他单位抢先靠近晨晶而来回跳镜头。
+    if (this.mark && !touchAim) {
+      const actor=this.actors.get(this.mark.id)
+      if (actor) cam.followScout(actor,now)
+    }
     const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
     // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
     if (this.quality!==feedback.quality) this.resize()
@@ -1086,8 +1093,8 @@ export class SiegeField {
     if(!crystalDrawn) this.crystal(now)
     if (this.mark) {
       const p=this.actors.get(this.mark.id)
-      const t=Math.max(0,now-this.mark.at)/1450
-      if (!p || t>=1) this.mark=undefined
+      const t=Math.min(1,Math.max(0,now-this.mark.at)/1450)
+      if (!p || (t>=1 && !cam.isScouting(now))) this.mark=undefined
       else {
         const size=lightEffects()?52:47+24*(1-t)**4
         brackets(c,p,Math.max(size,18*this.pixel),this.mark.ally?'#87ffeb':'#ffe48b',Math.max(4,2*this.pixel))
@@ -1112,7 +1119,7 @@ export class SiegeField {
       const range=attack?stats.sight:stats.range
       const spawn=attack?landing(cursor,this.init):cursor
       if (range && !attack && !reason && card!=='spring') {
-        firingArc(c,cursor,range,this.init.obstacles,color)
+        this.firingArc(c,cursor,range,this.init.obstacles,color)
         const first=towerFocus(cursor,range,this.init,s)
         if (first) brackets(c,first,Math.max(35,7*this.pixel),'#ffed9c',Math.max(3,1.5*this.pixel))
       } else if (range) this.ellipse(spawn.x,spawn.y,range,color+'24',color)

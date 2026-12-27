@@ -9,6 +9,7 @@ export class SiegeCamera {
   readonly minZoom:number
   private readonly defender:boolean
   private hero:Point=core
+  private peek?: {id:string|number;at:number;left:number;top:number;zoom:number;following:boolean}
   zoom=1
   following=false
   left=0
@@ -43,12 +44,37 @@ export class SiegeCamera {
     if (follow) this.track(follow,dt)
     return screen && this.target(screen)
   }
+  /** 短按固定镜头，长按只是侦察。键盘与触屏共享同一份快照，旧按键松开不能打断新手势。 */
+  scout(p:Point,id?:string|number,now=performance.now()) {
+    const {left,top,zoom,following}=this.peek ?? this
+    const b=this.bounds
+    this.jump((p.x-b.x)/b.w,(p.y-b.y)/b.h)
+    if (id!==undefined) this.peek={id,at:now,left,top,zoom,following}
+  }
+  isScouting(now:number) { return !!this.peek && now-this.peek.at>=280 }
+  followScout(p:Point,now:number) {
+    if (this.isScouting(now)) this.center(p)
+  }
+  keepView() { this.peek=undefined }
+  releaseScout(id?:string|number,cancel=false,now=performance.now()) {
+    const saved=this.peek
+    if (!saved || (id!==undefined && saved.id!==id)) return
+    const restore=cancel || this.isScouting(now)
+    this.keepView()
+    if (!restore) return
+    this.zoom=saved.zoom
+    this.following=saved.following
+    if (this.following) this.center(this.hero)
+    else this.position(saved.left,saved.top)
+  }
   reset() {
+    this.keepView()
     this.following=this.defender
     this.zoom=Math.max(this.minZoom,this.defender ? .9 : 1)
     this.center(this.defender?this.hero:core)
   }
   fit() {
+    this.keepView()
     this.following=false
     this.zoom=this.minZoom
     this.center(core)
@@ -60,16 +86,19 @@ export class SiegeCamera {
     this.position(this.left+(p.x-this.left-this.width/2)*speed,this.top+(p.y-this.top-this.height/2)*speed)
   }
   jump(fx:number,fy:number) {
+    this.keepView()
     this.following=false
     if(this.zoom===this.minZoom) this.zoom=1
     const b=this.bounds
     this.center({x:b.x+fx*b.w,y:b.y+fy*b.h})
   }
   pan(dx:number,dy:number) {
+    this.keepView()
     this.following=false
     this.position(this.left-dx/this.zoom,this.top-dy/this.zoom)
   }
   zoomBy(factor:number,p:Point=core) {
+    this.keepView()
     const anchor=this.world(p)
     this.zoom=Math.max(this.minZoom,Math.min(2,factor*this.zoom))
     if(this.following) this.center(this.hero)
