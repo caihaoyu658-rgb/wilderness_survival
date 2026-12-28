@@ -18,6 +18,7 @@ if (ferryTest) {
   config.siege.core.durationMs = 42000
   config.siege.economy.income = 40
 }
+const guard = process.argv.includes('--guard')
 const pact = process.argv.includes('--pact')
 if (pact) {
   config.siege.core.durationMs = 93000
@@ -283,16 +284,16 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + tag + 'p' + i)))
   const [host] = team
   assert.equal(host.initialLobby.supportsSiegeV2, true)
-  host.send('createRoom', { ...create(3,map,humans===3,0), siegeNight:pact && !legacy ? 4 : watch && map===5 ? 3 : 0 })
+  host.send('createRoom', { ...create(3,map,humans===3,0), ...(guard?{role:'tank'}:{}), siegeNight:pact && !legacy ? 4 : watch && map===5 ? 3 : 0 })
   const { id } = await host.room()
   for (const member of team.slice(1)) {
-    member.send('joinRoom', { room:id, role:'mage' })
+    member.send('joinRoom', { room:id, role:guard?'tank':'mage' })
     await host.room()
   }
   host.send('startRoom')
   async function enter(p, modern=true, resume=false) {
     const game = await connect(p.name)
-    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact) && modern, siegeV4:pact && modern, resume })
+    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact || guard) && modern, siegeV4:(pact || guard) && modern, siegeV5:guard && (tag!=='old' || p!==host), resume })
     const init = await game.take('siegeInit')
     assert.equal(init.siegeV2,modern)
     assert.equal(init.variant,map)
@@ -311,6 +312,39 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   const phase = m=>m.phase==='playing'
   const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
   const [g,h,k] = clients
+  if (guard) {
+    if (tag==='old') {
+      assert.ok(active[0].pact && !active[0].guard)
+      return h.send('siegeQuit')
+    }
+    assert.equal(active[0].guard.form,'haste')
+    g.send('siegeArt')
+    const start=await h.take('siege',s=>s.guard?.by===g.name)
+    assert.equal(start.guard.near,true)
+    h.send('siegeArt')
+    h.send('siegeDash')
+    await g.take('siege',s=>s.guard?.links===1)
+    g.send('siegePlace',{kind:'bolt',x:800,y:590})
+    const tower=(await g.take('siege',s=>s.units.some(u=>u.kind==='bolt'))).units.find(u=>u.kind==='bolt')
+    g.send('siegeBuilding',{id:tower.id,action:'pathB'})
+    const before=await g.take('siege',s=>s.units.some(u=>u.path===2))
+    h.close()
+    await g.take('siege',s=>s.substitute===h.name)
+    const old=await connect(h.name)
+    old.send('join',{mode:'siege',party:id,token:team[1].token,role:'tank',siegeV2:true,siegeV3:true,siegeV4:true,resume:true})
+    await old.take('joinFailed')
+    old.close()
+    await delay(650)
+    const back=await enter(team[1],true,true)
+    const restored=await back.take('siege',phase)
+    assert.equal(restored.defendSource,before.defendSource)
+    assert.equal(restored.guard.links,1)
+    assert.equal(restored.units.find(u=>u.id===tower.id).path,2)
+    const mate=restored.units.find(u=>u.name===h.name)
+    assert.ok(mate.artMs>0 && mate.dashMs>0)
+    console.log('双守共鸣、闪避、进化、版本回退与保留冷却重连通过')
+    return g.send('siegeQuit')
+  }
   if (pact) {
     assert.equal(host.initialLobby.supportsSiegeV4,true)
     if (legacy) {
@@ -559,7 +593,8 @@ async function verifyPact([g,h],first,tag) {
 
 try {
   await start()
-  if (pact) {
+  if (guard) await Promise.all([upgradedRoom(5,2,false,'new'),upgradedRoom(5,2,false,'old')])
+  else if (pact) {
     const [a,b]=await Promise.all([upgradedRoom(5,2,false,'a'),upgradedRoom(5,2,false,'b'),upgradedRoom(5,2,true,'c')])
     assert.deepEqual(a,b)
     console.log('同日同阵容首轮选项与事件相同、混合版本回退通过')

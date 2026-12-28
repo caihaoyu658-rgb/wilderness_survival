@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Pact, Ritual, SiegeUnit } from '../../../shared/siege'
+import { arts, linkHint } from '@/game/siege/guard'
+import { bindings } from '@/game/bindings'
+import type { GuardState, Pact, Ritual, SiegeUnit } from '../../../shared/siege'
 import { lords, omens, rituals } from '@/game/siege/pact'
 import SiegeIcon from './SiegeIcon.vue'
 
-const props=defineProps<{p:Pact; units:SiegeUnit[]; self:string; duo:boolean; disabled:boolean}>()
-const emit=defineEmits<{invoke:[spell:Ritual]}>()
+const props=defineProps<{p:Pact; units:SiegeUnit[]; guard?:GuardState; me?:SiegeUnit; self:string; duo:boolean; disabled:boolean}>()
+const emit=defineEmits<{invoke:[spell:Ritual]; ability:[dash:boolean]}>()
+const art=computed(()=>props.me?.role?arts[props.me.role]:undefined)
+const link=computed(()=>props.guard?linkHint(props.guard,props.self):'')
 const open=ref(false)
 const boss=computed(()=>props.units.find(u=>u.lord && u.hp))
 const waiting=computed(()=>props.p.by===props.self)
@@ -29,7 +33,7 @@ function invoke(spell:Ritual) {
 </script>
 
 <template>
-  <aside class="pact" @pointerdown.stop>
+  <div class="pact" role="group" aria-label="夜巡技能" @pointerdown.stop>
     <div class="omens">
       <div v-if="boss?.lord" class="lord" :style="{'--hue':lords[boss.lord].color}">
         <b>{{lords[boss.lord].name}} · {{boss.stage===3?'狂暴':boss.stage===2?'觉醒':'降临'}}</b>
@@ -37,6 +41,18 @@ function invoke(spell:Ritual) {
         <i :style="{width:100*boss.hp/boss.maxHp+'%'}"></i>
       </div>
       <div v-if="status" :class="{warn:p.danger || p.hopeMs}">{{status}}</div>
+    </div>
+    <div v-if="guard && me && art && !open" class="guard-keys">
+      <span v-if="link" :class="{far:guard.windowMs && !guard.near}">{{link}}</span>
+      <button type="button" class="art" :title="art.detail+' · 范围 '+art.range"
+        :class="{sync:guard.by && guard.by!==self && guard.near}" :disabled="disabled || !me.hp || !!me.artMs"
+        @click="emit('ability',false)">
+        {{art.title}} <kbd>{{me.artMs?secs(me.artMs):bindings.siege[0]}}</kbd>
+      </button>
+      <button type="button" class="dodge" title="朝移动方向闪避，静止时向晨晶撤步" :disabled="disabled || !me.hp || !!me.dashMs"
+        @click="emit('ability',true)">
+        闪避 <kbd>{{me.dashMs?secs(me.dashMs):'Shift'}}</kbd>
+      </button>
     </div>
     <div class="invoke" @keydown.esc.stop="open=false">
       <div v-if="open && !p.pending" class="grimoire">
@@ -53,7 +69,7 @@ function invoke(spell:Ritual) {
         <i></i>{{open?'收起':duo?'合击':'奥义'}} {{p.energy}}
       </button>
     </div>
-  </aside>
+  </div>
 </template>
 
 <style scoped>
@@ -77,7 +93,16 @@ button:disabled { cursor:default }
 .grimoire button:disabled { color:#aac7d3; border-color:#39596d }
 .gem { width:1.45em; vertical-align:middle; margin-right:4px }
 small { display:block; font-size:.93em; font-weight:400; color:#c1deec }
+.guard-keys { position:absolute; bottom:2%; right:1.4%; display:flex; gap:4px; pointer-events:auto; z-index:2 }
+.guard-keys button { display:grid; justify-items:center; min-width:4.1em; min-height:34px; padding:.3em .65em; line-height:1.28 }
+.guard-keys .art { border-color:#d3a9fc; background:linear-gradient(130deg,#65448c,#252545); color:#fff3da }
+.guard-keys kbd { font:600 .92em var(--mono); color:#b1fff0 }
+.guard-keys button:disabled { background:#101e30e6; color:#bfd1d7; border-color:#577485 }
+.guard-keys .sync { box-shadow:0 0 14px #ffcc69; border-color:#ffe995 }
+.guard-keys span { position:absolute; right:0; bottom:calc(100% + 4px); padding:3px 8px; border-radius:6px; background:#123149ed; color:#9afde7; white-space:nowrap; pointer-events:none }
+.guard-keys .far { color:#ffca86 }
 @container (max-width:550px) {
+  .guard-keys button { padding:3px 4px; min-width:36px }
   .omens { top:29px; left:4px }
   .omens div { padding:2px 5px }
   .omens .lord { min-width:0; padding-bottom:4px }

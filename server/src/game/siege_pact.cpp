@@ -19,6 +19,15 @@ void SiegeRoom::beginPact() {
   if (!survival_ || !std::all_of(seats_.begin(),seats_.end(),[](const Seat& s){return s.bot || s.v4;})) return;
   auto& p=pact_;
   p.on=true;
+  guard_.on=std::all_of(seats_.begin(),seats_.end(),[](const Seat& s){return s.bot || s.v5;});
+  if (guard_.on && humans_==2) {
+    const auto a=units_[0].role,b=units_[1].role;
+    auto pair=[&](Role role){return a==role || b==role;};
+    if (a==b) guard_.form="haste";
+    else if (pair(Role::Paladin)||pair(Role::Druid)||pair(Role::Smith)||pair(Role::Tank)) guard_.form="sanctuary";
+    else if (pair(Role::Mage)||pair(Role::Tide)||pair(Role::Fox)) guard_.form="blizzard";
+    else guard_.form="thunder";
+  }
   const int duration=siegeValue("core","durationMs");
   if (!endless() && duration>=120000) p.rushAt=duration-30000;
   p.seed=eventSeed_;
@@ -118,8 +127,7 @@ void SiegeRoom::pactStrike(Unit& source, Unit& enemy, int power) {
     if (v.side!=Side::Monster || &v==&enemy || !v.hp) continue;
     const auto d=distance(v.pos,enemy.pos);
     if (fires && d<=130) {
-      v.burnUntil=elapsed_+2300;
-      if (v.nextBurn<elapsed_) v.nextBurn=elapsed_+600;
+      burn(v);
       --fires;
     }
     const bool shot=arrows && distance(source.pos,v.pos)<=source.stat("range") && field_.clear(source.pos,v.pos);
@@ -311,6 +319,7 @@ void SiegeRoom::resolveDeaths() {
 
 void SiegeRoom::writePact(json::Writer& w) const {
   const auto& p=pact_;
+  if (guard_.on) writeGuard(w);
   w.key("pact").beginObject().key("energy").integer(p.charge).key("seq").integer(p.seq);
   w.key("kills").integer(p.kills).key("bosses").integer(p.bosses).key("uses").integer(p.uses);
   w.key("best").integer(p.best);

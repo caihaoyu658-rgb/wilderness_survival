@@ -25,6 +25,7 @@ async function share() {
   <section v-if="u" class="highlights">
     <b :style="{color:title.color}">✧ {{title.title}}</b> · 击杀 {{u.kills}} · 首领 {{u.bosses}}
     · 最长 {{u.chain}} 连斩 · {{u.team==='双守'?'合击':'奥义'}} {{u.uses}} 次
+    <span v-if="s.guard?.form"> · 共鸣 {{s.guard.links}} 次</span>
     <strong v-if="u.saved && u.win">绝境翻盘！</strong>
     <div v-if="run">
       {{run.day}} · {{run.team}} {{run.score}} 分 {{comparison(run)}}

@@ -15,7 +15,8 @@ class SiegeRoom {
   SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false);
+  bool requiresGuard() const { return guard_.on; }
   bool requiresPact() const { return pact_.on || (night_ == 4 && survival_); }
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
   void leave(ConnId id, bool disconnected = false);
@@ -34,7 +35,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false, v3 = false, v4 = false, drafts = false;
+    bool modern = false, v3 = false, v4 = false, v5 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -55,6 +56,9 @@ class SiegeRoom {
     Role role = Role::Shooter;
     Point home, input;
     int inputUntil = 0, respawnAt = 0, rescueMs = 0;
+    // 夜巡技能和进化全部使用战斗时钟；重连、选牌不会重置。
+    int artReady=0, dashReady=0, dodgeEnd=0, wardEnd=0, hasteEnd=0, frozenEnd=0;
+    int path=0;
     int vitality = 100;
     bool boss = false;
     std::string_view lord{}, mutation{};
@@ -73,6 +77,12 @@ class SiegeRoom {
         return static_cast<int>((1LL * value * factor * vitality + 50) / 100);
       }
       if (boss && std::string_view(field) == "power") return value * 2;
+      if (path && std::string_view(field)=="power") {
+        if (kind=="bloom" && path==1) return value*2;
+        if (kind=="flare" && path==2) return value*2;
+        if (kind=="bolt" && path==2) return (value*5+3)/4;
+        return value;
+      }
 
       return upgraded ? (value * 3 + 1) / 2 : value;
     }
@@ -168,6 +178,18 @@ class SiegeRoom {
   int variant_, map_;
   bool survival_ = false;
   int night_ = 0, combos_ = 0, rescues_ = 0;
+  struct Guard {
+    bool on=false;
+    size_t starter=0;
+    int until=0, flashEnd=0, links=0;
+    std::string_view form;
+  } guard_;
+  void guardCommand(Seat& seat, bool dash);
+  void guardLink(size_t index);
+  void writeGuard(json::Writer& w) const;
+  void pulseWall(Unit& u);
+  void splitShot(Unit& source, Unit& enemy, int power);
+  void burn(Unit& target);
   struct Pact {
     bool on=false, lastStand=false;
     std::string day;

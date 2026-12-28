@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { CardKind, SiegeCard, SiegeInit, SiegeUnit } from '../../../shared/siege'
 import { PLAYER_SPEED, ROLE_STATS } from '../../../shared/rules'
 import { buildings, flying, price, skills, skillText, tips } from '@/game/siege/cards'
+import { towerPaths } from '@/game/siege/guard'
 import AppIcon from './AppIcon.vue'
 import SiegeIcon from './SiegeIcon.vue'
 
@@ -33,10 +34,11 @@ const data=computed(()=>{
   const range=stats?.range??(hero?(hero.attack==='ranged'?210:(hero.range??0)+40):c?.range)
   const speed=stats?.speed??(hero?PLAYER_SPEED*hero.speed:c?.speed)
   const sight=stats?.sight??c?.sight
-  const radius=c?.radius??(hero?.attack==='ranged'?hero.blastRadius:undefined)
+  const path=unit?.path?towerPaths(unit)?.[unit.path-1]:undefined
+  const radius=card==='flare' && unit?.path===2?108:c?.radius??(hero?.attack==='ranged'?hero.blastRadius:undefined)
   const forged=unit?.forged || (props.overGate && match.map===2)
   const hp=unit?unit.hp+'/'+unit.maxHp:Math.round((c?.maxHp??0)*(forged?1.35:1))
-  const name=hero?.name??c?.name
+  const name=path?.[0]??hero?.name??c?.name
   const enemy=monster!==(match.self===match.attacker)
   const team=enemy?'敌方':unit?.name===match.self?'自己':'我方'
   const target=wall?'不攻击，吸引火力':farm?'守方资源池':aid?'附近守护者和其他建筑':
@@ -45,6 +47,9 @@ const data=computed(()=>{
   if (hero) tags.push(hero.attack==='ranged'?'远程守卫':'近战守卫','自动攻击')
   if (monster && card) tags.push(flying(card)?'飞行 · 无视特殊地形':'地面',c?.buildingsOnly?'攻城':'遇敌转火')
   if (tower) tags.push(unit?.armored?'重甲 · 双倍耐久':level===2?'已强化':'防御建筑')
+  if (unit?.warded) tags.push('护盾 · 减伤 40%')
+  if (unit?.quick) tags.push('加速 +35')
+  if (unit?.frozen) tags.push('冻结')
   if (unit?.elite) tags.push('夜巡精英 · 双倍生命')
   if (unit?.boss) tags.push('夜巡首领 · 四倍生命 / 双倍攻击')
   if (forged) tags.push('熔炉 · 生命 +35%')
@@ -62,6 +67,7 @@ const data=computed(()=>{
   const skill=card && c?.skillCost ? {name:skills[card],text:skillText(card,c),cost:c.skillCost,
     cd:seconds(c.skillCooldownMs??0),left:unit?.skillMs?Math.ceil(unit.skillMs/1000)+' 秒后可用':''} : undefined
   let hint=card?tips[card]:hero?.attack==='ranged'?'站在建筑后侧输出，兼顾附近采集点。':'守住狭窄路口，在塔的射程内截住怪物。'
+  if (path) hint=path[1]
   if (props.overGate) hint=match.map===1?'水门八折 · 从对侧出口进场':'熔炉八折 · 额外 35% 生命'
   const owner=unit?.name || (tower && unit?.owner!==undefined?(unit.owner||'人机')+' 建造':'')
   return {name,team,enemy,icon:unit?.role??card??'hero',target,owner,level,values,hp,cost,tags,skill,hint,

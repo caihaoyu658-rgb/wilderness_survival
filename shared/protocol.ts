@@ -424,7 +424,7 @@ export type ClientMessage =
    * 进入游戏（名字取自账号）。team 只用于团队对战；party 用于竞技场或闯关模式：要进入的房间 id（房间要已经开始），
    * 不填表示新建一个房间并直接开始
    */
-  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string; resume?: boolean; resumeKey?: string; actionEpoch?: boolean; siegeV2?: boolean; siegeV3?: boolean; siegeV4?: boolean }
+  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string; resume?: boolean; resumeKey?: string; actionEpoch?: boolean; siegeV2?: boolean; siegeV3?: boolean; siegeV4?: boolean; siegeV5?: boolean }
   | { type: 'leaveMatch' }
   // ---------- 以下只能在大厅里发送（还没进入游戏，要先 auth）：闯关房间
   /** 创建房间并成为房主；roomName 为空时叫「某某的房间」 */
@@ -452,7 +452,8 @@ export type ClientMessage =
   | { type: 'siegeMove'; dx: number; dy: number }
   | { type: 'siegePlace'; kind: string; x: number; y: number }
   | { type: 'siegeOrder'; spell?: import('./siege').SiegeSpell; x: number; y: number }
-  | { type: 'siegeBuilding'; action: 'upgrade' | 'armor' | 'sell'; id: string }
+  | { type: 'siegeArt' | 'siegeDash' }
+  | { type: 'siegeBuilding'; action: import('./siege').TowerAction; id: string }
   | { type: 'siegeSkill'; id: string }
   /** 加入一个等待中的房间；房间已经开始时服务端回复 roomStarted，直接去游戏里中途加入 */
   | { type: 'joinRoom'; room: string; role: Role }

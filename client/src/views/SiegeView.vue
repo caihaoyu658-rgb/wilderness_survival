@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { bindings } from '@/game/bindings'
+import { arts, forms } from '@/game/siege/guard'
+import TowerFork from '@/components/TowerFork.vue'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Role } from '../../../shared/protocol'
@@ -29,7 +31,7 @@ const props=defineProps<{party?:string;role:Role}>()
 const router=useRouter()
 const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
-const { castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+const { guardAction,castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage,
   mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
   acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes }=useSiege(props)
@@ -162,6 +164,7 @@ const actionHint=computed(()=>{
   if (!building.value) return
   if (confirmSell.value) return '确认拆除，返还 '+refund.value+' 生命源'
   if (!canManage.value && building.value.owner) return building.value.owner+' 建造'
+  if (canManage.value && building.value.upgradeCost && state.value?.guard) return '点进化选路线 · 升级不可叠加'
   if (canManage.value && building.value.upgradeCost) return '强化后生命上限'+(details.value?.power?'和'+powerLabel.value:'')+' +50%'
 })
 const win=computed(()=>state.value?.winner===(attacker.value?'attack':'defend'))
@@ -240,12 +243,12 @@ function cancelByMouse(e:MouseEvent) {
           <canvas ref="canvas" aria-label="水晶攻防战场" @pointerdown.prevent="down" @pointermove="pointerMove"
             @pointerup="up" @pointercancel="resetPointer" @lostpointercapture="lostCapture" @pointerleave="leave" @wheel.prevent="wheel"></canvas>
           <PactBar v-if="state?.pact && state.phase==='playing' && init && !drafting"
-            :p="state.pact" :units="state.units" :self="init.self" :duo="!!cooperation"
+            :p="state.pact" :guard="state.guard" :me="me" @ability="guardAction" :units="state.units" :self="init.self" :duo="!!cooperation"
             :disabled="!!reconnecting || (!me?.hp && !state.pact.hopeMs && !state.pact.pending)" @invoke="castPact" />
           <div v-if="state?.phase==='playing'" class="field-status">
             <span v-if="waveText" :class="{invasion:state.units.some(u=>u.boss)}">{{waveText}}</span>
             <span v-if="state.substitute">{{state.substitute}} 暂由人机接管</span>
-            <span v-if="feedback.fps && net.ping">{{net.ping}} ms · 抖动 {{net.jitter}} ms{{net.limited?' · 精简特效':''}}</span>
+            <span v-if="feedback.fps && net.ping">{{net.ping}} ms · 抖动 {{net.jitter}} ms{{net.limited?' · 自动降载':''}}</span>
           </div>
           <nav v-if="cooperation && state?.phase==='playing' && !drafting" class="team-calls" aria-label="小队信号">
             <button v-if="state.call" class="locate" @click="pingCamera">定位 · {{calls[state.call.kind]}}</button>
@@ -384,7 +387,9 @@ function cancelByMouse(e:MouseEvent) {
             </button>
           </div>
           <div v-if="building && canManage" class="manage">
-            <button v-if="building.upgradeCost" class="upgrade" title="强化：提高生命和效能" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
+            <TowerFork v-if="state.guard && building.upgradeCost" :key="building.id" :tower="building"
+              :funds="amount" :blocked="!me?.hp || !!reconnecting" @select="manage"/>
+            <button v-else-if="building.upgradeCost" class="upgrade" title="强化：提高生命和效能" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
               @click="manage('upgrade')">强化 <span><SiegeIcon kind="source"/>{{building.upgradeCost}}</span></button>
             <button v-if="init?.siegeV2 && building.upgradeCost" class="armor" title="重甲：只提高生命上限至两倍，不能再强化"
               :disabled="!!me?.respawnMs || amount<building.upgradeCost" @click="manage('armor')">重甲 <span>{{building.upgradeCost}}</span></button>
@@ -507,6 +512,8 @@ function cancelByMouse(e:MouseEvent) {
         <template v-else-if="modal==='help' && config">
           <h2>水晶攻防 · {{map.name}}</h2>
           <div class="guide">
+            <p v-if="state?.guard && me?.role"><b>{{bindings.siege[0]}} · {{arts[me.role].title}}</b> {{arts[me.role].detail}}。范围 {{arts[me.role].range}}，冷却 12 秒，冻结首领时间减半。Shift 或点闪避，向移动方向突进 104，静止向晨晶撤步，0.35 秒免伤，冷却 5.2 秒。</p>
+            <p v-if="state?.guard?.form"><b>双守 · {{forms[state.guard.form][0]}}</b> 相距不超过 360，3.2 秒内先后放职业技，额外充能 12，以两人中点为圆心触发：{{forms[state.guard.form][1]}}。</p>
             <p v-if="state?.pact"><b>破晓契约</b> 击杀、采集与救援积攒能量。点左下角预览，满 100 释放。双守需在 6 秒内先后确认，倒地可响应，超时不耗能。晨晶首次被打到 10% 或以下时锁血 4 秒、充满能量并刷新法术，护盾期倒地也能合击。</p>
             <p v-if="state?.tides && init?.survival && init.grove"><b>夜巡潮印</b> 第 1、4、7 波起清场后暂停三选一，共三次。<template v-if="state.pact">久战则最迟于 18、76、120 秒选牌。</template>双人共用选择，先确认者生效。</p>
             <p v-else-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>

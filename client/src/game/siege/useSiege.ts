@@ -19,7 +19,7 @@ import { createFrameGate } from '../quality'
 import { newSiegeLog, recordSiege } from '../battleLog'
 import { unlockLetter } from './dawn'
 import { soloTides, tideCards } from './tides'
-import type { TideKey, Ritual } from '../../../../shared/siege'
+import type { TideKey, Ritual, TowerAction } from '../../../../shared/siege'
 
 export function useSiege(props: {party?:string; role:Role}) {
   const canvas=ref<HTMLCanvasElement>()
@@ -160,7 +160,15 @@ export function useSiege(props: {party?:string; role:Role}) {
     selected.value=undefined
     focus.value=id
   }
+  function guardAction(dash=false) {
+    const hero=me.value
+    if (!inPlay.value || !hero?.hp || !state.value?.guard) return
+    if (dash?hero.dashMs:hero.artMs) return
+    if (dash) move(performance.now(),true)
+    send({type:dash?'siegeDash':'siegeArt'})
+  }
   function cast() {
+    if (state.value?.guard) return guardAction()
     if (!skill.value || !target.value?.hp || !inPlay.value) return
     if (target.value.skillMs) return inform('技能正在冷却')
     if (amount.value<(skill.value.skillCost??0)) return inform('生命源不足')
@@ -199,7 +207,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     // 同伴可能在瞄准期间花掉共用的生命源或使用本方指令。
     if (commandReady(id)) send({type:'siegeOrder',spell:init.value?.bounds?id:undefined,...p})
   }
-  function manage(action:'upgrade'|'armor'|'sell') {
+  function manage(action:TowerAction) {
     const u=building.value
     if (!inPlay.value || !u || !canManage.value) return
     if (!me.value?.hp) return inform('复活后才能管理建筑')
@@ -525,7 +533,8 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     if (!inPlay.value) return
     const hotkey=spells.value.find(s=>s.key.toLowerCase()===k)
-    if (k===bindings.siege[0].toLowerCase()) cast()
+    if (k==='shift' && state.value?.guard) guardAction(true)
+    else if (k===bindings.siege[0].toLowerCase()) cast()
     else if (k===' ' && state.value?.orders?.[attacker.value?'defend':'attack'].ms) {
       e.preventDefault()
       locateSpell()
@@ -548,9 +557,11 @@ export function useSiege(props: {party?:string; role:Role}) {
   function draw(now:number) {
     if(stopped) return
     move(now)
-    if (field && loaded.value && due(now, feedback.frameCap)) {
-      sampleFrame(now,failure.value || drafting.value || state.value?.phase==='finished'?null:pressure.value)
-      const meter=sampleQuality(now,feedback.frameCap)
+    // 选牌期间服务端暂停战斗；仅降低画布刷新，不限输入、网络和响应式 UI。
+    const resting=!!(failure.value || drafting.value || state.value?.phase==='finished')
+    if (field && loaded.value && due(now,resting?12:feedback.frameCap)) {
+      sampleFrame(now,resting?null:pressure.value)
+      const meter=resting?undefined:sampleQuality(now,feedback.frameCap)
       if (meter) {
         net.value={...net.value,...meter}
         field.limited=meter.limited
@@ -701,7 +712,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     decode=createDecoder()
     ws.onopen=()=>{
       if(ws!==socket || stopped) return
-      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,resume:!!reconnectBy})
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:true,resume:!!reconnectBy})
     }
     ws.onmessage=event=>{
       if(stopped || ws!==socket || failure.value) return
@@ -778,7 +789,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.removeEventListener('blur',blur)
     window.removeEventListener('resize',resetPointer)
   })
-  return {castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+  return {guardAction,castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
     mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}

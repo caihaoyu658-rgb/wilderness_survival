@@ -15,7 +15,7 @@ import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ru
 import { crest, ledger, lords } from './pact'
 import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
-import { presets, renderSize } from '../quality'
+import { battleTier, presets, renderSize } from '../quality'
 
 type Motion = Point & {
   face:number; strike:number; hurt:number; moved:number; hp:number
@@ -65,6 +65,7 @@ export class SiegeField {
   private state?: SiegeState
   private readonly halo:string
   private quality = feedback.quality
+  private tier = feedback.quality
   private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
@@ -76,7 +77,8 @@ export class SiegeField {
 
   private resize() {
     this.quality=feedback.quality
-    const size=renderSize(1600,1000,this.quality)
+    this.tier=battleTier(this.quality,this.limited)
+    const size=renderSize(1600,1000,this.tier)
     this.c.canvas.width=size.width
     this.c.canvas.height=size.height
   }
@@ -773,6 +775,11 @@ export class SiegeField {
       this.ellipse(x,y,24+ripple*24,'','#d0ffffcc',2,8+9*ripple)
     }
     if (u.slowMs) this.ellipse(x,y,32,'#97fbff7f','#aaffff',3,13)
+    if (u.frozen || u.warded || u.evading) {
+      const tone=u.frozen?'#9beaff':u.evading?'#a6ffef':'#ffe085'
+      this.ellipse(x,y-size*.3,size*.51,tone+'30',tone,3,size*.58)
+    }
+    if (u.quick) this.arc(a,size*.5,Math.PI*.25,Math.PI*.5,'#ffb763',4)
     const push=attacking && !feedback.reduced && kind!=='spring'?attackPush(kind,now-a.strike):0
     const idle=!moving && !airborne && !tower && !attacking && !this.quiet()
     const stretch=idle?1+.023*Math.sin(now/(heavy?490:360)+seed*1.73):1+Math.min(0,push)*.011
@@ -792,7 +799,7 @@ export class SiegeField {
     if (tower && attacking) this.glow(x,y-size*.55,35,colors[kind]||'#fff8ad')
     const top=Math.max(this.camera.bounds.y+5,y-(sword ? 75 : size*.8)-lift-6)
     if (u.level===2) {
-      const tone=u.armored?'#9edfff':'#ffce65'
+      const tone=u.path===1?'#7dffeb':u.path===2?'#edacff':u.armored?'#9edfff':'#ffce65'
       if (!this.quiet()) this.glow(x,y-size*.38,size*.64,tone+'55')
       // 披甲为冰蓝护板，强化为金色双翼；即使精简特效也保留轮廓。
       for (const side of [-1,1]) {
@@ -809,7 +816,7 @@ export class SiegeField {
         c.stroke()
       }
       this.ellipse(x+size*.31,y-4,13,'#162339',tone,2)
-      this.label(u.armored?'盾':'Ⅱ',x+size*.31,y+2,tone,16)
+      this.label(u.path===1?'◆':u.path===2?'✧':u.armored?'盾':'Ⅱ',x+size*.31,y+2,tone,16)
     }
     if (hero || u.hp<u.maxHp || selected) this.bar(x,top,hero?70:54,u.hp/u.maxHp,color)
     if (hero) {
@@ -837,7 +844,27 @@ export class SiegeField {
         Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
     c.globalAlpha=Math.min(1,(1-age)*2)
-    if (e.kind==='arc') {
+    if (e.kind==='dash' || e.kind==='art' || e.kind==='duet') {
+      const joined=e.kind==='duet'
+      const hue=joined?'#ffda83':e.kind==='dash'?'#79ffe9':'#d6abff'
+      c.strokeStyle=hue
+      c.lineCap='round'
+      c.lineWidth=joined?8:4
+      c.beginPath()
+      c.moveTo(e.x,e.y-14)
+      c.lineTo(tx,ty-14)
+      c.stroke()
+      if (joined) {
+        const mid={x:(e.x+tx)/2,y:(e.y+ty)/2}
+        this.ellipse(mid.x,mid.y,e.radius,hue+'14',hue,4)
+        if (!this.quiet()) seal(c,mid,e.radius*(.65+t*.35),hue,t,3)
+      } else if (e.kind==='art') {
+        this.ellipse(tx,ty,20+t*18,'',hue,3)
+        if(e.amount) this.label('−'+e.amount,tx,ty-48-t*44,'#f7dbff',20)
+      }
+    } else if (e.kind==='resonate') {
+      this.ellipse(tx,ty,e.radius*(.72+.28*t),'#7cf9ff12','#8affed',3)
+    } else if (e.kind==='arc') {
       c.beginPath()
       c.moveTo(e.x,e.y-14)
       for (let i=1;i<6;i++) {
@@ -1104,9 +1131,10 @@ export class SiegeField {
     }
     const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
     // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
-    if (this.quality!==feedback.quality) this.resize()
+    const tier=battleTier(feedback.quality,this.limited)
+    if (this.quality!==feedback.quality || this.tier!==tier) this.resize()
     this.pixel=1600/(c.canvas.clientWidth || 1600)/cam.zoom
-    const scale=cam.zoom*presets[this.quality].scale
+    const scale=cam.zoom*presets[this.tier].scale
     c.setTransform(scale,0,0,scale,-cam.left*scale,-cam.top*scale)
     c.drawImage(this.terrain,b.x,b.y)
     if (s.objective) {
@@ -1231,9 +1259,11 @@ export class SiegeField {
     if (skill) for (const p of skill.targets) {
       brackets(c,p,p===core?72:Math.max(35,7*this.pixel),skill.color,Math.max(4,1.7*this.pixel))
     }
-    let retained=0
+    // 仅预算重复的装饰与普通弹道。首领预警、法术、合击和救援独立显示。
+    let retained=0, budget=this.quiet()?20:this.tier==='ultra'?64:42
     for (const e of this.bursts) {
-      if (now-e.at>=640) {
+      const minor=e.kind==='attack' || e.kind==='arc' || e.kind==='art' || e.kind==='income'
+      if (now-e.at>=640 || (minor && budget--<=0)) {
         if (this.spare.length<96) this.spare.push(e)
         continue
       }

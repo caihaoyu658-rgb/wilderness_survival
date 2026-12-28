@@ -71,7 +71,14 @@ export interface SiegeInit {
   config: SiegeConfig
 }
 
+export type GuardForm='haste'|'sanctuary'|'blizzard'|'thunder'
+export interface GuardState {
+  links:number; form?:GuardForm; by?:string; near?:boolean; windowMs?:number; flashMs?:number
+}
+export type TowerAction='upgrade'|'armor'|'sell'|'pathA'|'pathB'
 export interface SiegeUnit extends Point {
+  artMs?:number; dashMs?:number; path?:1|2
+  frozen?:boolean; warded?:boolean; quick?:boolean; evading?:boolean
   lord?:Lord; stage?:number; mutation?:'swift'|'shell'|'gold'
   id: string
   kind: CardKind | 'hero'
@@ -111,6 +118,7 @@ export interface SiegeTree extends Point {
 export interface SiegeEffect extends Point {
   armor?: boolean
   kind: 'attack' | 'skill' | 'heal' | 'harvest' | 'income' | 'spawn' | 'death'
+    | 'dash' | 'art' | 'duet' | 'resonate'
     | 'arc' | 'ritual' | 'hope' | 'melt' | 'rescue' | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
   id: string
   tx: number
@@ -172,6 +180,7 @@ export interface CoreDamage {
 
 /** 位置使用地图像素。每个快照包含完整可见状态和本次新增的表现事件。 */
 export interface SiegeState {
+  guard?: GuardState
   pact?: Pact
   frame?: number
   base?: number

@@ -373,7 +373,9 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     const bool modern = msg.get("siegeV2") && msg.get("siegeV2")->boolean().value_or(false);
     const bool v3 = modern && msg.get("siegeV3") && msg.get("siegeV3")->boolean().value_or(false);
     const bool v4 = v3 && msg.get("siegeV4") && msg.get("siegeV4")->boolean().value_or(false);
-    if (party && party->siege && party->siege->requiresPact() && !v4) {
+    const bool v5 = v4 && msg.get("siegeV5") && msg.get("siegeV5")->boolean().value_or(false);
+    if (party && party->siege && ((party->siege->requiresPact() && !v4) ||
+        (party->siege->requiresGuard() && !v5))) {
       sendJoinFailed(id, "请刷新至新版后再加入本次夜巡");
       return;
     }
@@ -394,7 +396,7 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     }
     leaveWaitingRoom(id, session);
     session.siege = party->siege.get();
-    session.siege->join(id, req.name, modern, v3, v4);
+    session.siege->join(id, req.name, modern, v3, v4, v5);
     if (!resume) accounts().track(session.account, Milestone::Enter);
     return;
   }
