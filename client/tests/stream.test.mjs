@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bestGuard, createDecoder, historyFor, qualityMeter, describeResult, recordBook } from '../src/game/siege/stream.ts'
+import { bestGuard, createDecoder, historyFor, qualityMeter, refreshProbe, describeResult, recordBook } from '../src/game/siege/stream.ts'
 
 test('采集点只与初始化表比较，掉帧、回生和秘藏结束后恢复默认值',()=>{
   const grove=[{x:1,y:2,yield:22,progress:0,readyMs:0},{x:11,y:20,yield:44,progress:0,readyMs:0}]
@@ -62,6 +62,84 @@ test('缺基准或单位时等待关键帧，旧服务端的全量消息直接�
   assert.equal(decode({ base:5, frame:7, units:[unit] }),undefined)
   assert.equal(decode({ base:8, frame:10, units:[['p',2,3,4]] }).units[0].hp,4)
 })
+test('V6 跨过中间包只减基准战斗时间，完整对象不重复扣，救援进度保持',()=>{
+  const decode=createDecoder()
+  const hero={...unit,artMs:4500,dashMs:1750,respawnMs:900,rescueMs:105}
+  const mob={...unit,id:'q',skillMs:1300,shieldMs:900,slowMs:500}
+  decode({base:4,frame:4,cooldownAge:0,units:[hero,mob]})
+  const units=[['p',15,10,9],['q',19,20,3]]
+  const a=decode({base:4,frame:5,cooldownAge:100,units})
+  const b=decode({base:4,frame:11,cooldownAge:700,units})
+  assert.deepEqual(b.units[0],{...hero,x:15,y:10,hp:9,artMs:3800,dashMs:1050,respawnMs:200})
+  assert.equal(b.units[1].skillMs,600)
+  assert.equal(b.units[1].shieldMs,200)
+  assert.equal('slowMs' in b.units[1],false)
+  assert.equal(a.units[0].artMs,4400)
+  assert.equal(a.units[1].slowMs,400)
+  assert.equal(mob.shieldMs,900)
+  assert.equal(hero.respawnMs,900)
+  const cast={...hero,dashMs:5000}
+  const c=decode({base:4,frame:12,cooldownAge:800,units:[cast]})
+  assert.deepEqual(c.units,[cast])
+  assert.equal(decode({base:4,frame:13,cooldownAge:900,units}).units[0].respawnMs,0)
+})
+
+test('无效时间、协议混用、选牌和重连后的旧差量不可套用；V5 保留原值',()=>{
+  const decode=createDecoder(), units=[['p',2,2,2]]
+  const key={base:5,frame:5,units:[{...unit,artMs:1650}]}
+  const delta={base:5,frame:6,units}
+  assert.equal(decode({...key,cooldownAge:1}),undefined)
+  decode({...key,cooldownAge:0})
+  for (const cooldownAge of [undefined,-1,1.5,Infinity]) assert.equal(decode({...delta,cooldownAge}),undefined)
+  assert.equal(decode({...delta,cooldownAge:0}).units[0].artMs,1650)
+  decode({units:key.units,tides:{offers:[1]}})
+  assert.equal(decode({...delta,cooldownAge:100}),undefined)
+  decode({...key,frame:20,base:20,cooldownAge:0})
+  assert.equal(decode({...delta,cooldownAge:200}),undefined)
+  decode(key)
+  assert.equal(decode({...delta,cooldownAge:100}),undefined)
+  assert.equal(decode(delta).units[0].artMs,1650)
+})
+
+test('高刷上限按限帧前的连续回调标定，60 Hz 屏选 144 不会误降档',()=>{
+  for(const hz of [60,90,120,144]) {
+    const probe=refreshProbe()
+    let measured
+    for(let i=0;i<=48;i++) measured=probe(i*1000/hz)
+    assert.equal(measured,hz)
+    assert.equal(probe(2500),60)
+  }
+  const probe=refreshProbe()
+  probe(0)
+  for(let i=1;i<24;i++) probe(i*1000/60)
+  assert.equal(probe(385),60)
+  const run=(hz,cap)=>{
+    const meter=qualityMeter()
+    let sample
+    for(let i=0;i<=120;i++) sample=meter(i*1000/60,cap,hz)
+    return sample.limited
+  }
+  assert.equal(run(60,144),false)
+  assert.equal(run(144,60),false)
+  assert.equal(run(120,120),true)
+  assert.equal(run(144,0),true)
+})
+
+test('选牌休息不累计掉帧窗口',()=>{
+  const sample=qualityMeter()
+  function second(s) {
+    let result
+    for(let i=1;i<=30;i++) result=sample(s*1000+1000*i/30,60)
+    return result.limited
+  }
+  sample(0,60)
+  assert.equal(second(0),false)
+  sample(1200,60,60,true)
+  sample(2000,60)
+  assert.equal(second(2),false)
+  assert.equal(second(3),true)
+})
+
 test('连续掉帧才简化，达到设定帧率五秒后恢复',()=>{
   const sample=qualityMeter()
   let sec=0

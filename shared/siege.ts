@@ -184,6 +184,8 @@ export interface SiegeState {
   pact?: Pact
   frame?: number
   base?: number
+  /** V6：距可靠基准帧的战斗毫秒数，仅用于还原紧凑单位的冷却。 */
+  cooldownAge?: number
   call?: Point & { by:string; kind:CallKind; ms:number }
   ghost?: Point & { by:string; kind:CardKind; ms:number }
   cache?: number

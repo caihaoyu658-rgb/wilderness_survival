@@ -88,7 +88,7 @@ bool SiegeRoom::accepts(const std::string& name) const {
           (phase_ == "loading" || (phase_ == "playing" && s.reserved > Clock::now())); });
 }
 
-void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, bool v4, bool v5) {
+void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, bool v4, bool v5, bool v6) {
   if (!id || !accepts(name)) return;
   for (auto& s : seats_) {
     if (s.bot || s.name != name) continue;
@@ -97,6 +97,7 @@ void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, b
     s.v3 = modern && v3;
     s.v4 = s.v3 && v4;
     s.v5 = s.v4 && v5;
+    s.v6 = s.v5 && v6;
     s.lastInput = Clock::now();
     s.reserved = {};
     keyframe_ = -1;
@@ -847,6 +848,9 @@ void SiegeRoom::step(int ms) {
   if (seats_.size() == 3 && fullTeamV3()) rescue(ms);
   applyTerrainAndHaste(ms);
   harvest(ms);
+  // 所有生成和英雄移动已完成，直到帧尾清理前，单位下标不变。
+  grid_.reset(units_.size());
+  if (grid_.active()) for (size_t i=0;i<units_.size();++i) grid_.add(i,units_[i].pos);
   for (auto& u : units_) {
     if (u.hp && u.side != Side::Monster && !u.recovery && !suppressed(u)) defend(u);
   }
@@ -926,14 +930,15 @@ void SiegeRoom::defend(Unit& u) {
   const double range = hero ? (role.ranged ? kRangedReach : role.range + 40) : u.stat("range");
   Unit* target = nullptr;
   double best = range;
-  for (auto& enemy : units_) {
-    if (!enemy.hp || enemy.side != Side::Monster) continue;
+  grid_.nearby(u.pos,range,[&](size_t i) {
+    auto& enemy=units_[i];
+    if (!enemy.hp || enemy.side != Side::Monster) return;
     const double d = distance(enemy.pos, u.pos);
     if (d <= best && field_.clear(u.pos, enemy.pos)) {
       best = d;
       target = &enemy;
     }
-  }
+  });
   if (!target) return;
   const int power = attackPower(u);
   const int radius = hero ? static_cast<int>(role.blastRadius) : u.kind=="flare" && u.path==2 ? 108 : u.stat("radius");
@@ -967,15 +972,16 @@ void SiegeRoom::invade(Unit& u, double dt) {
   const int range = u.stat("range");
   Unit* target = nullptr;
   double best = u.stat("sight");
-  for (auto& enemy : units_) {
-    if (!enemy.hp || enemy.side == Side::Monster || (buildingsOnly && enemy.side == Side::Hero)) continue;
+  grid_.nearby(u.pos,best,[&](size_t i) {
+    auto& enemy=units_[i];
+    if (!enemy.hp || enemy.side == Side::Monster || (buildingsOnly && enemy.side == Side::Hero)) return;
     const double d = distance(enemy.pos, u.pos);
     // 走过去需留身体宽度，已经在射程内只判定能否看见。
     if (d <= best && field_.clear(u.pos, enemy.pos, d <= range ? 0 : siege::kBody)) {
       best = d;
       target = &enemy;
     }
-  }
+  });
   const Point aim = target ? target->pos : kCore;
   const double d = distance(u.pos, aim);
   if (d <= range + (target ? 0 : 36) && field_.clear(u.pos, aim)) {
@@ -1002,19 +1008,24 @@ void SiegeRoom::invade(Unit& u, double dt) {
   Point delta = (waypoint - u.pos).limited(speed * dt);
   // 避免同一路线的怪物完全重叠，保留单独点选施法的空间。
   Point separate;
-  for (const auto& other : units_) {
-    if (&other == &u || other.side != Side::Monster || !other.hp) continue;
-    Point away = u.pos - other.pos;
+  grid_.nearby(u.pos,36,[&](size_t i) {
+    const auto& other=units_[i];
+    if (&other == &u || other.side != Side::Monster || !other.hp) return;
+    const Point away = u.pos - other.pos;
+    if (std::abs(away.x)>=36 || std::abs(away.y)>=36) return;
     const double gap = away.length();
     if (gap < 36 && gap > 0) separate = separate + away * ((36 - gap) / gap);
-  }
+  });
   delta = (delta + separate.limited(speed * dt * .65)).limited(speed * dt);
   if (stationed) {
     const Point within = altar() + (u.pos + delta - altar()).limited(tactic("pointRadius") - 1.);
     delta = (within - u.pos).limited(speed * dt);
   }
   const Point next = field_.slide(u.pos, delta);
-  if (!stationed || distance(next, altar()) <= tactic("pointRadius")) u.pos = next;
+  if (!stationed || distance(next, altar()) <= tactic("pointRadius")) {
+    grid_.move(&u-units_.data(),u.pos,next);
+    u.pos=next;
+  }
 }
 
 
@@ -1538,17 +1549,47 @@ void SiegeRoom::init(const Seat& seat) const {
   send_(seat.conn, w.endObject().str());
 }
 
-void SiegeRoom::writeStats(json::Writer& w, const Unit& u) const {
-  const bool hero = u.side == Side::Hero;
-  const auto& role = roleConfig(u.role);
-  const int interval = hero ? role.cooldownMs : u.stat("intervalMs");
-  const int rate = attackRate(u);
-  w.key("stats").beginObject().key("power").integer(attackPower(u));
-  w.key("intervalMs").integer((100LL * interval + rate / 2) / rate);
-  w.key("speed").number(moveSpeed(u));
-  w.key("range").number(hero ? (role.ranged ? kRangedReach : role.range + 40) : u.kind=="spring" && u.path?200:u.stat("range"));
-  w.key("sight").integer(u.side == Side::Monster ? u.stat("sight") : 0);
-  w.key("suppressed").boolean(suppressed(u)).endObject();
+SiegeRoom::WireUnit SiegeRoom::describe(const Unit& u, bool clocks) const {
+  WireUnit m;
+  // 全员 V6 时用截止时间比较。发完整对象时仍提供当前剩余毫秒，保证协议兼容。
+  auto timer=[&](int at) {return at<=elapsed_?0:clocks?at:at-elapsed_;};
+  const bool hero=u.side==Side::Hero;
+  const auto& role=roleConfig(u.role);
+  const int rate=attackRate(u);
+  const int interval=hero?role.cooldownMs:u.stat("intervalMs");
+  m.maxHp=u.maxHp;
+  m.power=attackPower(u);
+  m.interval=(100LL*interval+rate/2)/rate;
+  m.speed=moveSpeed(u);
+  m.range=hero?(role.ranged?kRangedReach:role.range+40):u.kind=="spring" && u.path?200:u.stat("range");
+  m.suppressed=suppressed(u);
+  if (guard_.on) {
+    m.path=u.path;
+    m.frozen=u.frozenEnd>elapsed_;
+    m.warded=u.wardEnd>elapsed_;
+    m.quick=u.hasteEnd>elapsed_;
+    m.evading=u.dodgeEnd>elapsed_;
+    if (hero) {
+      m.art=timer(u.artReady);
+      m.dash=timer(u.dashReady);
+    }
+  }
+  if (hero) {
+    m.respawn=timer(u.respawnAt);
+    m.rescue=u.rescueMs;
+  } else if (u.side==Side::Building) {
+    m.armored=u.armored;
+    m.level=u.upgraded?2:1;
+    m.cost=u.upgradeCost();
+    m.refund=u.refund();
+  } else {
+    m.sight=u.stat("sight");
+    m.stage=u.stage;
+    if (u.stat("skillCost")) m.skill=timer(u.nextSkill);
+    m.shield=timer(u.shieldUntil);
+    m.slow=timer(u.slowUntil);
+  }
+  return m;
 }
 
 void SiegeRoom::recordDamage(const Unit& source, int amount) {
@@ -1679,37 +1720,36 @@ void SiegeRoom::reportTeam(json::Writer& w, const Seat& self) const {
   }
 }
 
-void SiegeRoom::writeUnit(json::Writer& w, const Unit& u) const {
-  auto left = [&](int at) { return std::max(0, at - elapsed_); };
-  w.key("maxHp").integer(u.maxHp);
-  writeStats(w, u);
-  if (guard_.on) {
-    if (u.path) w.key("path").integer(u.path);
-    if (u.frozenEnd>elapsed_) w.key("frozen").boolean(true);
-    if (u.wardEnd>elapsed_) w.key("warded").boolean(true);
-    if (u.hasteEnd>elapsed_) w.key("quick").boolean(true);
-    if (u.dodgeEnd>elapsed_) w.key("evading").boolean(true);
-    if (u.side==Side::Hero) w.key("artMs").integer(left(u.artReady)).key("dashMs").integer(left(u.dashReady));
-  }
-  if (u.side == Side::Hero) {
+void SiegeRoom::writeUnit(json::Writer& w, const Unit& u, const WireUnit& m, bool clocks) const {
+  auto left=[&](int t){return clocks?std::max(0,t-elapsed_):t;};
+  w.key("maxHp").integer(m.maxHp);
+  w.key("stats").beginObject().key("power").integer(m.power);
+  w.key("intervalMs").integer(m.interval).key("speed").number(m.speed);
+  w.key("range").number(m.range).key("sight").integer(m.sight);
+  w.key("suppressed").boolean(m.suppressed).endObject();
+  if (m.path) w.key("path").integer(m.path);
+  if (m.frozen) w.key("frozen").boolean(true);
+  if (m.warded) w.key("warded").boolean(true);
+  if (m.quick) w.key("quick").boolean(true);
+  if (m.evading) w.key("evading").boolean(true);
+  if (u.side==Side::Hero) {
+    if (guard_.on) w.key("artMs").integer(left(m.art)).key("dashMs").integer(left(m.dash));
     w.key("name").string(u.name).key("role").string(roleConfig(u.role).key);
-    w.key("respawnMs").integer(left(u.respawnAt));
-    if (u.rescueMs) w.key("rescueMs").integer(u.rescueMs);
-  }
-  if (u.side == Side::Building) {
-    if (u.armored) w.key("armored").boolean(true);
-    w.key("owner").string(u.owner).key("level").integer(u.upgraded ? 2 : 1);
-    w.key("upgradeCost").integer(u.upgradeCost()).key("refund").integer(u.refund());
-  }
-  if (u.side == Side::Monster) {
+    w.key("respawnMs").integer(left(m.respawn));
+    if (m.rescue) w.key("rescueMs").integer(m.rescue);
+  } else if (u.side==Side::Building) {
+    if (m.armored) w.key("armored").boolean(true);
+    w.key("owner").string(u.owner).key("level").integer(m.level);
+    w.key("upgradeCost").integer(m.cost).key("refund").integer(m.refund);
+  } else {
     if (u.elite) w.key("elite").boolean(true);
     if (u.boss) w.key("boss").boolean(true);
-    if (!u.lord.empty()) w.key("lord").string(u.lord).key("stage").integer(u.stage);
+    if (!u.lord.empty()) w.key("lord").string(u.lord).key("stage").integer(m.stage);
     if (!u.mutation.empty()) w.key("mutation").string(u.mutation);
     if (u.forged) w.key("forged").boolean(true);
-    if (u.stat("skillCost")) w.key("skillMs").integer(left(u.nextSkill));
-    if (u.shieldUntil > elapsed_) w.key("shieldMs").integer(left(u.shieldUntil));
-    if (u.slowUntil > elapsed_) w.key("slowMs").integer(left(u.slowUntil));
+    if (m.skill>=0) w.key("skillMs").integer(left(m.skill));
+    if (m.shield) w.key("shieldMs").integer(left(m.shield));
+    if (m.slow) w.key("slowMs").integer(left(m.slow));
   }
 }
 
@@ -1814,18 +1854,22 @@ void SiegeRoom::publish() {
       std::all_of(seats_.begin(),seats_.end(),[](const Seat& s){ return s.bot || s.modern; });
   ++frame_;
   const bool full = !compact || keyframe_ < 0 || frame_ - keyframe_ >= 10;
-  if (full) { baseline_.clear(); keyframe_ = compact ? frame_ : -1; }
+  const bool clocks=compact && std::all_of(seats_.begin(),seats_.end(),
+      [](const Seat& s){return s.bot || s.v6;});
+  if (full) {
+    baseline_.clear();
+    keyframe_=compact?frame_:-1;
+    keyframeAt_=elapsed_;
+  }
+  if (clocks) w.key("cooldownAge").integer(elapsed_-keyframeAt_);
   if (compact) w.key("frame").integer(frame_).key("base").integer(keyframe_);
   w.key("units").beginArray();
   for (const auto& u : units_) {
     if (!u.hp && u.side != Side::Hero) continue;
+    const auto meta=describe(u,clocks);
     if (compact) {
-      json::Writer meta;
-      meta.beginObject();
-      writeUnit(meta,u);
-      meta.endObject();
-      if (full) baseline_[u.id] = meta.str();
-      else if (auto ref = baseline_.find(u.id); ref != baseline_.end() && ref->second == meta.str()) {
+      if (full) baseline_.emplace(u.id,meta);
+      else if (auto ref=baseline_.find(u.id); ref!=baseline_.end() && ref->second==meta) {
         w.beginArray().string(u.id).integer(std::lround(u.pos.x)).integer(std::lround(u.pos.y)).integer(u.hp).endArray();
         continue;
       }
@@ -1833,7 +1877,7 @@ void SiegeRoom::publish() {
     w.beginObject().key("id").string(u.id).key("kind").string(u.kind);
     pos(u.pos);
     w.key("hp").integer(u.hp);
-    writeUnit(w, u);
+    writeUnit(w,u,meta,clocks);
     w.endObject();
   }
   const bool sparse = compact && fullTeamV3();

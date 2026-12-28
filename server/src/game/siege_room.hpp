@@ -3,6 +3,7 @@
 #include "room.hpp"
 #include "siege_brain.hpp"
 #include "siege_field.hpp"
+#include "siege_grid.hpp"
 #include "siege_tides.hpp"
 #include <unordered_map>
 
@@ -15,7 +16,7 @@ class SiegeRoom {
   SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false, bool v6 = false);
   bool requiresGuard() const { return guard_.on; }
   bool requiresPact() const { return pact_.on || (night_ == 4 && survival_); }
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
@@ -26,6 +27,8 @@ class SiegeRoom {
   void refreshBalance();
 
  private:
+  // 仅离线压测构造超额编队，不向正式协议提供放宽数量上限的入口。
+  friend struct SiegePerfFixture;
   using Point = siege::Point;
   struct Seat {
     std::string name;
@@ -35,7 +38,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false, v3 = false, v4 = false, v5 = false, drafts = false;
+    bool modern = false, v3 = false, v4 = false, v5 = false, v6 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -129,7 +132,17 @@ class SiegeRoom {
   void publish();
   void scenarioStep();
   void reportTeam(json::Writer& w, const Seat& self) const;
-  void writeUnit(json::Writer& w, const Unit& u) const;
+  // 只比较会变的显示属性。相同 id 的职业、名字、归属和怪物类型从创建到移除不变。
+  struct WireUnit {
+    int maxHp=0, power=0, sight=0, level=0, cost=0, refund=0, path=0, stage=0;
+    int respawn=0, rescue=0, art=0, dash=0, skill=-1, shield=0, slow=0;
+    long long interval=0;
+    double speed=0, range=0;
+    bool suppressed=false, frozen=false, warded=false, quick=false, evading=false, armored=false;
+    bool operator==(const WireUnit&) const = default;
+  };
+  WireUnit describe(const Unit& u, bool clocks) const;
+  void writeUnit(json::Writer& w, const Unit& u, const WireUnit& m, bool clocks) const;
   void recordDamage(const Unit& source, int amount);
   void finish(std::string winner, std::string reason, bool interrupted = false);
   void error(ConnId id, std::string_view reason) const;
@@ -146,7 +159,6 @@ class SiegeRoom {
   bool suppressed(const Unit& u) const;
   int attackRate(const Unit& u) const;
   double moveSpeed(const Unit& u) const;
-  void writeStats(json::Writer& w, const Unit& u) const;
   Point altar() const;
   int buildRadius() const { return map_ == 1 ? 330 : 260; }
   void occupy(int ms);
@@ -228,7 +240,9 @@ class SiegeRoom {
   int waveNo_ = 0, nextWave_ = 5000, eventAt_ = 25000, eventEnd_ = 0, eventTree_ = -1;
   unsigned eventSeed_ = 1;
   int frame_ = 0, keyframe_ = -1;
-  std::unordered_map<std::string,std::string> baseline_;
+  int keyframeAt_=0;
+  std::unordered_map<std::string,WireUnit> baseline_;
+  siege::UnitGrid grid_;
   siege::Field field_;
   std::vector<Seat> seats_;
   std::vector<Unit> units_;

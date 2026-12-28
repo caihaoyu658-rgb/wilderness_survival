@@ -10,7 +10,7 @@ import { BattleRhythm, closingPressure } from './impact'
 import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
 import { ledger } from './pact'
-import { createDecoder, qualityMeter, historyFor, describeResult } from './stream'
+import { createDecoder, qualityMeter, refreshProbe, historyFor, describeResult } from './stream'
 import type { CallKind } from '../../../../shared/siege'
 import { scanFront } from '../compass'
 import type { ArtProgress } from './art'
@@ -45,7 +45,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   const failure=ref('')
   const reconnecting=ref(false)
   const net=ref({ping:0,jitter:0,fps:0,limited:false})
-  const sampleQuality=qualityMeter()
+  const sampleQuality=qualityMeter(), refresh=refreshProbe()
   let decode=createDecoder()
   let reconnectBy=0, retry=0, probe=0, lastPacket=0, lastGhost=0, ghostVisible=false
   const connected=computed(()=>!!init.value?.siegeV2 && !reconnecting.value)
@@ -559,9 +559,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     move(now)
     // 选牌期间服务端暂停战斗；仅降低画布刷新，不限输入、网络和响应式 UI。
     const resting=!!(failure.value || drafting.value || state.value?.phase==='finished')
+    const hz=refresh(now,resting)
     if (field && loaded.value && due(now,resting?12:feedback.frameCap)) {
       sampleFrame(now,resting?null:pressure.value)
-      const meter=resting?undefined:sampleQuality(now,feedback.frameCap)
+      const meter=sampleQuality(now,feedback.frameCap,hz,resting)
       if (meter) {
         net.value={...net.value,...meter}
         field.limited=meter.limited
@@ -571,7 +572,7 @@ export function useSiege(props: {party?:string; role:Role}) {
       const cursor=field.draw(now,selected.value,aim,aiming.value?'':focus.value,aiming.value,skillPreview.value)
       previewTower(cursor,now)
       hoveringGate.value=!gateAim.value && !!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
-      if (mini.value) field.drawMini(mini.value)
+      if (mini.value) field.drawMini(mini.value,now)
       following.value=field.camera.following
       scouting.value=field.camera.isScouting(now)
       zoom.value=Math.round(field.camera.zoom*100)/100
@@ -712,7 +713,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     decode=createDecoder()
     ws.onopen=()=>{
       if(ws!==socket || stopped) return
-      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:true,resume:!!reconnectBy})
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:true,siegeV6:true,resume:!!reconnectBy})
     }
     ws.onmessage=event=>{
       if(stopped || ws!==socket || failure.value) return

@@ -30,6 +30,24 @@
 - **性能**：选牌、结算和失败遮罩下，战场画布降至 12 次/秒；输入、界面计时和网络不降频。持续低帧时临时降一档渲染分辨率并减少装饰特效，稳定后恢复，不改用户设置。逻辑坐标、首领预警、合击、救援和选中范围仍保留。检查竖屏和横屏时战场可见，菜单不溢出，点击与小地图位置一致。
 - **回归**：运行 `node --experimental-strip-types scripts/test-siege-bots.mjs --guard`；按下方 `test-siege-balance` 的构建方法替换为 `test-siege-guard` 进行逻辑时钟测试。覆盖 16 职业、12 分支、权限与费用、共鸣超时、短线重连和混合版本回退。脚本不代表真人胜率或真实显示器帧率。
 
+### 帧耗与冷却差量 · V6
+
+- **联机**：在仓库根目录运行 `node --experimental-strip-types scripts/test-siege-bots.mjs --guard --v6`。全部真人支持 V6 才随差量发 `cooldownAge`，它是距基准帧的战斗时间，不是本地时钟或网络延迟。只对紧凑单位还原职业技、闪避、复活、怪物技能、护盾与减速，不累计扣除，不改救援进度。重连和选牌结束后必须重新建立基准。混合 V5 房保留共鸣与旧冷却格式，混合 V4 房回退到契约。
+- **画布**：平移、缩放和点选小地图；核对桥出口、炉门、矿点枯竭与回生、双倍采集、队友信号和视野边缘文字。小地图随快照更新标记，纯相机移动时视口约 30 次/秒。重复文字缓存最多 32 张。60 Hz 屏选 144 上限不应因此降档；在高刷新率设备另查持续掉帧两秒后临时简化、恢复稳定五秒后还原。选牌休息不计作掉帧。
+- **离线基准**：以下 Bash 命令从仓库根目录执行，需要 C++20、SQLite 开发库，不开端口、不创建账号。网格测试核对坐标边界、同帧移动、顺序与回退。性能测试使用双守、12 塔和 8/40/128 只怪，固定布局每 240 步复位；战斗步长 50 ms，每两步打包。128 只仅用于压测，正式上限仍为 40。
+
+```bash
+mkdir -p server/build
+g++ -std=c++20 -O2 -Iserver/src scripts/test-siege-grid.cpp -o server/build/test-siege-grid
+server/build/test-siege-grid
+g++ -std=c++20 -pthread -O2 -ffp-contract=off -Iserver/src scripts/test-siege-perf.cpp server/src/{game,net,util}/*.cpp -lsqlite3 -o server/build/test-siege-perf
+server/build/test-siege-perf
+server/build/test-siege-perf --legacy
+server/build/test-siege-perf --soak
+```
+
+比较同机、同编译参数下的多轮中位数。先核对血量与坐标汇总 `check`，再看战斗步与快照打包各自的耗时（微秒）及单个客户端的平均 JSON 字节数。汇总相同不等同于逐帧完全一致。`--legacy` 仅换回 V5 格式，不撤销算法优化；`--soak` 为 36,000 步（模拟 30 分钟），不等同于浏览器实际运行半小时，以上测试都不测公网延迟或显卡帧率。
+
 ## 好友联机速查
 
 - 远征和首领挑战：点队友姓名点亮星路，再点取消。名单显示直线方位，场上的光点会引导你绕开河水、树木和岩石。有人倒下时优先指引可达且步数更少的队友，靠近停留即可救起。在出生点集合，检查四人的名字和生命条能错开显示。

@@ -19,6 +19,7 @@ if (ferryTest) {
   config.siege.economy.income = 40
 }
 const guard = process.argv.includes('--guard')
+const clocks = process.argv.includes('--v6')
 const pact = process.argv.includes('--pact')
 if (pact) {
   config.siege.core.durationMs = 93000
@@ -293,7 +294,8 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   host.send('startRoom')
   async function enter(p, modern=true, resume=false) {
     const game = await connect(p.name)
-    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact || guard) && modern, siegeV4:(pact || guard) && modern, siegeV5:guard && (tag!=='old' || p!==host), resume })
+    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact || guard) && modern, siegeV4:(pact || guard) && modern, siegeV5:guard && (tag!=='old' || p!==host),
+      siegeV6:guard && clocks && (tag==='new' || p!==host), resume })
     const init = await game.take('siegeInit')
     assert.equal(init.siegeV2,modern)
     assert.equal(init.variant,map)
@@ -313,6 +315,14 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
   const [g,h,k] = clients
   if (guard) {
+    const v6=clocks && tag==='new'
+    assert.equal(active[0].cooldownAge,v6?0:undefined)
+    if (tag==='v5') {
+      assert.equal(active[0].guard.form,'haste')
+      const delta=await g.take('siege',s=>s.base===active[0].frame && s.frame!==s.base)
+      assert.equal(delta.cooldownAge,undefined)
+      return h.send('siegeQuit')
+    }
     if (tag==='old') {
       assert.ok(active[0].pact && !active[0].guard)
       return h.send('siegeQuit')
@@ -342,6 +352,19 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
     assert.equal(restored.units.find(u=>u.id===tower.id).path,2)
     const mate=restored.units.find(u=>u.name===h.name)
     assert.ok(mate.artMs>0 && mate.dashMs>0)
+    if (v6) {
+      const {createDecoder}=await import('../client/src/game/siege/stream.ts')
+      const decode=createDecoder(back.init.grove)
+      assert.equal(restored.cooldownAge,0)
+      assert.ok(decode(restored))
+      // 不消费中间快照来还原技能时间，模拟发送队列丢弃旧帧。
+      const delta=await back.take('siege',s=>s.base===restored.frame && s.cooldownAge>=200 &&
+        s.units.some(u=>Array.isArray(u) && u[0]===mate.id))
+      const current=decode(delta).units.find(u=>u.id===mate.id)
+      assert.equal(current.artMs,mate.artMs-delta.cooldownAge)
+      assert.equal(current.dashMs,mate.dashMs-delta.cooldownAge)
+      console.log('V6 重连基准和跨帧冷却还原通过')
+    }
     console.log('双守共鸣、闪避、进化、版本回退与保留冷却重连通过')
     return g.send('siegeQuit')
   }
@@ -593,7 +616,10 @@ async function verifyPact([g,h],first,tag) {
 
 try {
   await start()
-  if (guard) await Promise.all([upgradedRoom(5,2,false,'new'),upgradedRoom(5,2,false,'old')])
+  if (guard) {
+    await Promise.all([upgradedRoom(5,2,false,'new'),upgradedRoom(5,2,false,'old')])
+    if (clocks) await upgradedRoom(5,2,false,'v5')
+  }
   else if (pact) {
     const [a,b]=await Promise.all([upgradedRoom(5,2,false,'a'),upgradedRoom(5,2,false,'b'),upgradedRoom(5,2,true,'c')])
     assert.deepEqual(a,b)
