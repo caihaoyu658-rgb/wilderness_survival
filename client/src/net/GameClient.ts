@@ -51,6 +51,7 @@ export interface LobbyInfo {
   supportsSiegeBots: boolean
   supportsSiegeV2: boolean
   supportsSiegeV3: boolean
+  supportsSiegeV4: boolean
   supportsExpedition: boolean
 }
 
@@ -203,6 +204,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
             supportsSiegeBots: !!msg.supportsSiegeBots,
             supportsSiegeV2: !!msg.supportsSiegeV2,
             supportsSiegeV3: !!msg.supportsSiegeV3,
+            supportsSiegeV4: !!msg.supportsSiegeV4,
             supportsExpedition: !!msg.supportsExpedition,
           })
           break

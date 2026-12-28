@@ -8,11 +8,11 @@
 
 namespace game {
 
-// 仅在唯一真人明确支持时启用。选牌时只推进选择倒计时，不消耗对局时间。
+// 由房间根据人机阵容与协议版本协商。选牌时只推进选择倒计时，不消耗对局时间。
 // 牌和随机序列只存在于房间；不能由客户端指定倍率、时机或重抽。
 struct SiegeTides {
   using Key = std::string_view;
-  bool enabled = false, attacking = false;
+  bool enabled = false, attacking = false, relics = false;
   int round = 0, wait = 0, surgeEnd = 0;
   std::minstd_rand rng;
   std::array<Key, 3> offers{};
@@ -24,6 +24,25 @@ struct SiegeTides {
 
   void offer(int elapsed, int duration, bool afterWave = false) {
     if (!enabled || wait || round >= 3 || (!afterWave && elapsed < 12000 + round * 60000) || duration - elapsed < 5000) return;
+    if (relics) {
+      // 每轮都有一张流派牌和一张保底实用牌；后三选项不重复已选项。
+      auto pick = [&](auto pool, size_t slot) {
+        std::shuffle(pool.begin(), pool.end(), rng);
+        for (auto k : pool) {
+          if (!has(k) && std::find(offers.begin(), offers.begin()+slot, k)==offers.begin()+slot) {
+            offers[slot]=k;
+            return;
+          }
+        }
+      };
+      pick(std::array<Key,5>{"haste","stride","shell","spell","supply"},0);
+      pick(std::array<Key,6>{"roots","interest","spark","fury","wildfire","frostbite"},1);
+      if (round == 2) pick(std::array<Key,4>{"volley","chrono","wraith","tempest"},2);
+      else pick(std::array<Key,6>{"spark","wildfire","frostbite","wraith","chrono","tempest"},2);
+      ++round;
+      wait=10000;
+      return;
+    }
     std::array<Key, 5> pool{"haste", "stride", "shell", "spell", "supply"};
     std::shuffle(pool.begin(), pool.end(), rng);
     size_t n = 0;

@@ -22,6 +22,7 @@ export const siegeMaps = [
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ledger, crest } from '@/game/siege/pact'
 import { historyFor, nights, recordBook } from '@/game/siege/stream'
 import { getCurrentUser } from '@/services/auth'
 import { GAME_CONFIG } from '../../../shared/config'
@@ -33,6 +34,9 @@ import { archive, covenant, faction, letters, letterFor, postscript } from '@/ga
 
 const recent=historyFor(getCurrentUser()?.username??'')
 const book=recordBook(recent)
+const career=ledger(getCurrentUser()?.username??'')
+const badge=crest(career)
+const daily=career.board.filter(e=>e.day===career.board[0]?.day).slice(0,6)
 const props = defineProps<{
   map: 1 | 2 | 3 | 4 | 5
   expandedMaps: boolean
@@ -173,6 +177,12 @@ function preview(kind: CardKind) {
     </template>
     <details v-if="recent.length" class="history">
       <summary>本机战绩 · 近 {{recent.length}} 局 · 限时 {{book.wins}} 胜 / {{book.timed}} 局</summary>
+      <p v-if="career.last">本机夜巡 · <b :style="{color:badge.color}">✧ {{badge.title}}</b> · 累计首领 {{career.bosses}} · 最高 {{career.chain}} 连斩
+        <br>3 连斩、累计击败 3 名首领、绝境反胜，点亮不同阶的英雄光环，仅改变本机外观。</p>
+      <div v-if="daily.length" class="partners">
+        <b>每日搭档榜 · {{daily[0]?.day}} · 本机各阵容最高分</b>
+        <div v-for="(r,i) in daily" :key="i">{{r.team}} {{r.mate}} · {{r.score}} 分</div>
+      </div>
       <p v-if="book.marks.length" class="medals"><span v-for="mark in book.marks" :key="mark">{{mark}}</span></p>
       <div v-if="book.best.some(Boolean)" class="best">
         <b>夜巡最高</b>

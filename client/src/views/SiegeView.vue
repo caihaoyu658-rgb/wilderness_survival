@@ -19,6 +19,8 @@ import SiegeInspector from '@/components/SiegeInspector.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import BattleSettings from '@/components/BattleSettings.vue'
 import ReplayActions from '@/components/ReplayActions.vue'
+import PactBar from '@/components/PactBar.vue'
+import PactResult from '@/components/PactResult.vue'
 import TideDraft from '@/components/TideDraft.vue'
 import { battleNote, tideCards, tidePrompt, debrief, hitNote, sourceLabel } from '@/game/siege/tides'
 import { ending, faction, ferryMessage, letterFor } from '@/game/siege/dawn'
@@ -27,7 +29,7 @@ const props=defineProps<{party?:string;role:Role}>()
 const router=useRouter()
 const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
-const { call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+const { castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage,
   mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
   acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes }=useSiege(props)
@@ -237,6 +239,9 @@ function cancelByMouse(e:MouseEvent) {
           :style="{'--pressure':pressure}">
           <canvas ref="canvas" aria-label="水晶攻防战场" @pointerdown.prevent="down" @pointermove="pointerMove"
             @pointerup="up" @pointercancel="resetPointer" @lostpointercapture="lostCapture" @pointerleave="leave" @wheel.prevent="wheel"></canvas>
+          <PactBar v-if="state?.pact && state.phase==='playing' && init && !drafting"
+            :p="state.pact" :units="state.units" :self="init.self" :duo="!!cooperation"
+            :disabled="!!reconnecting || (!me?.hp && !state.pact.hopeMs && !state.pact.pending)" @invoke="castPact" />
           <div v-if="state?.phase==='playing'" class="field-status">
             <span v-if="waveText" :class="{invasion:state.units.some(u=>u.boss)}">{{waveText}}</span>
             <span v-if="state.substitute">{{state.substitute}} 暂由人机接管</span>
@@ -440,6 +445,7 @@ function cancelByMouse(e:MouseEvent) {
             <div v-else-if="state.concluded" class="afterglow">
               <strong v-if="endless">守至第 {{state.wave}} 波 · 坚守 {{clock}}</strong>
               <strong v-else>{{ ending(map.id,state.winner) }}</strong>
+              <PactResult v-if="state.pact && init" :s="state" :match="init"/>
               <small v-if="state.crossings?.length" class="passage" aria-label="渡灯归属">
                 <span v-for="(side,i) in state.crossings" :key="i" :class="side">
                   {{ i ? '次航' : '首航' }} · {{ side ? faction(side==='attack') : '双方未得灯' }}
@@ -501,7 +507,8 @@ function cancelByMouse(e:MouseEvent) {
         <template v-else-if="modal==='help' && config">
           <h2>水晶攻防 · {{map.name}}</h2>
           <div class="guide">
-            <p v-if="state?.tides && init?.survival && init.grove"><b>夜巡潮印</b> 第 1、4、7 波起，清场后暂停三选一，共三次。双人共用选择，先确认者生效。</p>
+            <p v-if="state?.pact"><b>破晓契约</b> 击杀、采集与救援积攒能量。点左下角预览，满 100 释放。双守需在 6 秒内先后确认，倒地可响应，超时不耗能。晨晶首次被打到 10% 或以下时锁血 4 秒、充满能量并刷新法术，护盾期倒地也能合击。</p>
+            <p v-if="state?.tides && init?.survival && init.grove"><b>夜巡潮印</b> 第 1、4、7 波起清场后暂停三选一，共三次。<template v-if="state.pact">久战则最迟于 18、76、120 秒选牌。</template>双人共用选择，先确认者生效。</p>
             <p v-else-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>
             <p v-for="k in state?.tides?.picked" :key="k"><b>{{tideCards[k].name}}</b> {{tideCards[k].detail}}</p>
             <p v-if="botSummary"><b>本局阵容</b> {{botSummary}}</p>

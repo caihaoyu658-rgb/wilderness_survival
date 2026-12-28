@@ -15,7 +15,8 @@ class SiegeRoom {
   SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false);
+  bool requiresPact() const { return pact_.on || (night_ == 4 && survival_); }
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
   void leave(ConnId id, bool disconnected = false);
   void message(ConnId id, const json::Value& msg);
@@ -33,7 +34,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false, v3 = false, drafts = false;
+    bool modern = false, v3 = false, v4 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -56,6 +57,9 @@ class SiegeRoom {
     int inputUntil = 0, respawnAt = 0, rescueMs = 0;
     int vitality = 100;
     bool boss = false;
+    std::string_view lord{}, mutation{};
+    int stage = 0, sealed = 0, burnUntil = 0, nextBurn = 0;
+    bool deathResolved = false;
     std::string owner;  // 空串表示人机建造，允许真人守护者接手。
     int invested = 0;
     bool upgraded = false, forged = false, armored = false, elite = false;
@@ -164,6 +168,34 @@ class SiegeRoom {
   int variant_, map_;
   bool survival_ = false;
   int night_ = 0, combos_ = 0, rescues_ = 0;
+  struct Pact {
+    bool on=false, lastStand=false;
+    std::string day;
+    unsigned seed=1;
+    int charge=0, seq=0, agreedUntil=0, lastCast=0, uses=0, hopeUntil=0, freezeUntil=0, shatterAt=0;
+    int kills=0, bosses=0, streak=0, best=0, killAt=-5000, nextPulse=0, nextSpirit=0;
+    int rushAt=0, eventAt=24000, eventId=0, eventEnd=0, warningEnd=0, spawns=0, fliers=0;
+    std::string initiator, pending, cast;
+    std::string_view event{}, hazard{};
+    Point danger{};
+    struct Spirit { Point pos; int until; };
+    std::vector<Spirit> spirits;
+    void add(int n) { charge=std::min(100,charge+n); }
+  } pact_;
+  bool finalRush() const {
+    return pact_.rushAt && elapsed_>=pact_.rushAt;
+  }
+  void beginPact();
+  void pactStep();
+  void resolveDeaths();
+  void pactCommand(Seat& seat, std::string_view spell, double seq);
+  int attackPower(const Unit& u) const;
+  void pactStrike(Unit& source, Unit& enemy, int power);
+  void pactWave(Unit& unit, int index);
+  void bonusSpawn(std::string_view kind, bool bounty);
+  void mendCore(int amount);
+  void writePact(json::Writer& w) const;
+  bool eventIs(std::string_view key) const { return pact_.eventEnd>elapsed_ && pact_.event==key; }
   void rescue(int ms);
   void offerTides();
   void strike(Unit& source, Unit& enemy, int power);

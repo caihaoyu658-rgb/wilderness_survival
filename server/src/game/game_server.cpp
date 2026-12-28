@@ -371,6 +371,12 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
   if (mode == "siege") {
     Party* party = findParty(str(msg.get("party")));
     const bool modern = msg.get("siegeV2") && msg.get("siegeV2")->boolean().value_or(false);
+    const bool v3 = modern && msg.get("siegeV3") && msg.get("siegeV3")->boolean().value_or(false);
+    const bool v4 = v3 && msg.get("siegeV4") && msg.get("siegeV4")->boolean().value_or(false);
+    if (party && party->siege && party->siege->requiresPact() && !v4) {
+      sendJoinFailed(id, "请刷新至新版后再加入本次夜巡");
+      return;
+    }
     const bool resume = modern && msg.get("resume") && msg.get("resume")->boolean().value_or(false);
     if (resume && party && party->siege) {
       // 半开连接可能等不到 TCP 关闭；先解除旧会话，防止其迟到的 onClose 再次触发托管。
@@ -388,7 +394,7 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     }
     leaveWaitingRoom(id, session);
     session.siege = party->siege.get();
-    session.siege->join(id, req.name, modern, msg.get("siegeV3") && msg.get("siegeV3")->boolean().value_or(false));
+    session.siege->join(id, req.name, modern, v3, v4);
     if (!resume) accounts().track(session.account, Milestone::Enter);
     return;
   }
@@ -561,7 +567,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       party.siegeSize = siegeSize;
       if (const auto* night = msg.get("siegeNight")) {
         const auto n = night->number();
-        if (n && (*n == 1 || *n == 2 || *n == 3)) party.siegeNight = static_cast<int>(*n);
+        if (n && (*n == 1 || *n == 2 || *n == 3 || *n == 4)) party.siegeNight = static_cast<int>(*n);
       }
       party.bots = bots;
       if (const auto* map = msg.get("siegeMap")) party.startLevel = static_cast<size_t>(std::clamp(map->number().value_or(1), 1., 5.)) - 1;
@@ -827,7 +833,7 @@ void GameServer::removeEmptyParties(Clock::time_point now) {
 
 std::string GameServer::lobbyMessage() const {
   json::Writer w;
-  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true).key("supportsSiegeV2").boolean(true).key("supportsSiegeV3").boolean(true);
+  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true).key("supportsSiegeV2").boolean(true).key("supportsSiegeV3").boolean(true).key("supportsSiegeV4").boolean(true);
   w.key("supportsExpedition").boolean(true);
   const auto* team = nextTeam();
   w.key("team").beginObject();

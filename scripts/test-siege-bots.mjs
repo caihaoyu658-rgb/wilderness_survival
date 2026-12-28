@@ -18,6 +18,12 @@ if (ferryTest) {
   config.siege.core.durationMs = 42000
   config.siege.economy.income = 40
 }
+const pact = process.argv.includes('--pact')
+if (pact) {
+  config.siege.core.durationMs = 93000
+  // 将测试怪物伤害调低，双人不操作也能保持存活、确认合击。
+  for (const kind of ['imp','wolf','moth','brute','ram']) config.siege[kind].power=1
+}
 const watch = process.argv.includes('--watch')
 const links = process.argv.includes('--links')
 if (links) Object.assign(config.siege.core,{durationMs:30000})
@@ -273,11 +279,11 @@ async function mixed() {
   await battle(final, [next, original], await player('extraMixed'))
 }
 
-async function upgradedRoom(map, humans, legacy = false) {
-  const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + 'p' + i)))
+async function upgradedRoom(map, humans, legacy = false, tag = '') {
+  const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + tag + 'p' + i)))
   const [host] = team
   assert.equal(host.initialLobby.supportsSiegeV2, true)
-  host.send('createRoom', { ...create(3,map,humans===3,0), siegeNight:watch && map===5 ? 3 : 0 })
+  host.send('createRoom', { ...create(3,map,humans===3,0), siegeNight:pact && !legacy ? 4 : watch && map===5 ? 3 : 0 })
   const { id } = await host.room()
   for (const member of team.slice(1)) {
     member.send('joinRoom', { room:id, role:'mage' })
@@ -286,7 +292,7 @@ async function upgradedRoom(map, humans, legacy = false) {
   host.send('startRoom')
   async function enter(p, modern=true, resume=false) {
     const game = await connect(p.name)
-    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links) && modern, resume })
+    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact) && modern, siegeV4:pact && modern, resume })
     const init = await game.take('siegeInit')
     assert.equal(init.siegeV2,modern)
     assert.equal(init.variant,map)
@@ -305,6 +311,14 @@ async function upgradedRoom(map, humans, legacy = false) {
   const phase = m=>m.phase==='playing'
   const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
   const [g,h,k] = clients
+  if (pact) {
+    assert.equal(host.initialLobby.supportsSiegeV4,true)
+    if (legacy) {
+      assert.equal(active[0].pact,undefined)
+      return h.send('siegeQuit')
+    }
+    return verifyPact(clients,active[0],tag)
+  }
   if (links) return verifyLinks(map,clients,active[0])
   if (watch) return verifyWatch(map,clients,active[0])
   if (legacy) {
@@ -489,9 +503,67 @@ async function verifyWatch(map,[g,h,k],first) {
   }
 }
 
+// --pact：同日双房、旧客户端回退、共享能量与服务端序号。
+async function verifyPact([g,h],first,tag) {
+  const {day,seq}=first.pact
+  assert.match(day,/^\d{4}-\d{2}-\d{2}$/)
+  assert.equal(h.init.night,4)
+  g.send('siegePact',{spell:'nova',seq})
+  const draft=await g.take('siege',m=>m.tides?.offers,23000)
+  assert.equal(draft.pact.uses,0)
+  const {offers,round}=draft.tides
+  assert.equal(new Set(offers).size,3)
+  g.send('siegePick',{key:offers[1],round})
+  const event=await g.take('siege',m=>m.pact?.event,26000)
+  assert.deepEqual(event.tides.picked,[offers[1]])
+  const sample={day,offers,event:event.pact.event}
+  await g.take('siege',m=>m.units.some(u=>u.mutation==='shell'||u.mutation==='swift'),19000)
+  const full=await g.take('siege',m=>m.pact?.energy===100 && !m.tides?.offers && heroes(m).filter(u=>u.hp).length===2,76000)
+  assert.equal(full.pact.seq,seq)
+  if (tag==='b') {
+    g.send('siegePact',{spell:'invalid',seq})
+    g.send('siegePact',{spell:'nova',seq})
+    const pending=await h.take('siege',m=>m.pact?.pending==='nova')
+    const expired=await h.take('siege',m=>m.pact?.seq>pending.pact.seq,18000)
+    assert.equal(expired.pact.pending,undefined)
+    assert.equal(expired.pact.uses,0)
+    assert.equal(expired.pact.energy,100)
+    h.send('siegeQuit')
+    console.log('无效技能被忽略，合击超时未扣能量')
+    return sample
+  }
+  g.send('siegePact',{spell:'time',seq})
+  const confirm=await h.take('siege',m=>m.pact?.pending==='time')
+  assert.equal(confirm.pact.by,g.name)
+  const next=confirm.pact.seq
+  assert.ok(next>seq)
+  g.send('siegePact',{spell:'time',seq:next})
+  h.send('siegePact',{spell:'bolt',seq:next})
+  h.send('siegePact',{spell:'time',seq})
+  const still=await h.take('siege',m=>m.pact?.pending && m.pact.acceptMs<5300)
+  assert.equal(still.pact.energy,100)
+  h.send('siegePact',{spell:'time',seq:next})
+  const cast=await g.take('siege',m=>m.pact?.freezeMs>0)
+  assert.equal(cast.pact.uses,1)
+  assert.ok(cast.pact.energy<100)
+  assert.equal(cast.pact.pending,undefined)
+  const boss=await g.take('siege',m=>m.wave===5 && m.units.some(u=>u.lord && u.stage===1),90000)
+  assert.ok(boss.units.some(u=>u.boss))
+  const end=await h.take('siege',m=>m.phase==='finished',23000)
+  assert.equal(end.pact.uses,1)
+  assert.equal(end.pact.day,day)
+  assert.ok(end.pact.kills>0)
+  console.log('双守协同、重复/过期确认拦截、突变、首领与结算通过',end.pact.kills,'击杀')
+  return sample
+}
+
 try {
   await start()
-  if (links) await Promise.all([upgradedRoom(1,3),upgradedRoom(4,3),upgradedRoom(5,2)])
+  if (pact) {
+    const [a,b]=await Promise.all([upgradedRoom(5,2,false,'a'),upgradedRoom(5,2,false,'b'),upgradedRoom(5,2,true,'c')])
+    assert.deepEqual(a,b)
+    console.log('同日同阵容首轮选项与事件相同、混合版本回退通过')
+  } else if (links) await Promise.all([upgradedRoom(1,3),upgradedRoom(4,3),upgradedRoom(5,2)])
   else if (watch) await Promise.all([upgradedRoom(1,2),upgradedRoom(2,3,true),upgradedRoom(3,3),upgradedRoom(4,2),upgradedRoom(5,2)])
   else if (v2) await Promise.all([upgradedRoom(1,3),upgradedRoom(2,3),upgradedRoom(3,3),upgradedRoom(4,3,true),upgradedRoom(5,2)])
   else if (ferryTest) await Promise.all([soloDefense(), soloAttack(1), soloAttack(2)])

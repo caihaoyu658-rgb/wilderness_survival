@@ -6,7 +6,7 @@ type Frame = Omit<SiegeState,'units'|'trees'> & {
   trees?:SiegeTree[]
   nodes?:[index:number, readyMs:number, progress:number, amount:number][]
 }
-export const nights=['普通','困难','噩梦','无尽'] as const
+export const nights=['普通','困难','噩梦','无尽','每日'] as const
 
 // 每个差量只引用标记过的全量帧。即使中间帧被发送队列合并，也不会丢掉单位或沿用过期属性。
 export function createDecoder(grove?:SiegeTree[]) {
@@ -77,6 +77,7 @@ export function qualityMeter() {
 export interface Result {
   time:number; map:Battlefield; win:boolean; attack:boolean; hp:number
   wave?:number; night?:NightMode; mate?:string; hits?:number; harvest?:number
+  day?:string; team?:string; kills?:number; bosses?:number; uses?:number; saved?:boolean; chain?:number
   mvp?:boolean; combos?:number; rescues?:number
 }
 
@@ -88,6 +89,8 @@ export function describeResult(s:SiegeState, match:SiegeInit, time:number):Resul
   const attack=match.self===match.attacker
   const mate=attack ? undefined : players.find(p=>p.name!==match.self && p.name!==match.attacker && p.eligible!==false)
   return {time,map:match.variant??match.map,win:(s.winner==='attack')===attack,attack,hp:s.hp,
+    ...(s.pact ? {day:s.pact.day,team:match.bots?.length===1 ? (players.length>1?'双守':'单守'):'人机搭档',
+      kills:s.pact.kills,bosses:s.pact.bosses,uses:s.pact.uses,chain:s.pact.best,saved:s.pact.saved}:{}),
     wave:s.wave,night:match.night,mate:mate?.name,hits:me?.hits,harvest:me?.harvest,
     mvp:bestGuard(players,match.attacker)===match.self,
     combos:attack?undefined:s.combos,rescues:attack?undefined:s.rescues}
@@ -108,7 +111,7 @@ export function recordBook(list:Result[]) {
       if(r.night===3) t.waves=Math.max(t.waves,r.wave??0)
       teammates.set(r.mate,t)
     }
-    if (r.night!==undefined && nights[r.night] && r.wave) best[r.night]=Math.max(best[r.night],r.wave)
+    if (r.night!==undefined && nights[r.night] && r.wave) best[r.night]=Math.max(best[r.night]??0,r.wave)
     if (r.mvp) marks.add('守灯中坚')
     if (r.rescues) marks.add('生死相援')
     if ((r.combos??0)>=3) marks.add('冰火共鸣')

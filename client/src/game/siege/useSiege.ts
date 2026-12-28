@@ -9,6 +9,7 @@ import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
 import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
+import { ledger } from './pact'
 import { createDecoder, qualityMeter, historyFor, describeResult } from './stream'
 import type { CallKind } from '../../../../shared/siege'
 import { scanFront } from '../compass'
@@ -18,7 +19,7 @@ import { createFrameGate } from '../quality'
 import { newSiegeLog, recordSiege } from '../battleLog'
 import { unlockLetter } from './dawn'
 import { soloTides, tideCards } from './tides'
-import type { TideKey } from '../../../../shared/siege'
+import type { TideKey, Ritual } from '../../../../shared/siege'
 
 export function useSiege(props: {party?:string; role:Role}) {
   const canvas=ref<HTMLCanvasElement>()
@@ -65,6 +66,12 @@ export function useSiege(props: {party?:string; role:Role}) {
   const drafting=computed(()=>!!state.value?.tides?.offers?.length)
   const pressure=computed(()=>failure.value?0:closingPressure(state.value))
   const inPlay=computed(()=>state.value?.phase==='playing' && !reconnecting.value && !failure.value && !modal.value && !drafting.value)
+  function castPact(spell:Ritual) {
+    const p=state.value?.pact
+    if (!inPlay.value || (!me.value?.hp && !p?.hopeMs && !p?.pending) || p?.energy!==100) return
+    if (p.pending && (p.pending!==spell || p.by===init.value?.self)) return
+    send({type:'siegePact',spell,seq:p.seq})
+  }
   function pickTide(key:TideKey) {
     const tides=state.value?.tides
     if (tides?.offers?.includes(key)) send({type:'siegePick',round:tides.round,key})
@@ -610,7 +617,10 @@ export function useSiege(props: {party?:string; role:Role}) {
       const match=init.value
       if (match) {
         const result=describeResult(msg,match,Date.now())
-        if(result) historyFor(match.self,result)
+        if(result) {
+          historyFor(match.self,result)
+          if(msg.pact) ledger(match.self,result)
+        }
       }
       if (init.value) letter.value=unlockLetter(init.value.map,attacker.value,msg)
       playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
@@ -691,7 +701,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     decode=createDecoder()
     ws.onopen=()=>{
       if(ws!==socket || stopped) return
-      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,resume:!!reconnectBy})
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,resume:!!reconnectBy})
     }
     ws.onmessage=event=>{
       if(stopped || ws!==socket || failure.value) return
@@ -768,7 +778,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.removeEventListener('blur',blur)
     window.removeEventListener('resize',resetPointer)
   })
-  return {call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+  return {castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
     mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}

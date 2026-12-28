@@ -142,7 +142,10 @@ test('战报：最大累计伤害与最后一击分开，完全挡下的渡灯�
 
 test('潮印显示：兼容旧服务端，不混用攻守的爆发效果',()=>{
   assert.equal(tidePrompt({},true),'')
-  assert.deepEqual(Object.keys(tideCards).sort(),['haste','shell','spell','stride','supply'])
+  assert.deepEqual(Object.keys(tideCards).sort(),[
+    'haste','shell','spell','stride','supply',
+    'roots','interest','fury','wildfire','frostbite','spark','chrono','tempest','wraith','volley',
+  ].sort())
   const state={tides:{surgeMs:1001}}
   assert.match(tidePrompt(state,true),/攻速.*2秒/)
   assert.match(tidePrompt(state,false),/减伤.*2秒/)

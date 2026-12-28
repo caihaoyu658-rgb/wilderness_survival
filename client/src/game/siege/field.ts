@@ -12,6 +12,7 @@ import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
 import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
 import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
+import { crest, ledger, lords } from './pact'
 import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
 import { presets, renderSize } from '../quality'
@@ -62,11 +63,13 @@ export class SiegeField {
   private last = 0
   private corePulse?: Pulse & {at:number}
   private state?: SiegeState
+  private readonly halo:string
   private quality = feedback.quality
   private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
     this.c = canvas.getContext('2d', {alpha:false})!
+    this.halo=init.survival?crest(ledger(init.self)).color:'#ffed79'
     this.camera=new SiegeCamera(init)
     this.resize()
   }
@@ -744,8 +747,16 @@ export class SiegeField {
       if (card?.skillRadius) this.ellipse(x,y,card.skillRadius,'#d473f522','#e3acff',3)
     }
     if (u.boss) {
-      brackets(c,a,64,'#ffbd67',4)
-      this.label('夜巡首领',x,y+58,'#ffcf84',21)
+      const lord=u.lord?lords[u.lord]:undefined
+      const tone=lord?.color??'#ffbd67'
+      if (!this.quiet()) this.glow(x,y-24,92,tone+'79')
+      brackets(c,a,64,tone,u.stage===3?7:4)
+      this.label(lord?.name??'夜巡首领',x,y+58,tone,21)
+    } else if (u.mutation) {
+      const gold=u.mutation==='gold'
+      const tone=gold?'#ffdc66':u.mutation==='swift'?'#72ffe6':'#9ebdff'
+      this.ellipse(x,y+5,size*.48,'',tone,3,size*.22)
+      this.label(gold?'赏金':u.mutation==='swift'?'疾行':'坚壳',x,y+38,tone,17)
     }
     if (u.elite || u.armored) this.label(u.elite?'精英':'重甲',x,y+40,u.elite?'#ffe688':'#b2efff',17)
     if (a.step && !this.quiet()) {
@@ -755,7 +766,7 @@ export class SiegeField {
     this.ellipse(x,y+5,size*.39,'#1f142663',selected||mine?'#ffec78':color,selected?5:2,size*.16)
     if (mine) {
       this.ellipse(x,y+5,size*.51,'','#142035',9,size*.23)
-      this.ellipse(x,y+5,size*.51,'','#ffed79',5,size*.23)
+      this.ellipse(x,y+5,size*.51,'',this.halo,5,size*.23)
     }
     if (this.init.map===1 && !airborne && onTerrain(a,this.init)) {
       const ripple=feedback.reduced ? .35 : now%820/820
@@ -781,8 +792,24 @@ export class SiegeField {
     if (tower && attacking) this.glow(x,y-size*.55,35,colors[kind]||'#fff8ad')
     const top=Math.max(this.camera.bounds.y+5,y-(sword ? 75 : size*.8)-lift-6)
     if (u.level===2) {
-      this.ellipse(x+size*.31,y-4,13,'#3c2750','#ffc957',2)
-      this.label('Ⅱ',x+size*.31,y+2,'#ffe16a',16)
+      const tone=u.armored?'#9edfff':'#ffce65'
+      if (!this.quiet()) this.glow(x,y-size*.38,size*.64,tone+'55')
+      // 披甲为冰蓝护板，强化为金色双翼；即使精简特效也保留轮廓。
+      for (const side of [-1,1]) {
+        const edge=x+side*size*.39
+        c.beginPath()
+        c.moveTo(edge,y-4)
+        c.lineTo(edge+side*12,y-(u.armored?28:39))
+        c.lineTo(edge-side*9,y-19)
+        c.closePath()
+        c.fillStyle=u.armored?'#275f8c':'#aa531f'
+        c.fill()
+        c.strokeStyle=tone
+        c.lineWidth=2
+        c.stroke()
+      }
+      this.ellipse(x+size*.31,y-4,13,'#162339',tone,2)
+      this.label(u.armored?'盾':'Ⅱ',x+size*.31,y+2,tone,16)
     }
     if (hero || u.hp<u.maxHp || selected) this.bar(x,top,hero?70:54,u.hp/u.maxHp,color)
     if (hero) {
@@ -810,7 +837,26 @@ export class SiegeField {
         Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
     c.globalAlpha=Math.min(1,(1-age)*2)
-    if(e.kind==='melt' || e.kind==='rescue') {
+    if (e.kind==='arc') {
+      c.beginPath()
+      c.moveTo(e.x,e.y-14)
+      for (let i=1;i<6;i++) {
+        const bend=this.quiet()?0:(i%2?9:-9)
+        c.lineTo(e.x+(tx-e.x)*i/6+bend,e.y+(ty-e.y)*i/6-14-bend)
+      }
+      c.lineTo(tx,ty-14)
+      c.strokeStyle='#558cff'
+      c.lineWidth=6
+      c.stroke()
+      c.strokeStyle='#dcfcff'
+      c.lineWidth=2
+      c.stroke()
+    } else if(e.kind==='ritual' || e.kind==='hope') {
+      const tone=e.kind==='hope'?'#ffd57e':'#81eeff'
+      const r=e.radius*(.4+.8*t)
+      this.ellipse(tx,ty,r,tone+'15',tone,4)
+      if (!this.quiet()) seal(c,e,r*.82,tone,t,2)
+    } else if(e.kind==='melt' || e.kind==='rescue') {
       const aid=e.kind==='rescue'
       const tone=aid?'#91ffc2':'#ffe8ac'
       this.ellipse(tx,ty,e.radius*(.5+t),'',aid?tone:'#ff8e60',4)
@@ -946,6 +992,7 @@ export class SiegeField {
     }
     for(const p of this.init.gates??[]) dot(p,75,'#1d253a',this.init.map===1?'#8effff':'#ffb841')
     if(this.init.map===1) for(const p of this.init.exits??[]) dot(p,32,'#68ffe8')
+    if (s.pact?.danger) dot(s.pact.danger,130,'#ff744553',s.pact.danger.type==='eclipse'?'#ffdb77':'#ff856f')
     if(s.objective) {
       const p=this.init.points[s.objective.index]!
       dot(p,64,s.objective.owner==='attack'?'#f45546':s.objective.owner?'#51d5ff':'#ffe174','#fff7cd')
@@ -1096,6 +1143,25 @@ export class SiegeField {
       else if (!readyMs) {
         if(!attack) this.sprite('source',x+27,y-57,29)
         if((tree.yield??0)>this.init.config.economy.harvest) this.label((s.cache!==undefined && tree===s.trees[s.cache]?'秘藏 +':'双倍 +')+tree.yield,x,y+37,'#b0ff8d',20)
+      }
+    }
+    const pact=s.pact
+    if (pact) {
+      const d=pact.danger
+      if (d && d.type!=='rift' && d.type!=='drake') {
+        const hue=d.type==='eclipse'?'#ffdc75':'#ff575a'
+        this.ellipse(d.x,d.y,130,hue+'44',hue,4)
+        this.arc(d,123,-Math.PI/2,pi2*d.ms/2400,'#fff9ed',6)
+      }
+      if (pact.hopeMs) {
+        this.ellipse(core.x,core.y,111,'#fff08722','#ffdc79',5)
+        this.arc(core,119,-Math.PI/2,pi2*pact.hopeMs/4000,'#fff4cb',7)
+      }
+      if (pact.spirits) for (const v of pact.spirits) {
+        const y=v.y-22+(this.quiet()?0:Math.sin(now/245)*6)
+        if (!this.quiet()) this.glow(v.x,y,48,'#77edff9b')
+        this.ellipse(v.x,y,11,'#dafffb','#87eaff',3,16)
+        this.ellipse(v.x,y+23,18,'','#91eeff',3,6)
       }
     }
     let crystalDrawn=false

@@ -424,7 +424,7 @@ export type ClientMessage =
    * 进入游戏（名字取自账号）。team 只用于团队对战；party 用于竞技场或闯关模式：要进入的房间 id（房间要已经开始），
    * 不填表示新建一个房间并直接开始
    */
-  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string; resume?: boolean; resumeKey?: string; actionEpoch?: boolean; siegeV2?: boolean; siegeV3?: boolean }
+  | { type: 'join'; token: string; mode: GameMode; role: Role; team?: TeamChoice; party?: string; resume?: boolean; resumeKey?: string; actionEpoch?: boolean; siegeV2?: boolean; siegeV3?: boolean; siegeV4?: boolean }
   | { type: 'leaveMatch' }
   // ---------- 以下只能在大厅里发送（还没进入游戏，要先 auth）：闯关房间
   /** 创建房间并成为房主；roomName 为空时叫「某某的房间」 */
@@ -478,6 +478,7 @@ export type ClientMessage =
   | { type: 'useItem'; epoch?: number; dirX: number; dirY: number; x?: number; y?: number }
   /** 闯关模式通关后，从第 1 关重新开始 */
   | { type: 'ready'; tides?: boolean }
+  | { type: 'siegePact'; spell: import('./siege').Ritual; seq:number }
   | { type: 'siegePick'; round: number; key: import('./siege').TideKey }
   | { type: 'restart' }
   | { type: 'camp'; action: CampAction; key?: CampKey; epoch: number; revision: number }
@@ -490,7 +491,7 @@ export type ServerMessage =
   | { type: 'liveStats'; players: { id: string; hp: number; maxHp: number; attackMs: number }[] }
   | { type: 'relicDrop'; text: string }
   /** 连接建立后、加入房间前，服务端推送并实时更新各房间概况 */
-  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean; supportsSiegeV2?: boolean; supportsSiegeV3?: boolean; supportsExpedition?: boolean }
+  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean; supportsSiegeV2?: boolean; supportsSiegeV3?: boolean; supportsSiegeV4?: boolean; supportsExpedition?: boolean }
   | { type: 'joinFailed'; reason: string }
   /** 注册 / 登录 / 令牌认证的结果；成功时带上令牌（浏览器保存，之后的连接用它认证） */
   | { type: 'authResult'; ok: boolean; token?: string; username?: string; reason?: string }
