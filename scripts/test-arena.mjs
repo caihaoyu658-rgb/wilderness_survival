@@ -12,21 +12,62 @@ import ts from '../client/node_modules/typescript/lib/typescript.js'
 const exe = process.env.FIXTURE_TEST_EXE ?? ('server/build/wilderness-fixtures' + (process.platform === 'win32' ? '.exe' : ''))
 const source = readFileSync('shared/map.ts', 'utf8')
 const js = ts.transpile(source, { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 })
-const { generateMap } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
-for (const [seed, w, h] of [
-  ['arena-grove',31,23], ['arena-tides',31,23], ['campaign-brook',36,36],
-  ['dragon-caldera',35,35], ['campaign-reef-1',45,39],
-  ['campaign-ruins-4',45,45], ['campaign-forge-3',43,43],
-  ['campaign-hunt',38,38], ['campaign-forge',42,42], ['campaign-lantern',34,30],
-  ['campaign-beacons',38,34], ['campaign-bloodmoon',40,40],
-  ...Object.entries({
-    reef:[[37,35],[41,35],[43,37],[41,39]], ruins:[[37,37],[43,35],[41,41],[45,39]],
-    bloom:[[37,37],[39,35],[39,43],[43,39]], forge:[[43,35],[39,39],[41,41]],
-    astral:[[45,37],[43,41],[45,43]],
-  }).flatMap(([region,sizes]) => sizes.map(([w,h],i)=>['campaign-'+region+'-'+(i+1),w,h])),
-]) {
+const { generateMap, isWalkable } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+// 按调整前的不可通行格数降序排列，同种子不同尺寸分开统计。
+const maps = [
+  ['wilderness', 60, 60, 612],
+  ['campaign-mist', 42, 42, 531],
+  ['campaign-altar', 44, 44, 482],
+  ['campaign-goldmine', 46, 46, 463],
+  ['campaign-bloodmoon', 40, 40, 456],
+  ['campaign-astral-2', 43, 41, 452],
+  ['campaign-astral-1', 45, 37, 448],
+  ['dragon-caldera', 35, 35, 444],
+  ['campaign-astral-3', 45, 43, 444],
+  ['campaign-toxic', 44, 44, 443],
+  ['campaign-volcano', 44, 44, 417],
+  ['campaign-bloom-1', 37, 37, 392],
+  ['campaign-bloom-2', 39, 35, 392],
+  ['campaign-den', 40, 40, 391],
+  ['campaign-bloom-4', 43, 39, 380],
+  ['campaign-swamp', 44, 44, 379],
+  ['campaign-brook', 36, 36, 375],
+  ['campaign-forge-1', 43, 35, 364],
+  ['campaign-forge-2', 39, 39, 364],
+  ['campaign-reef-4', 41, 39, 360],
+  ['campaign-reef-1', 45, 39, 356],
+  ['campaign-bloom-3', 39, 43, 356],
+  ['campaign-reef-2', 41, 35, 352],
+  ['campaign-forge-3', 43, 43, 348],
+  ['campaign-forge-3', 41, 41, 340],
+  ['campaign-throne', 40, 40, 337],
+  ['campaign-reef-3', 43, 37, 336],
+  ['campaign-eclipse', 38, 38, 334],
+  ['campaign-ruins-2', 43, 35, 320],
+  ['campaign-beacons', 38, 34, 314],
+  ['campaign-ruins-1', 37, 37, 312],
+  ['campaign-canyon', 38, 38, 304],
+  ['campaign-reef-1', 37, 35, 304],
+  ['campaign-frost', 40, 40, 302],
+  ['campaign-workshop', 44, 44, 297],
+  ['campaign-lantern', 34, 30, 284],
+  ['campaign-ruins-4', 45, 45, 276],
+  ['campaign-ruins-3', 41, 41, 260],
+  ['campaign-ruins-4', 45, 39, 260],
+  ['campaign-hunt', 38, 38, 235],
+  ['campaign-forge', 42, 42, 227],
+  ['arena-tides', 31, 23, 204],
+  ['arena-grove', 31, 23, 168],
+  ['campaign-trial', 40, 40, 131],
+]
+for (const [index, [seed, w, h, before]] of maps.entries()) {
+  const map = generateMap(w, h, seed)
+  const blocked = map.flat().filter(tile => !isWalkable(tile)).length
+  // 对称地图按四格一组取整，最多相差两格。
+  if (index < maps.length / 2) assert.ok(Math.abs(blocked - before * 0.8) <= 2, seed)
+  else assert.equal(blocked, before, seed)
   const serverMap = execFileSync(exe, ['--dump-map',seed,String(w),String(h)], {encoding:'utf8', windowsHide:true})
-  assert.equal(serverMap.trim().replaceAll('\r',''), generateMap(w,h,seed).map(row=>row.join('')).join('\n'))
+  assert.equal(serverMap.trim().replaceAll('\r',''), map.map(row=>row.join('')).join('\n'))
 }
 console.log('地图逐格一致')
 const dir = mkdtempSync(join(tmpdir(), 'ws-arena-'))
