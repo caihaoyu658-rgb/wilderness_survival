@@ -3,14 +3,14 @@ import type { TideKey, TideState } from '../../../shared/siege'
 import { tideCards } from '@/game/siege/tides'
 import SiegeIcon from './SiegeIcon.vue'
 
-defineProps<{ tides: TideState; attacking: boolean }>()
+defineProps<{ tides: TideState; attacking: boolean; shared?:boolean }>()
 const emit = defineEmits<{ pick: [key: TideKey] }>()
 </script>
 
 <template>
   <section class="tides" role="dialog" aria-modal="true" aria-label="选择潮印">
     <div class="edition">借来的黎明 <i>◆</i> 第 {{ tides.round }} 次潮汐</div>
-    <h2>留下一枚潮印</h2>
+    <h2>{{shared?'双守共选 · 先确认者生效':'留下一枚潮印'}}</h2>
     <p>战场已暂停 · 强化我方至本局结束 · {{ Math.ceil((tides.wait ?? 0)/1000) }} 秒后自动选第一枚</p>
     <div class="options">
       <button v-for="(key, i) in tides.offers" :key="key" type="button" @click="emit('pick',key)">

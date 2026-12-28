@@ -16,13 +16,13 @@ export const siegeMaps = [
     attack:'高地熔炉强化前排，配合热砂爆发推进。',defend:'东西两翼争坛，北矿与南矿可轮流采集。' },
   { id:5, name:'长夜灯塔', art:'/siege/isles.webp', feature:'夜巡 · 生存',
     resource:'果树',yieldLabel:'每棵果树',first:'东圣坛',
-    attack:'真人进攻为自由攻城。改选守灯人和人机进攻者可挑战生存。',defend:'人机进攻时每 18 秒一波，每三波出现双倍生命精英。选 2 守 1 攻可与好友并肩。' },
+    attack:'真人进攻为自由攻城。改选守灯人和人机进攻者可挑战生存。',defend:'人机进攻触发夜巡，每三波有精英。选 2 守 1 攻可与好友并肩。' },
 ] as const
 </script>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { historyFor } from '@/game/siege/stream'
+import { historyFor, nights, recordBook } from '@/game/siege/stream'
 import { getCurrentUser } from '@/services/auth'
 import { GAME_CONFIG } from '../../../shared/config'
 import type { CardKind, SiegeCard, SiegeSpell } from '../../../shared/siege'
@@ -32,6 +32,7 @@ import SiegeIcon from './SiegeIcon.vue'
 import { archive, covenant, faction, letters, letterFor, postscript } from '@/game/siege/dawn'
 
 const recent=historyFor(getCurrentUser()?.username??'')
+const book=recordBook(recent)
 const props = defineProps<{
   map: 1 | 2 | 3 | 4 | 5
   expandedMaps: boolean
@@ -171,11 +172,26 @@ function preview(kind: CardKind) {
     </div>
     </template>
     <details v-if="recent.length" class="history">
-      <summary>本机最近战绩 · {{recent.filter(r=>r.win).length}} 胜 / {{recent.length}} 局</summary>
-      <div v-for="r in recent" :key="r.time">
-        <b>{{r.win?'胜':'负'}}</b> {{siegeMaps[r.map-1]?.name}} · {{r.attack?'进攻':'防守'}} · 晨晶 {{r.hp}}
-        <span v-if="r.wave!==undefined"> · {{r.wave}} 波</span>
+      <summary>本机战绩 · 近 {{recent.length}} 局 · 限时 {{book.wins}} 胜 / {{book.timed}} 局</summary>
+      <p v-if="book.marks.length" class="medals"><span v-for="mark in book.marks" :key="mark">{{mark}}</span></p>
+      <div v-if="book.best.some(Boolean)" class="best">
+        <b>夜巡最高</b>
+        <span v-for="(wave,i) in book.best" v-show="wave" :key="i"> · {{nights[i]}}第 {{wave}} 波</span>
+      </div>
+      <div v-if="book.partners.length" class="partners">
+        <b>双守搭档 · 按共同胜场排序</b>
+        <div v-for="(p,i) in book.partners" :key="p.name">
+          {{i+1}}. {{p.name}} · {{p.games}} 场 · {{p.wins}} 胜
+          <span v-if="p.waves"> · 无尽第 {{p.waves}} 波</span>
+        </div>
+      </div>
+      <div v-for="r in recent" :key="r.time" class="match">
         <time>{{new Date(r.time).toLocaleDateString()}}</time>
+        <b>{{r.night===3?'无尽':r.win?'胜':'负'}}</b> {{siegeMaps[r.map-1]?.name}} · {{r.attack?'进攻':'防守'}} · 晨晶 {{r.hp}}
+        <span v-if="r.wave!==undefined"> · {{r.night!==undefined && r.night!==3?nights[r.night]:''}}第 {{r.wave}} 波</span>
+        <div v-if="r.hits!==undefined">伤害 {{r.hits}}<span v-if="!r.attack"> · 采集 {{r.harvest}}</span>
+          <b v-if="r.mvp"> · 守方 MVP</b><span v-if="r.mate"> · 搭档 {{r.mate}}</span>
+        </div>
       </div>
     </details>
   </div>
@@ -240,6 +256,10 @@ button:not(:disabled):hover { border-color: var(--accent) }
 button:disabled { cursor: default }
 button[aria-pressed=true] { color: var(--accent); border-color: currentColor; box-shadow: 0 0 0 1px currentColor }
 .history { color:#c5dfed; font-size:12px; line-height:1.9; margin-top:10px }
+.history .match { border-top:1px solid #84aece33; padding:5px 0; overflow-wrap:anywhere }
+.history .partners,.history .best { background:#142b40; padding:6px 10px; border-radius:8px; margin:6px 0; overflow-wrap:anywhere }
+.history .medals { display:flex; gap:4px; flex-wrap:wrap }
+.history .medals span { border:1px solid #f6c16766; background:#52344a; color:#ffe0a4; border-radius:7px; padding:2px 6px }
 .history summary { cursor:pointer; color:#ffdc94 }
 .history time { float:right; opacity:.75 }
 .map { width: 100%; aspect-ratio: 2.3 }

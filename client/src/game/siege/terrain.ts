@@ -1,5 +1,6 @@
 import type { SiegeInit } from '../../../../shared/siege'
 import { boundsOf, region } from './cards'
+import { paintOutposts } from './weather'
 
 // 各地块切线分别是河岸、桥头和熔岩走廊边缘，与服务端地表矩形对齐。
 // 保持中心战斗区比例，额外的空间留给两侧港湾和南北工坊。
@@ -80,5 +81,6 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
       if (night && !(i%7)) ctx.fillRect(x-4,y+1,10,1)
     }
     ctx.restore()
+    paintOutposts(ctx,init)
   }
 }

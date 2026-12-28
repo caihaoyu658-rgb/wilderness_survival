@@ -36,7 +36,7 @@ siege::Point ring(double angle, double radius) {
 }
 }  // namespace
 
-SiegeRoom::SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now)
+SiegeRoom::SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night)
     : send_(std::move(send)), variant_(map), map_(map == 2 || map == 4 ? 2 : 1), field_(map_, variant_), deadline_(now + 30s) {
   // 开局有先遣兵争点和正面强攻两种倾向，之后仍根据阵型、冷却与资源调整。
   std::minstd_rand plans(static_cast<unsigned>(now.time_since_epoch().count()));
@@ -44,6 +44,7 @@ SiegeRoom::SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map
   brain_.seed(plans());
   nextAltarDrop_ = plan_ % 2 ? 4000 : 0;
   survival_ = variant_ == 5 && roster.front().bot;
+  if (survival_) night_ = std::clamp(night, 0, 3);
   eventSeed_ = plans();
   tides_.rng.seed(static_cast<unsigned>(now.time_since_epoch().count()));
   for (const auto& req : roster) {
@@ -87,12 +88,13 @@ bool SiegeRoom::accepts(const std::string& name) const {
           (phase_ == "loading" || (phase_ == "playing" && s.reserved > Clock::now())); });
 }
 
-void SiegeRoom::join(ConnId id, const std::string& name, bool modern) {
+void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3) {
   if (!id || !accepts(name)) return;
   for (auto& s : seats_) {
     if (s.bot || s.name != name) continue;
     s.conn = id;
     s.modern = modern;
+    s.v3 = modern && v3;
     s.lastInput = Clock::now();
     s.reserved = {};
     keyframe_ = -1;
@@ -118,26 +120,28 @@ void SiegeRoom::leave(ConnId id, bool disconnected) {
     s.conn = 0;
     if (phase_ != "finished") {
       if (phase_ == "loading" || phase_ == "countdown") finish("", "开战前有玩家离开，本局取消");
-      else finish(&s == &seats_.front() ? "defend" : "attack", s.name + " 已离开对局");
+      else finish(&s == &seats_.front() ? "defend" : "attack", s.name + " 已离开对局", true);
     }
     return;
   }
 }
 
-void SiegeRoom::finish(std::string winner, std::string reason) {
+void SiegeRoom::finish(std::string winner, std::string reason, bool interrupted) {
   if (phase_ == "finished") return;
-  // 加载取消或中途离开时不记完赛和胜利，人机席位也不能绑定同名账号。
-  if (phase_ == "playing" && !winner.empty() &&
-      std::all_of(seats_.begin(), seats_.end(), [](const Seat& s) { return s.bot || s.conn; })) {
+  // 完赛按比赛终止原因判定，不让托管中的席位抹掉在线队员的结果。
+  // 放弃和超时判负不计完赛；人机、掉线和未参战玩家不领奖。
+  if (phase_ == "playing" && !winner.empty() && !interrupted &&
+      std::any_of(seats_.begin(), seats_.end(), [](const Seat& s) { return s.conn && !s.bot; })) {
     concluded_ = true;
     // 纯真人攻守胜率按房间计一次，避免双守局重复计数。混合局不混入单人/纯真人两组。
-    if (humans_ == static_cast<int>(seats_.size())) {
+    if (humans_ == static_cast<int>(seats_.size()) &&
+        std::all_of(seats_.begin(), seats_.end(), [](const Seat& s) { return s.conn != 0; })) {
       auto* host = accounts().find(seats_.front().name);
       accounts().track(host, Milestone::DuelDone);
       if (winner == "attack") accounts().track(host, Milestone::DuelAttackWin);
     }
     for (const auto& seat : seats_) {
-      if (seat.bot || !seat.participation.eligible()) continue;
+      if (seat.bot || !seat.conn || !seat.participation.eligible()) continue;
       auto* account = accounts().find(seat.name);
       accounts().track(account, Milestone::Siege);
       if (!seat.firstDay.empty() && seat.firstDay == journeyDate())
@@ -199,7 +203,8 @@ void SiegeRoom::message(ConnId id, const json::Value& msg) {
   if (type == "ready" && phase_ == "loading" && !seat->ready) {
     seat->ready = true;
     const auto* flag = msg.get("tides");
-    if (humans_ == 1 && flag && flag->boolean().value_or(false)) {
+    seat->drafts = flag && flag->boolean().value_or(false);
+    if (humans_ == 1 && seat->drafts) {
       tides_.enabled = true;
       tides_.attacking = seat == seats_.begin();
       nextThink_ = 6000; // 给独自上手的玩家留出首轮布置时间。
@@ -357,7 +362,7 @@ void SiegeRoom::building(ConnId id, const std::string& target, const std::string
     const int nextMax = u.effective("maxHp");
     u.hp += nextMax - u.maxHp;
     u.maxHp = nextMax;
-    effects_.push_back({"upgrade", u.id, u.pos, u.pos, 52, cost});
+    effects_.push_back({"upgrade", u.id, u.pos, u.pos, 52, cost, u.armored});
   } else if (action == "sell") {
     // 以实际投入结算，避免实时调价后拆建套取生命源。
     const int refund = std::min(u.refund(), defendCap_ - defendSource_);
@@ -379,7 +384,7 @@ void SiegeRoom::order(ConnId id, bool attacking, Point p, const std::string& cho
   if (!siege::kBounds.contains(p, 0)) return error(id, "请在地图内释放阵营指令");
   if (zone.ready > elapsed_ || (zone.spell == "meteor" && zone.expires))
     return error(id, "阵营指令还在冷却中");
-  if (spell == "meteor" && !meteorInTime(elapsed_))
+  if (spell == "meteor" && !endless() && !meteorInTime(elapsed_))
     return error(id, "陨星来不及落地，请换用战鼓或暗幕");
   if (funds < cost) return error(id, "生命源不足");
   const int duration = original ? tactic("orderMs") : (spell == "heal" ? 0 : siegeValue("spells", spell + "Ms"));
@@ -622,6 +627,7 @@ void SiegeRoom::refreshBalance() {
   resize(hp_, maxHp_, core("maxHp"));
   for (auto& u : units_) resize(u.hp, u.maxHp, u.side == Side::Hero ? heroHp(u.role) : u.effective("maxHp"));
   updateCaps();
+  keyframe_ = -1;
   for (const auto& s : seats_) if (s.conn) init(s);
   publish();
 }
@@ -632,7 +638,7 @@ void SiegeRoom::tick(double dt, Clock::time_point now) {
   if (phase_ == "playing") {
     for (const auto& s : seats_) if (!s.bot && !s.conn && s.proxy() && s.reserved <= now) {
       accounts().track(accounts().find(s.name), Milestone::SiegeDrop);
-      return finish(&s == &seats_.front() ? "defend" : "attack", s.name + " 超过 30 秒未归队");
+      return finish(&s == &seats_.front() ? "defend" : "attack", s.name + " 超过 30 秒未归队", true);
     }
   }
   const int ms = std::clamp(static_cast<int>(std::round(dt * 1000)), 1, 250);
@@ -645,6 +651,9 @@ void SiegeRoom::tick(double dt, Clock::time_point now) {
   }
   if (phase_ == "countdown" && now >= deadline_) {
     phase_ = "playing";
+    if (survival_ && humans_ == 2 && fullTeamV3() &&
+        std::all_of(seats_.begin(), seats_.end(), [](const Seat& s){ return s.bot || s.drafts; }))
+      tides_.enabled = true;
     for (auto& seat : seats_) if (!seat.bot) {
       auto* a = accounts().find(seat.name);
       if (a && !a->journey.totals[static_cast<size_t>(Milestone::SiegeStart)]) {
@@ -670,14 +679,14 @@ void SiegeRoom::tick(double dt, Clock::time_point now) {
     step(ms);
     if (phase_ == "finished") return;
     if (!hp_) return finish("attack", "水晶已被击碎");
-    if (elapsed_ >= core("durationMs")) return finish("defend", "时间到，水晶守护成功");
-    tides_.offer(elapsed_, core("durationMs"));
+    if (!endless() && elapsed_ >= core("durationMs")) return finish("defend", "时间到，水晶守护成功");
+    offerTides();
     if (tides_.wait) {
       for (auto& u : units_) if (u.side == Side::Hero) u.inputUntil = 0;
       snapshotMs_ = 0;
     }
   }
-  remaining_ = phase_ == "playing" ? core("durationMs") - elapsed_ :
+  remaining_ = phase_ == "playing" ? (endless() ? 60000 : core("durationMs") - elapsed_) :
       static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(deadline_ - now).count());
   snapshotMs_ -= ms;
   if (snapshotMs_ <= 0) {
@@ -770,6 +779,7 @@ void SiegeRoom::step(int ms) {
     auto& u = units_[i - 1];
     if (!u.hp && elapsed_ >= u.respawnAt) {
       u.hp = u.maxHp;
+      u.rescueMs = 0;
       u.pos = u.home;
       effects_.push_back({"spawn", u.id, u.pos, u.pos, 40, 0});
     }
@@ -783,6 +793,7 @@ void SiegeRoom::step(int ms) {
     impact(attackOrder_);
     attackOrder_.expires = 0;
   }
+  if (seats_.size() == 3 && fullTeamV3()) rescue(ms);
   applyTerrainAndHaste(ms);
   harvest(ms);
   for (auto& u : units_) {
@@ -871,16 +882,13 @@ void SiegeRoom::defend(Unit& u) {
   const int radius = hero ? static_cast<int>(role.blastRadius) : u.stat("radius");
   u.recovery = 100 * (hero ? role.cooldownMs : u.stat("intervalMs"));
   const int before = target->hp;
-  damage(*target, power);
-  recordDamage(u, before - target->hp);
+  strike(u, *target, power);
   effects_.push_back({"attack", u.id, u.pos, target->pos, radius, before - target->hp});
   if (u.kind == "frost") target->slowUntil = elapsed_ + u.stat("slowMs");
   if (radius) {
     for (auto& enemy : units_) {
       if (&enemy != target && enemy.side == Side::Monster && distance(enemy.pos, target->pos) <= radius) {
-        const int old = enemy.hp;
-        damage(enemy, power);
-        recordDamage(u, old - enemy.hp);
+        strike(u, enemy, power);
       }
     }
   }
@@ -907,7 +915,7 @@ void SiegeRoom::invade(Unit& u, double dt) {
   const double d = distance(u.pos, aim);
   if (d <= range + (target ? 0 : 36) && field_.clear(u.pos, aim)) {
     if (u.recovery) return;
-    const int power = u.stat("power");
+    const int power = u.effective("power");
     u.recovery = 100 * u.stat("intervalMs");
     const int before = target ? target->hp : hp_;
     if (target) damage(*target, power);
@@ -1416,6 +1424,16 @@ void SiegeRoom::init(const Seat& seat) const {
   w.key("bots").beginArray();
   for (const auto& s : seats_) if (s.bot) w.string(s.name);
   w.endArray();
+  // V3 只在初始化/调参时发固定采集点；动态状态相对这份坐标表，丢帧不会丢回生。
+  if (seat.v3) {
+    w.key("grove").beginArray();
+    for (const auto& t : trees_) {
+      w.beginObject().key("x").number(t.pos.x).key("y").number(t.pos.y);
+      w.key("yield").integer(t.multiplier * eco("harvest")).key("readyMs").integer(0).key("progress").integer(0).endObject();
+    }
+    w.endArray();
+  }
+  if (survival_) w.key("night").integer(night_);
   w.key("buildRadius").integer(buildRadius()).key("banRadius").integer(kBanRadius);
   const auto& bounds = siege::kBounds;
   w.key("bounds").beginObject().key("x").integer(bounds.x).key("y").integer(bounds.y);
@@ -1469,6 +1487,49 @@ void SiegeRoom::recordDamage(const Unit& source, int amount) {
   for (auto& seat : seats_) if (seat.conn && seat.name == name) seat.hits += amount;
 }
 
+void SiegeRoom::offerTides() {
+  if (!tides_.enabled || tides_.round >= 3) return;
+  if (!survival_ || !fullTeamV3()) return tides_.offer(elapsed_, core("durationMs"));
+  // 只在清场后发三次团队强化，不打断交战。两人共享一次选择，首个合法答案生效。
+  if (waveNo_ < 1 + tides_.round * 3) return;
+  if (std::any_of(units_.begin(), units_.end(), [](const Unit& u) { return u.side == Side::Monster && u.hp; })) return;
+  tides_.offer(elapsed_, endless() ? elapsed_ + 60000 : core("durationMs"), true);
+}
+
+void SiegeRoom::rescue(int ms) {
+  for (size_t i = 0; i < 2; ++i) {
+    Unit& fallen = units_[i];
+    if (fallen.hp) continue;
+    const Unit& helper = units_[1 - i];
+    if (!helper.hp || !seats_[i+1].conn || !seats_[2-i].conn ||
+        distance(helper.pos, fallen.pos) > 85 || !field_.clear(helper.pos, fallen.pos)) {
+      fallen.rescueMs = 0;
+      continue;
+    }
+    fallen.rescueMs += ms;
+    if (fallen.rescueMs < 1600) continue;
+    fallen.hp = std::max(1, fallen.maxHp / 2);
+    fallen.rescueMs = fallen.respawnAt = 0;
+    ++rescues_;
+    effects_.push_back({"rescue", fallen.id, helper.pos, fallen.pos, 54, fallen.hp});
+  }
+}
+
+void SiegeRoom::strike(Unit& source, Unit& enemy, int power) {
+  if (!enemy.hp) return;
+  // 耗掉一次寒霜塔减速；同一冰印只能触发一次，不把整片冰封重复计为连携。
+  const bool melt = source.kind == "flare" && enemy.slowUntil > elapsed_ && fullTeamV3();
+  const int before = enemy.hp;
+  if (melt) {
+    enemy.slowUntil = 0;
+    power += (power + 1) / 2;
+    ++combos_;
+    effects_.push_back({"melt", enemy.id, enemy.pos, enemy.pos, 46, 0});
+  }
+  damage(enemy, power);
+  recordDamage(source, before - enemy.hp);
+}
+
 void SiegeRoom::scenarioStep() {
   // 随机补给只改变一处可采集点，按原采集、上限、回生规则结算。
   if (elapsed_ >= eventAt_) {
@@ -1484,22 +1545,33 @@ void SiegeRoom::scenarioStep() {
   }
   if (!survival_ || elapsed_ < nextWave_) return;
   ++waveNo_;
-  nextWave_ += 18000;
+  nextWave_ += night_ == 1 ? 16000 : night_ == 2 ? 14000 : 18000;
   // 夜巡用独立的波次预算，继续经过 place 的禁区、单位上限和碰撞检查。
   const int saved = attackSource_;
   const int count = 2 + std::min(5, waveNo_ / 2) + (seats_.size() == 3 ? 2 : 0);
   for (int i = 0; i < count; ++i) {
-    const bool elite = i == 0 && waveNo_ % 3 == 0;
-    const char* kind = elite ? "brute" : i == 1 && waveNo_ >= 3 ? "ram" : i%3 == 2 ? "wolf" : "imp";
+    const bool boss = i == 0 && waveNo_ % 5 == 0;
+    const bool elite = i == (waveNo_ % 5 == 0 ? 1 : 0) && waveNo_ % 3 == 0;
+    const char* kind = (boss || elite) ? "brute" : i == 1 && waveNo_ >= 3 ? "ram" : i%3 == 2 ? "wolf" : "imp";
     attackSource_ = siegeValue(kind, "cost");
     for (int n = 0; n < 24; ++n) {
       const double angle = (waveNo_*5 + i*3 + n) * std::numbers::pi/12;
       Point spawn = kCore + Point{std::cos(angle),std::sin(angle)} * 540;
       if (!place(0, true, kind, spawn)) continue;
-      if (elite) {
-        auto& unit = units_.back();
-        unit.elite = true;
-        unit.hp = unit.maxHp = unit.effective("maxHp");
+      auto& unit = units_.back();
+      unit.elite = elite;
+      unit.boss = boss;
+      unit.vitality = endless() ? 100 + std::min(900, (waveNo_ - 1) * 12) : 100 + night_ * 25;
+      unit.hp = unit.maxHp = unit.effective("maxHp");
+      if (boss) {
+        // 首领入场瞄准投入最大的建筑。复用陨星的预警、躲避、守护减伤与落点判定。
+        const Unit* target = nullptr;
+        for (const auto& u : units_) {
+          if (u.side != Side::Building || !u.hp) continue;
+          if (!target || u.invested > target->invested) target = &u;
+        }
+        attackSource_ = spellValue("meteorCost");
+        order(0, true, target ? target->pos : units_.front().pos, "meteor");
       }
       break;
     }
@@ -1530,6 +1602,7 @@ void SiegeRoom::writeUnit(json::Writer& w, const Unit& u) const {
   if (u.side == Side::Hero) {
     w.key("name").string(u.name).key("role").string(roleConfig(u.role).key);
     w.key("respawnMs").integer(left(u.respawnAt));
+    if (u.rescueMs) w.key("rescueMs").integer(u.rescueMs);
   }
   if (u.side == Side::Building) {
     if (u.armored) w.key("armored").boolean(true);
@@ -1538,6 +1611,7 @@ void SiegeRoom::writeUnit(json::Writer& w, const Unit& u) const {
   }
   if (u.side == Side::Monster) {
     if (u.elite) w.key("elite").boolean(true);
+    if (u.boss) w.key("boss").boolean(true);
     if (u.forged) w.key("forged").boolean(true);
     if (u.stat("skillCost")) w.key("skillMs").integer(left(u.nextSkill));
     if (u.shieldUntil > elapsed_) w.key("shieldMs").integer(left(u.shieldUntil));
@@ -1622,14 +1696,20 @@ void SiegeRoom::publish() {
   writeOrder("attack", attackOrder_);
   writeOrder("defend", defendOrder_);
   w.endObject().key("lavaMs").integer(lavaMs());
-  if (survival_) w.key("wave").integer(waveNo_).key("nextWaveMs").integer(left(nextWave_));
+  if (survival_) {
+    w.key("wave").integer(waveNo_).key("elapsedMs").integer(elapsed_);
+    if (endless() || nextWave_ < core("durationMs")) w.key("nextWaveMs").integer(left(nextWave_));
+  }
+  if (combos_) w.key("combos").integer(combos_);
+  if (rescues_) w.key("rescues").integer(rescues_);
   if (eventEnd_ > elapsed_) w.key("cache").integer(eventTree_).key("cacheMs").integer(left(eventEnd_));
   for (const auto& s : seats_) if (!s.bot && s.proxy())
     { w.key("substitute").string(s.name); break; }
   if (concluded_) {
     w.key("contributions").beginArray();
     for (const auto& s : seats_) if (!s.bot) {
-      w.beginObject().key("name").string(s.name).key("built").integer(s.built).key("spells").integer(s.spells);
+      w.beginObject().key("eligible").boolean(s.conn && s.participation.eligible());
+      w.key("name").string(s.name).key("built").integer(s.built).key("spells").integer(s.spells);
       w.key("skills").integer(s.skills).key("harvest").integer(s.harvested).key("hits").integer(s.hits).endObject();
     }
     w.endArray();
@@ -1661,18 +1741,26 @@ void SiegeRoom::publish() {
     writeUnit(w, u);
     w.endObject();
   }
-  w.endArray().key("trees").beginArray();
+  const bool sparse = compact && fullTeamV3();
+  w.endArray().key(sparse ? "nodes" : "trees").beginArray();
   for (const auto& t : trees_) {
-    w.beginObject();
-    pos(t.pos);
     const bool bonus = eventEnd_ > elapsed_ && &t == &trees_[eventTree_];
-    w.key("yield").integer((t.multiplier + int(bonus)) * eco("harvest"));
-    w.key("readyMs").integer(left(t.readyAt));
-    w.key("progress").number(std::min(1., double(t.harvestedMs) / eco("harvestMs"))).endObject();
+    const int ready = left(t.readyAt);
+    if (sparse && !bonus && !ready && !t.harvestedMs) continue;
+    const int amount = (t.multiplier + int(bonus)) * eco("harvest");
+    const double progress = std::min(1., double(t.harvestedMs) / eco("harvestMs"));
+    if (sparse) {
+      w.beginArray().integer(&t - trees_.data()).integer(ready).number(progress).integer(amount).endArray();
+    } else {
+      w.beginObject();
+      pos(t.pos);
+      w.key("yield").integer(amount).key("readyMs").integer(ready).key("progress").number(progress).endObject();
+    }
   }
   w.endArray().key("effects").beginArray();
   for (const auto& e : effects_) {
     w.beginObject().key("kind").string(e.kind).key("id").string(e.id);
+    if (e.armor) w.key("armor").boolean(true);
     pos(e.from);
     w.key("tx").integer(std::lround(e.to.x)).key("ty").integer(std::lround(e.to.y));
     w.key("radius").integer(e.radius).key("amount").integer(e.amount).endObject();

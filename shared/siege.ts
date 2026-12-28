@@ -29,12 +29,16 @@ export type CardKind = Exclude<keyof SiegeConfig, 'core' | 'economy' | 'tactics'
 export type SiegeSpell = 'drum' | 'meteor' | 'veil' | 'ice' | 'ward' | 'heal'
 
 export type CallKind = 'meet' | 'push' | 'back' | 'help'
+export type NightMode = 0 | 1 | 2 | 3
 export type Battlefield = 1 | 2 | 3 | 4 | 5
 export interface Contribution {
+  eligible?: boolean
   name:string; built:number; hits:number; harvest:number; spells:number; skills:number
 }
 export interface SiegeInit {
   siegeV2?: boolean
+  grove?: SiegeTree[]
+  night?: NightMode
   variant?: Battlefield
   survival?: boolean
   type: 'siegeInit'
@@ -75,6 +79,8 @@ export interface SiegeUnit extends Point {
   forged?: boolean
   armored?: boolean
   elite?: boolean
+  boss?: boolean
+  rescueMs?: number
   stats?: {
     power: number
     intervalMs: number
@@ -92,8 +98,9 @@ export interface SiegeTree extends Point {
 }
 
 export interface SiegeEffect extends Point {
+  armor?: boolean
   kind: 'attack' | 'skill' | 'heal' | 'harvest' | 'income' | 'spawn' | 'death'
-    | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
+    | 'melt' | 'rescue' | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
   id: string
   tx: number
   ty: number
@@ -160,6 +167,9 @@ export interface SiegeState {
   cache?: number
   cacheMs?: number
   wave?: number
+  elapsedMs?:number
+  combos?:number
+  rescues?:number
   nextWaveMs?: number
   substitute?: string
   contributions?: Contribution[]

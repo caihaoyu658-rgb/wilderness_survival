@@ -12,10 +12,10 @@ namespace game {
 // 不使用普通房间的客户端位置上报、装备和账号道具。
 class SiegeRoom {
  public:
-  SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now);
+  SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false);
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
   void leave(ConnId id, bool disconnected = false);
   void message(ConnId id, const json::Value& msg);
@@ -33,7 +33,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false;
+    bool modern = false, v3 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -53,7 +53,9 @@ class SiegeRoom {
     std::string name;
     Role role = Role::Shooter;
     Point home, input;
-    int inputUntil = 0, respawnAt = 0;
+    int inputUntil = 0, respawnAt = 0, rescueMs = 0;
+    int vitality = 100;
+    bool boss = false;
     std::string owner;  // 空串表示人机建造，允许真人守护者接手。
     int invested = 0;
     bool upgraded = false, forged = false, armored = false, elite = false;
@@ -61,8 +63,13 @@ class SiegeRoom {
     int effective(const char* field) const {
       const int value = stat(field);
       if (armored) return std::string_view(field) == "maxHp" ? value * 2 : value;
-      if (elite && std::string_view(field) == "maxHp") return value * 2;
-      if (forged && std::string_view(field) == "maxHp") return (value * 135 + 50) / 100;
+      if (side == Side::Monster && std::string_view(field) == "maxHp") {
+        if (forged) return (value * 135 + 50) / 100;
+        const int factor = boss ? 4 : elite ? 2 : 1;
+        return static_cast<int>((1LL * value * factor * vitality + 50) / 100);
+      }
+      if (boss && std::string_view(field) == "power") return value * 2;
+
       return upgraded ? (value * 3 + 1) / 2 : value;
     }
     int upgradeCost() const { return upgraded ? 0 : (invested * 3 + 4) / 5; }
@@ -76,6 +83,7 @@ class SiegeRoom {
     std::string kind, id;
     Point from, to;
     int radius, amount;
+    bool armor = false;
   };
   struct Order {
     Point pos;
@@ -109,7 +117,7 @@ class SiegeRoom {
   void reportTeam(json::Writer& w, const Seat& self) const;
   void writeUnit(json::Writer& w, const Unit& u) const;
   void recordDamage(const Unit& source, int amount);
-  void finish(std::string winner, std::string reason);
+  void finish(std::string winner, std::string reason, bool interrupted = false);
   void error(ConnId id, std::string_view reason) const;
   void acted(ConnId id);
   void pickTide(double round, std::string_view key);
@@ -155,6 +163,14 @@ class SiegeRoom {
   Room::SendFn send_, snapshotSend_;
   int variant_, map_;
   bool survival_ = false;
+  int night_ = 0, combos_ = 0, rescues_ = 0;
+  void rescue(int ms);
+  void offerTides();
+  void strike(Unit& source, Unit& enemy, int power);
+  bool endless() const { return survival_ && night_ == 3; }
+  bool fullTeamV3() const {
+    return std::all_of(seats_.begin(), seats_.end(), [](const Seat& s){ return s.bot || s.v3; });
+  }
   int waveNo_ = 0, nextWave_ = 5000, eventAt_ = 25000, eventEnd_ = 0, eventTree_ = -1;
   unsigned eventSeed_ = 1;
   int frame_ = 0, keyframe_ = -1;

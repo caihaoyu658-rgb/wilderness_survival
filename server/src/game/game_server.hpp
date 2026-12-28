@@ -103,6 +103,7 @@ class GameServer : public net::WebSocketHandler {
     size_t arenaSize = 0;
     std::unique_ptr<ArenaRoom> arena;
     size_t siegeSize = 0;
+    int siegeNight = 0;
     // 人机没有大厅连接，不能接任房主，也不能阻止空房间回收。
     SiegeBots bots;
     /** 真人进攻者的账号名。人机名称根据当前真人名单生成，避免重名。 */

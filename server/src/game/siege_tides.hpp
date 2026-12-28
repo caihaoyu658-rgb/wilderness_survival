@@ -22,8 +22,8 @@ struct SiegeTides {
     return std::find(picked.begin(), picked.end(), key) != picked.end();
   }
 
-  void offer(int elapsed, int duration) {
-    if (!enabled || wait || round >= 3 || elapsed < 12000 + round * 60000 || duration - elapsed < 5000) return;
+  void offer(int elapsed, int duration, bool afterWave = false) {
+    if (!enabled || wait || round >= 3 || (!afterWave && elapsed < 12000 + round * 60000) || duration - elapsed < 5000) return;
     std::array<Key, 5> pool{"haste", "stride", "shell", "spell", "supply"};
     std::shuffle(pool.begin(), pool.end(), rng);
     size_t n = 0;

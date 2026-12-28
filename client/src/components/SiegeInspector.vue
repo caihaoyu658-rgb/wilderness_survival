@@ -46,6 +46,7 @@ const data=computed(()=>{
   if (monster && card) tags.push(flying(card)?'飞行 · 无视特殊地形':'地面',c?.buildingsOnly?'攻城':'遇敌转火')
   if (tower) tags.push(unit?.armored?'重甲 · 双倍耐久':level===2?'已强化':'防御建筑')
   if (unit?.elite) tags.push('夜巡精英 · 双倍生命')
+  if (unit?.boss) tags.push('夜巡首领 · 四倍生命 / 双倍攻击')
   if (forged) tags.push('熔炉 · 生命 +35%')
   if (stats?.suppressed) tags.push('暗幕 · 停机中')
   if (unit?.slowMs) tags.push('减速 '+seconds(Math.ceil(unit.slowMs/100)*100))

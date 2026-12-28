@@ -9,7 +9,7 @@ import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
 import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
-import { createDecoder, qualityMeter, historyFor } from './stream'
+import { createDecoder, qualityMeter, historyFor, describeResult } from './stream'
 import type { CallKind } from '../../../../shared/siege'
 import { scanFront } from '../compass'
 import type { ArtProgress } from './art'
@@ -568,6 +568,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (msg.type==='joinFailed') return fail(msg.reason)
     if (msg.type==='siegeError') return inform(msg.reason)
     if (msg.type==='siegeInit') {
+      decode=createDecoder(msg.grove)
       init.value=msg
       if (field) {
         field.init=msg
@@ -607,8 +608,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     if (msg.phase==='finished' && prev?.phase!=='finished' && msg.winner) {
       const match=init.value
-      if (msg.concluded && match) historyFor(match.self,{time:Date.now(),map:match.variant??match.map,
-        win:(msg.winner==='attack')===attacker.value,attack:attacker.value,hp:msg.hp,wave:msg.wave})
+      if (match) {
+        const result=describeResult(msg,match,Date.now())
+        if(result) historyFor(match.self,result)
+      }
       if (init.value) letter.value=unlockLetter(init.value.map,attacker.value,msg)
       playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
     } else if (msg.phase==='playing' && prev && !msg.tides?.offers?.length) {
@@ -688,7 +691,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     decode=createDecoder()
     ws.onopen=()=>{
       if(ws!==socket || stopped) return
-      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,resume:!!reconnectBy})
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,resume:!!reconnectBy})
     }
     ws.onmessage=event=>{
       if(stopped || ws!==socket || failure.value) return

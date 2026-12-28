@@ -7,6 +7,7 @@ import { SiegeCamera } from './camera'
 import { march, towerFocus } from './preview'
 import { createFiringArc } from './sight'
 import { paintTerrain } from './terrain'
+import { weather } from './weather'
 import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
 import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
@@ -49,6 +50,8 @@ export class SiegeField {
   private actors = new Map<string,Motion>()
   private drawOrder: SiegeUnit[] = []
   private bursts: Burst[] = []
+  private spare: Burst[] = []
+  private present = new Map<string,SiegeUnit>()
   private ruins:Ruin[]=[]
   private readonly refreshMini = miniInvalidation()
   private readonly firingArc = createFiringArc()
@@ -107,7 +110,9 @@ export class SiegeField {
     const prev=this.state
     this.state=state
     // 纵坐标来自快照，帧间只插值显示位置，无需每帧复制并排序。
-    this.drawOrder=[...state.units].sort((a,b)=>a.y-b.y)
+    this.drawOrder.length=0
+    this.drawOrder.push(...state.units)
+    this.drawOrder.sort((a,b)=>a.y-b.y)
     if (state.phase!=='playing' || state.tides?.offers?.length) this.corePulse=undefined
     else if (pulse) {
       const old=this.corePulse
@@ -115,7 +120,8 @@ export class SiegeField {
       if (!old || now-old.at>=220 || old.kind==='tap' || (pulse.kind!=='tap' && old.kind!=='first'))
         this.corePulse={...pulse,at:now}
     }
-    const present=new Map<string,SiegeUnit>()
+    const present=this.present
+    present.clear()
     for (const u of state.units) {
       if (!u.hp) continue
       if (u.role && isSwordHero(u.role)) this.preparePose(u.role)
@@ -144,7 +150,16 @@ export class SiegeField {
       if (fx.kind==='death' && buildings.some(k=>k===source) && !this.quiet()) {
         this.ruins.push({x:fx.tx,y:fx.ty,kind:source,at:now})
       }
-      this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
+      const burst=this.spare.pop()
+      if (burst) {
+        // armor 是可选字段，复用对象时不要把上一座塔的重甲标记带到下一次强化。
+        burst.armor=undefined
+        Object.assign(burst,fx)
+        burst.at=now
+        burst.source=source
+        burst.total=totals?.get(fx)
+        this.bursts.push(burst)
+      } else this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
     }
     if (this.ruins.length) {
       const occupied=state.units.filter(u=>u.hp && u.kind!=='hero' && buildings.includes(u.kind))
@@ -700,7 +715,7 @@ export class SiegeField {
     const {x,y}=a, kind=u.kind, hero=kind==='hero'
     const tower=!hero && buildings.includes(kind)
     const mine=hero && u.name===this.init.self
-    const size=sizes[kind]!
+    const size=sizes[kind]!*(u.boss?1.38:1)
     const attacking=a.strike && now-a.strike<260
     const moving=now-a.moved<130 && a.moved>0
     const airborne=flying(kind)
@@ -727,6 +742,10 @@ export class SiegeField {
         c.setLineDash([])
       }
       if (card?.skillRadius) this.ellipse(x,y,card.skillRadius,'#d473f522','#e3acff',3)
+    }
+    if (u.boss) {
+      brackets(c,a,64,'#ffbd67',4)
+      this.label('夜巡首领',x,y+58,'#ffcf84',21)
     }
     if (u.elite || u.armored) this.label(u.elite?'精英':'重甲',x,y+40,u.elite?'#ffe688':'#b2efff',17)
     if (a.step && !this.quiet()) {
@@ -791,12 +810,18 @@ export class SiegeField {
         Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
     c.globalAlpha=Math.min(1,(1-age)*2)
-    if(e.kind==='life') {
+    if(e.kind==='melt' || e.kind==='rescue') {
+      const aid=e.kind==='rescue'
+      const tone=aid?'#91ffc2':'#ffe8ac'
+      this.ellipse(tx,ty,e.radius*(.5+t),'',aid?tone:'#ff8e60',4)
+      if (!aid) this.ellipse(tx,ty,e.radius*(1.2-t*.5),'','#84eaff',3)
+      this.label(aid?'救援 +'+e.amount:'冰火连携',tx,ty-50-t*45,tone,21)
+    } else if(e.kind==='life') {
       this.label((e.amount>0?'+':'')+e.amount,tx,ty-36-52*t,e.amount>0?'#95ffba':'#ffac7a',24)
     } else if (e.kind==='lava' || e.kind==='upgrade' || e.kind==='sell' || e.kind==='capture') {
       const lava=e.kind==='lava'
       const shade=lava?'#ff814d':e.kind==='upgrade'?'#ffda70':'#8effdf'
-      const text=lava?'−'+e.amount:e.kind==='upgrade'?'强化 Ⅱ':(e.kind==='capture'?'占领':'回收')+' +'+e.amount
+      const text=lava?'−'+e.amount:e.kind==='upgrade'?(e.armor?'重甲 Ⅱ':'强化 Ⅱ'):(e.kind==='capture'?'占领':'回收')+' +'+e.amount
       this.glow(tx,ty-14,55,shade+'bb')
       this.ellipse(tx,ty,e.radius*(.7+t),'',shade,4)
       this.label(text,tx,ty-62-48*t,shade,25)
@@ -1040,6 +1065,7 @@ export class SiegeField {
     if (s.objective) {
       const ambient=feedback.reduced?0:now
       this.landscape(ambient,s)
+      if (!this.quiet()) weather(c,cam,this.init.variant??this.init.map,now)
       this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)
       this.altars(ambient,s)
     }
@@ -1101,6 +1127,13 @@ export class SiegeField {
       this.unit(u,a,now,selected)
     }
     if(!crystalDrawn) this.crystal(now)
+    if (!attack && this.init.grove) for(const u of s.units) {
+      if (u.kind!=='hero' || u.hp || !u.respawnMs || u.name===this.init.self ||
+          this.init.bots?.includes(u.name??'')) continue
+      this.ellipse(u.x,u.y,85,'#34cc8b22','#92ffccaa',2)
+      if (u.rescueMs) this.arc(u,40,-Math.PI/2,pi2*u.rescueMs/1600,'#aaffd7',7)
+      this.label(u.rescueMs?'救援中':'靠近救援',u.x,u.y-16,'#baffdf',21)
+    }
     const cache=s.cache===undefined?undefined:s.trees[s.cache]
     if (cache && s.cacheMs) {
       brackets(c,cache,52,'#99ffd7',Math.max(3,2*this.pixel))
@@ -1132,8 +1165,16 @@ export class SiegeField {
     if (skill) for (const p of skill.targets) {
       brackets(c,p,p===core?72:Math.max(35,7*this.pixel),skill.color,Math.max(4,1.7*this.pixel))
     }
-    if (this.bursts.length) this.bursts=this.bursts.filter(e=>now-e.at<640)
-    for(const e of this.bursts) this.effect(e,now)
+    let retained=0
+    for (const e of this.bursts) {
+      if (now-e.at>=640) {
+        if (this.spare.length<96) this.spare.push(e)
+        continue
+      }
+      this.bursts[retained++]=e
+      this.effect(e,now)
+    }
+    this.bursts.length=retained
     if(aiming && cursor) {
       const caption=this.spellPreview(cursor,aiming,s,now)
       if (touchAim) this.lens(touchAim,caption,false)
