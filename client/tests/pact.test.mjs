@@ -1,8 +1,40 @@
 import { test } from 'node:test'
-import assert from 'node:assert/strict'
-import { readChallenge, challengeQuery, watchQuery, ledger, dailyResult, comparison, rememberTarget, crest, lords, rituals } from '../src/game/siege/pact.ts'
 import { describeResult, recordBook } from '../src/game/siege/stream.ts'
 import { ranks, tiers } from '../src/game/siege/tides.ts'
+import assert from 'node:assert/strict'
+import { beaconHint, counterPhase, readChallenge, challengeQuery, watchQuery, ledger, dailyResult, comparison, rememberTarget, crest, lords, rituals } from '../src/game/siege/pact.ts'
+
+test('双烽截潮指引按实际状态切换，单守能逐个点亮，双守识别不同玩家',()=>{
+  assert.equal(beaconHint({},true),'')
+  const p={beacons:{pads:[{},{}],ms:6350}}
+  assert.match(beaconHint(p,false),/依次.*7s/)
+  assert.match(beaconHint(p,true),/分守/)
+  p.beacons.pads[0].by='hero'
+  assert.match(beaconHint(p,true),/再占东烽/)
+  p.beacons.pads[1].by='hero'
+  assert.match(beaconHint(p,true),/破势就绪/)
+  p.beacons.pads[1].by='mate'
+  assert.match(beaconHint(p,true),/闪避已刷新/)
+})
+
+test('破势只在服务端窗口内亮起，冷却、无印记或未下发窗口时保留原读招',()=>{
+  const p={beacons:{armed:true,windowMs:1200},danger:{ms:1201}}
+  assert.equal(counterPhase(p,true),'wait')
+  p.danger.ms=1200
+  assert.equal(counterPhase(p,true),'now')
+  assert.equal(counterPhase(p,false),undefined)
+  p.danger.ms=0
+  assert.equal(counterPhase(p,true),undefined)
+  p.danger.ms=600
+  p.beacons.armed=false
+  assert.equal(counterPhase(p,true),undefined)
+  assert.equal(counterPhase({danger:p.danger},true),undefined)
+})
+
+test('截潮得分至少抵消四个未生成的援兵，不影响旧局算法',()=>{
+  const r={night:4,day:'2026-01-10',team:'双守',kills:6,hp:80}
+  assert.equal(dailyResult({...r,blocked:1}).score,dailyResult({...r,kills:10}).score)
+})
 
 const match={self:'a',attacker:'bot',bots:['bot'],variant:5,night:4}
 const state={

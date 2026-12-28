@@ -1,5 +1,23 @@
-import type { Lord, Omen, Ritual } from '../../../../shared/siege'
+import type { Lord, Omen, Pact, Ritual } from '../../../../shared/siege'
 import type { Result } from './stream'
+
+// 客户端只展示服务端的战斗倒计时。没有可用闪避时保留原本的躲招提示。
+export function counterPhase(p:Pact,ready:boolean) {
+  const b=p.beacons
+  if (!ready || !b?.armed || !b.windowMs || !p.danger || p.danger.ms<=0) return
+  return p.danger.ms<=b.windowMs?'now':'wait'
+}
+
+export function beaconHint(p:Pact,duo:boolean) {
+  const b=p.beacons
+  if (!b?.pads || !b.ms) return ''
+  const [west,east]=b.pads
+  const seconds=Math.ceil(b.ms/1000)+'s'
+  if (west.by && east.by) return west.by===east.by?'双烽已燃 · 破势就绪':'双守同燃 · 闪避已刷新'
+  const side=west.by?'东':east.by?'西':''
+  if (side) return '再占'+side+'烽解锁破势 · '+seconds
+  return (duo?'分守东西烽':'依次占双烽')+' · 站圈截潮 '+seconds
+}
 
 export const rituals:Record<Ritual,{title:string;detail:string;icon:string}>={
   nova:{title:'寒星碎裂',detail:'冻敌 1.8 秒后全场 50 伤',icon:'ice'},
@@ -41,7 +59,8 @@ export function watchQuery(q:Record<string,unknown>) {
 // 不含身份、房间或登录令牌。链接分数仅用于朋友间对比，不能写入本机成绩。
 export function dailyResult(r:Result) {
   if (r.night!==4 || !r.day || !r.team || r.kills===undefined) return
-  const score=(r.win?10000:0)+(r.bosses??0)*1000+r.kills*10+r.hp
+  // 拦住一路的积分不低于故意放进四只援军再逐只击杀。
+  const score=(r.win?10000:0)+(r.bosses??0)*1000+r.kills*10+(r.blocked??0)*40+r.hp
   return readChallenge({watchDay:r.day,watchTeam:r.team,watchScore:String(score)})
 }
 let target:Run|undefined

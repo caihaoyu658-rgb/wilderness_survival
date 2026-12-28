@@ -37,6 +37,7 @@ void SiegeRoom::guardCommand(Seat& seat, bool dash) {
     hero.dodgeEnd=elapsed_+350;
     seat.participation.walked+=distance(next,start);
     effects_.push_back({"dash",hero.id,start,next,25,0});
+    riposte(hero);
     snapshotMs_=0;
     return;
   }

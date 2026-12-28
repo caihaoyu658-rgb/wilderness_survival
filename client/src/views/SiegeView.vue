@@ -514,6 +514,8 @@ function cancelByMouse(e:MouseEvent) {
           <div class="guide">
             <p v-if="state?.guard && me?.role"><b>{{bindings.siege[0]}} · {{arts[me.role].title}}</b> {{arts[me.role].detail}}。范围 {{arts[me.role].range}}，冷却 12 秒，冻结首领时间减半。Shift 或点闪避，向移动方向突进 104，静止向晨晶撤步，0.35 秒免伤，冷却 5.2 秒。</p>
             <p v-if="state?.guard?.form"><b>双守 · {{forms[state.guard.form][0]}}</b> 相距不超过 360，3.2 秒内先后放职业技，额外充能 12，以两人中点为圆心触发：{{forms[state.guard.form][1]}}。</p>
+            <p v-if="state?.pact?.beacons"><b>双烽截潮</b> 第 3、5 波起，每隔 5 波会有夹击。提前 7 秒亮圈，站满 0.6 秒截住该侧援兵，充能 8。单人可以依次点亮，两人各占一边另加 12 能量、刷新双方闪避。</p>
+            <p v-if="state?.pact?.beacons"><b>闪避破势</b> 两烽全亮后，全队存一次破势，不叠加。首领半血蓄力时等闪避键变金（最后 1.2 秒），按 Shift 或点破势即可打断并冻结首领 1.8 秒。提前闪避不会消耗破势，但会进入冷却。</p>
             <p v-if="state?.pact"><b>破晓契约</b> 击杀、采集与救援积攒能量。点左下角预览，满 100 释放。双守需在 6 秒内先后确认，倒地可响应，超时不耗能。晨晶首次被打到 10% 或以下时锁血 4 秒、充满能量并刷新法术，护盾期倒地也能合击。</p>
             <p v-if="state?.tides && init?.survival && init.grove"><b>夜巡潮印</b> 第 1、4、7 波起清场后暂停三选一，共三次。<template v-if="state.pact">久战则最迟于 18、76、120 秒选牌。</template>双人共用选择，先确认者生效。</p>
             <p v-else-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>

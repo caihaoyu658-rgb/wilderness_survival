@@ -16,7 +16,8 @@ class SiegeRoom {
   SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false, bool v6 = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false, bool v6 = false, bool v7 = false);
+  bool requiresBeacons() const { return beacons_.on; }
   bool requiresGuard() const { return guard_.on; }
   bool requiresPact() const { return pact_.on || (night_ == 4 && survival_); }
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
@@ -29,6 +30,7 @@ class SiegeRoom {
  private:
   // 仅离线压测构造超额编队，不向正式协议提供放宽数量上限的入口。
   friend struct SiegePerfFixture;
+  friend struct SiegeBeaconFixture;
   using Point = siege::Point;
   struct Seat {
     std::string name;
@@ -38,7 +40,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false, v3 = false, v4 = false, v5 = false, v6 = false, drafts = false;
+    bool modern = false, v3 = false, v4 = false, v5 = false, v6 = false, v7 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -202,6 +204,21 @@ class SiegeRoom {
   void pulseWall(Unit& u);
   void splitShot(Unit& source, Unit& enemy, int power);
   void burn(Unit& target);
+  struct Beacons {
+    static constexpr int radius=54, holdMs=600, leadMs=7000, counterMs=1200;
+    struct Pad {
+      Point at;
+      size_t occupant=0, litBy=0;
+      int held=0;
+    };
+    Pad pads[2]{{{660,500}},{{940,500}}};
+    bool on=false, armed=false;
+    int wave=0, blocked=0, counters=0, pairs=0;
+  } beacons_;
+  void beaconStep(int ms);
+  void flankWave();
+  void riposte(const Unit& hero);
+  void writeBeacons(json::Writer& w) const;
   struct Pact {
     bool on=false, lastStand=false;
     std::string day;
@@ -209,7 +226,7 @@ class SiegeRoom {
     int charge=0, seq=0, agreedUntil=0, lastCast=0, uses=0, hopeUntil=0, freezeUntil=0, shatterAt=0;
     int kills=0, bosses=0, streak=0, best=0, killAt=-5000, nextPulse=0, nextSpirit=0;
     int rushAt=0, eventAt=24000, eventId=0, eventEnd=0, warningEnd=0, spawns=0, fliers=0;
-    std::string initiator, pending, cast;
+    std::string initiator, pending, cast, caster;
     std::string_view event{}, hazard{};
     Point danger{};
     struct Spirit { Point pos; int until; };

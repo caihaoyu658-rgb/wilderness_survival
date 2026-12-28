@@ -33,7 +33,13 @@ export type NightMode = 0 | 1 | 2 | 3 | 4
 export type Ritual = 'nova' | 'bolt' | 'life' | 'time'
 export type Lord = 'glacier' | 'ember' | 'rift' | 'storm' | 'eclipse' | 'drake'
 export type Omen = 'moon' | 'rain' | 'snow' | 'breach' | 'bounty'
+export interface Beacons {
+  blocked:number; pairs:number; counters:number; armed?:boolean; windowMs?:number
+  wave?:number; ms?:number; size?:number; radius?:number
+  pads?:(Point & {progress:number; by?:string})[]
+}
 export interface Pact {
+  beacons?:Beacons
   energy:number; seq:number; kills:number; bosses:number; uses:number; best:number
   day?:string; chain?:number; event?:Omen; eventMs?:number
   danger?:Point & {type:Lord; ms:number}
@@ -118,7 +124,7 @@ export interface SiegeTree extends Point {
 export interface SiegeEffect extends Point {
   armor?: boolean
   kind: 'attack' | 'skill' | 'heal' | 'harvest' | 'income' | 'spawn' | 'death'
-    | 'dash' | 'art' | 'duet' | 'resonate'
+    | 'dash' | 'art' | 'duet' | 'resonate' | 'beacon' | 'beaconLink' | 'riposte'
     | 'arc' | 'ritual' | 'hope' | 'melt' | 'rescue' | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
   id: string
   tx: number

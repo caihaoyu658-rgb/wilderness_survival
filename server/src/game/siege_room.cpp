@@ -88,7 +88,7 @@ bool SiegeRoom::accepts(const std::string& name) const {
           (phase_ == "loading" || (phase_ == "playing" && s.reserved > Clock::now())); });
 }
 
-void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, bool v4, bool v5, bool v6) {
+void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, bool v4, bool v5, bool v6, bool v7) {
   if (!id || !accepts(name)) return;
   for (auto& s : seats_) {
     if (s.bot || s.name != name) continue;
@@ -98,6 +98,7 @@ void SiegeRoom::join(ConnId id, const std::string& name, bool modern, bool v3, b
     s.v4 = s.v3 && v4;
     s.v5 = s.v4 && v5;
     s.v6 = s.v5 && v6;
+    s.v7 = s.v6 && v7;
     s.lastInput = Clock::now();
     s.reserved = {};
     keyframe_ = -1;
@@ -819,6 +820,7 @@ void SiegeRoom::step(int ms) {
     if (assisted()) defendSource_ = std::min(defendCap_, defendSource_ + 5);
     paidAt_ = elapsed_;
   }
+  if (beacons_.on) beaconStep(ms);
   if (variant_ >= 3) scenarioStep();
   if (pact_.on) pactStep();
   if (elapsed_ >= nextThink_) {
@@ -1701,6 +1703,8 @@ void SiegeRoom::scenarioStep() {
       break;
     }
   }
+  // 先放本波原有的首领和精英，不让增援挤占名额。
+  if (beacons_.wave==waveNo_) flankWave();
   attackSource_ = saved;
 }
 

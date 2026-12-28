@@ -643,7 +643,12 @@ export function useSiege(props: {party?:string; role:Role}) {
         playCue(pulse.kind==='first'?'crystalBreak':pulse.kind==='ward'?'crystalWard':
           pulse.kind==='heavy'?'crystalHeavy':attacker.value?'hit':'hurt')
         lastAccent=performance.now()
-      } else if (msg.effects.some(e=>e.kind==='order' || (attacker.value && e.kind==='skill'))) playCue('skill')
+      } else if (msg.effects.some(e=>e.kind==='riposte')) playCue('riposte')
+      else if (msg.effects.some(e=>e.kind==='beaconLink' || e.kind==='duet')) playCue('concord')
+      else if (msg.effects.some(e=>e.kind==='beacon')) playCue('pickup')
+      else if (msg.pact?.beacons?.wave && !prev.pact?.beacons?.wave) playCue('warning')
+      else if (msg.effects.some(e=>e.kind==='resonate' && e.id===me.value?.id)) playCue('art')
+      else if (msg.effects.some(e=>e.kind==='order' || (attacker.value && e.kind==='skill'))) playCue('skill')
       // 只对主机已确认的本方落地发声。门、召唤和技能可能在同一帧。
       else if (attacker.value && msg.effects.some(e=>e.kind==='gate')) playCue('gate')
       else if (msg.effects.some(e=>{
@@ -713,7 +718,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     decode=createDecoder()
     ws.onopen=()=>{
       if(ws!==socket || stopped) return
-      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:true,siegeV6:true,resume:!!reconnectBy})
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:true,siegeV6:true,siegeV7:true,resume:!!reconnectBy})
     }
     ws.onmessage=event=>{
       if(stopped || ws!==socket || failure.value) return

@@ -20,6 +20,7 @@ void SiegeRoom::beginPact() {
   auto& p=pact_;
   p.on=true;
   guard_.on=std::all_of(seats_.begin(),seats_.end(),[](const Seat& s){return s.bot || s.v5;});
+  beacons_.on=guard_.on && std::all_of(seats_.begin(),seats_.end(),[](const Seat& s){return s.bot || s.v7;});
   if (guard_.on && humans_==2) {
     const auto a=units_[0].role,b=units_[1].role;
     auto pair=[&](Role role){return a==role || b==role;};
@@ -168,6 +169,118 @@ void SiegeRoom::bonusSpawn(std::string_view kind, bool bounty) {
   attackSource_=saved;
 }
 
+// 第 3、5 波起每五波循环。按战斗时钟计时，选牌、暂停期间不推进。
+// 未点亮的烽台会引来一队棘精；站定点亮后可离开，单人也能跑完两边。
+void SiegeRoom::beaconStep(int ms) {
+  auto& b=beacons_;
+  const int wave=waveNo_+1;
+  if (wave%5!=3 && wave%5!=0) return;
+  if ((!endless() && nextWave_>=siegeValue("core","durationMs")) ||
+      nextWave_-elapsed_>Beacons::leadMs) return;
+  if (b.wave!=wave) {
+    b.wave=wave;
+    for (auto& pad:b.pads) pad={pad.at};
+    snapshotMs_=0;
+    return;
+  }
+  for (auto& pad:b.pads) {
+    if (pad.litBy) continue;
+    auto inside=[&](size_t i) {
+      return i && seats_[i].conn && !seats_[i].bot && units_[i-1].hp &&
+             distance(units_[i-1].pos,pad.at)<=Beacons::radius;
+    };
+    if (!inside(pad.occupant)) {
+      pad.held=0;
+      pad.occupant=0;
+      for (size_t i=1;i<seats_.size();++i)
+        if (inside(i)) { pad.occupant=i; break; }
+    }
+    if (!pad.occupant) continue;
+    pad.held=std::min(Beacons::holdMs,pad.held+ms);
+    if (pad.held<Beacons::holdMs) continue;
+    pad.litBy=pad.occupant;
+    ++b.blocked;
+    pact_.add(8);
+    const auto& hero=units_[pad.litBy-1];
+    effects_.push_back({"beacon",hero.id,hero.pos,pad.at,Beacons::radius,0});
+    snapshotMs_=0;
+    const auto& west=b.pads[0];
+    const auto& east=b.pads[1];
+    if (!west.litBy || !east.litBy) continue;
+    b.armed=true;  // 团队最多保留一次破势，跨波不消失。
+    const bool pair=west.litBy!=east.litBy;
+    if (pair) {
+      ++b.pairs;
+      pact_.add(12);
+      for (size_t i=1;i<seats_.size();++i) units_[i-1].dashReady=elapsed_;
+    }
+    effects_.push_back({"beaconLink",hero.id,west.at,east.at,98,pair?12:0});
+  }
+}
+
+void SiegeRoom::flankWave() {
+  auto& b=beacons_;
+  b.wave=0;
+  const int count=humans_==2?4:3;
+  // 两翼交替使用剩余名额。只尝试本侧的入口，仍走 place 的禁区、碰撞与 40 怪上限。
+  for (int i=0;i<count;++i) for (int side=0;side<2;++side) {
+    if (b.pads[side].litBy) continue;
+    for (int j=0;j<9;++j) {
+      const double y=500+((i*2+1+j)%9-4)*48;
+      const Point at{800.+(side?1:-1)*(480+(j%2)*50),y};
+      attackSource_=siegeValue("imp","cost");
+      if (!place(0,true,"imp",at)) continue;
+      auto& u=units_.back();
+      u.vitality=50;
+      u.hp=u.maxHp=u.effective("maxHp");
+      break;
+    }
+  }
+}
+
+void SiegeRoom::riposte(const Unit& hero) {
+  auto& b=beacons_;
+  auto& p=pact_;
+  const int left=p.warningEnd-elapsed_;
+  if (!b.armed || left<=0 || left>Beacons::counterMs) return;
+  for (auto& u:units_) {
+    if (!u.boss || !u.hp || u.id!=p.caster) continue;
+    b.armed=false;
+    ++b.counters;
+    p.warningEnd=0;
+    u.frozenEnd=std::max(u.frozenEnd,elapsed_+1800);
+    const int before=u.hp;
+    damage(u,std::clamp(u.maxHp/10,1,100));
+    if (p.hazard=="eclipse") p.add(20);
+    effects_.push_back({"riposte",hero.id,hero.pos,u.pos,112,before-u.hp});
+    snapshotMs_=0;
+    return;
+  }
+}
+
+void SiegeRoom::writeBeacons(json::Writer& w) const {
+  const auto& b=beacons_;
+  w.key("beacons").beginObject().key("blocked").integer(b.blocked)
+    .key("pairs").integer(b.pairs).key("counters").integer(b.counters);
+  if (b.armed) {
+    w.key("armed").boolean(true);
+    if (pact_.warningEnd>elapsed_) w.key("windowMs").integer(Beacons::counterMs);
+  }
+  if (b.wave && phase_=="playing") {
+    w.key("wave").integer(b.wave).key("ms").integer(std::max(0,nextWave_-elapsed_));
+    w.key("size").integer(humans_==2?4:3).key("radius").integer(Beacons::radius);
+    w.key("pads").beginArray();
+    for (const auto& pad:b.pads) {
+      w.beginObject().key("x").number(pad.at.x).key("y").number(pad.at.y);
+      w.key("progress").number(double(pad.held)/Beacons::holdMs);
+      if (pad.litBy) w.key("by").string(seats_[pad.litBy].name);
+      w.endObject();
+    }
+    w.endArray();
+  }
+  w.endObject();
+}
+
 void SiegeRoom::pactStep() {
   auto& p=pact_;
   if (p.agreedUntil<=elapsed_ && !p.pending.empty()) {
@@ -193,6 +306,10 @@ void SiegeRoom::pactStep() {
         u.hp=std::min(u.maxHp,u.hp+std::max(1,u.maxHp/50));
     }
   }
+  // 指令可在两次 step 之间击杀施法者。到期结算先核对具体 id，不由同种首领代放。
+  if (p.warningEnd && elapsed_>=p.warningEnd &&
+      std::none_of(units_.begin(),units_.end(),[&](const Unit& u){return u.id==p.caster && u.hp;}))
+    p.warningEnd=0;
   if (p.warningEnd && elapsed_>=p.warningEnd) {
     const auto at=p.danger;
     p.warningEnd=0;
@@ -257,6 +374,7 @@ void SiegeRoom::pactStep() {
     if (u.stage==1 && u.hp*2<=u.maxHp && !p.warningEnd) {
       u.stage=2;
       p.hazard=u.lord;
+      p.caster=u.id;
       p.warningEnd=elapsed_+2400;
       p.danger=units_.front().pos;
       if (u.lord=="eclipse") p.danger=kCore;
@@ -288,7 +406,7 @@ void SiegeRoom::resolveDeaths() {
       if (u.boss) {
         ++p.bosses;
         if (u.lord=="ember") p.spawns+=2;
-        if (p.hazard==u.lord) p.warningEnd=0;
+        if (p.caster==u.id) p.warningEnd=0;
       }
       const bool prize=u.mutation=="gold" && eventIs("bounty");
       p.add(prize?40:u.boss?24:u.elite?10:4);
@@ -323,6 +441,7 @@ void SiegeRoom::writePact(json::Writer& w) const {
   w.key("pact").beginObject().key("energy").integer(p.charge).key("seq").integer(p.seq);
   w.key("kills").integer(p.kills).key("bosses").integer(p.bosses).key("uses").integer(p.uses);
   w.key("best").integer(p.best);
+  if (beacons_.on) writeBeacons(w);
   if (!p.day.empty()) w.key("day").string(p.day);
   if (p.streak>=3 && elapsed_-p.killAt<=2500) w.key("chain").integer(p.streak);
   if (p.eventEnd>elapsed_) w.key("event").string(p.event).key("eventMs").integer(p.eventEnd-elapsed_);

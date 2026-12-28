@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { arts, linkHint } from '@/game/siege/guard'
 import { bindings } from '@/game/bindings'
 import type { GuardState, Pact, Ritual, SiegeUnit } from '../../../shared/siege'
-import { lords, omens, rituals } from '@/game/siege/pact'
+import { beaconHint, counterPhase, lords, omens, rituals } from '@/game/siege/pact'
 import SiegeIcon from './SiegeIcon.vue'
 
 const props=defineProps<{p:Pact; units:SiegeUnit[]; guard?:GuardState; me?:SiegeUnit; self:string; duo:boolean; disabled:boolean}>()
@@ -14,12 +14,17 @@ const open=ref(false)
 const boss=computed(()=>props.units.find(u=>u.lord && u.hp))
 const waiting=computed(()=>props.p.by===props.self)
 const secs=(ms?:number)=>Math.ceil((ms??0)/1000)+'s'
+const counter=computed(()=>counterPhase(props.p,!!props.me?.hp && !props.me.dashMs && !props.disabled))
 const status=computed(()=>{
   const p=props.p
+  if (p.danger && counter.value==='now') return '现在闪避 · 打断首领 '+(Math.ceil(p.danger.ms/100)/10).toFixed(1)+'s'
+  if (p.danger && counter.value==='wait') return '等金光再闪避 · '+lords[p.danger.type].name
   if (p.danger) return lords[p.danger.type].tip+' '+secs(p.danger.ms)
   if (p.hopeMs) return '绝境护盾 '+secs(p.hopeMs)+(p.energy===100?' · 满能量':' · 晨晶免伤')
+  if (p.beacons?.pads) return beaconHint(p,props.duo)
   if (p.cast) return rituals[p.cast].title+' · 已释放'
   if (p.freezeMs) return '冻结 '+secs(p.freezeMs)
+  if (p.beacons?.armed && boss.value) return '破势就绪 · 留闪避打断'
   if (p.event) return omens[p.event]+' '+secs(p.eventMs)
   if (p.chain) return '连斩 × '+p.chain
   if (p.rush) return '决战 · 敌速 +15% · 回能 ×3'
@@ -40,7 +45,7 @@ function invoke(spell:Ritual) {
         {{Math.ceil(100*boss.hp/boss.maxHp)}}%
         <i :style="{width:100*boss.hp/boss.maxHp+'%'}"></i>
       </div>
-      <div v-if="status" :class="{warn:p.danger || p.hopeMs}">{{status}}</div>
+      <div v-if="status" :class="{warn:p.danger || p.hopeMs,lit:counter==='now',signal:p.beacons?.pads && !p.danger && !p.hopeMs}">{{status}}</div>
     </div>
     <div v-if="guard && me && art && !open" class="guard-keys">
       <span v-if="link" :class="{far:guard.windowMs && !guard.near}">{{link}}</span>
@@ -49,9 +54,9 @@ function invoke(spell:Ritual) {
         @click="emit('ability',false)">
         {{art.title}} <kbd>{{me.artMs?secs(me.artMs):bindings.siege[0]}}</kbd>
       </button>
-      <button type="button" class="dodge" title="朝移动方向闪避，静止时向晨晶撤步" :disabled="disabled || !me.hp || !!me.dashMs"
+      <button type="button" class="dodge" :class="{lit:counter==='now'}" :title="counter==='now'?'闪避打断首领并使其冻结':'朝移动方向闪避，静止时向晨晶撤步'" :disabled="disabled || !me.hp || !!me.dashMs"
         @click="emit('ability',true)">
-        闪避 <kbd>{{me.dashMs?secs(me.dashMs):'Shift'}}</kbd>
+        {{counter==='now'?'破势':'闪避'}} <kbd>{{me.dashMs?secs(me.dashMs):'Shift'}}</kbd>
       </button>
     </div>
     <div class="invoke" @keydown.esc.stop="open=false">
@@ -77,6 +82,9 @@ function invoke(spell:Ritual) {
 .omens { position:absolute; display:grid; justify-items:start; gap:3px; left:7px; top:max(38px,11%); max-width:46% }
 .omens div { padding:3px 7px; border-radius:5px; background:#081831e6; border-left:2px solid #78dfdd }
 .omens .warn { background:#551733ed; color:#fff6c6; border-color:#ff8582 }
+.omens .signal { color:#b3fff1; background:#08303aed; border-color:#67ffe3 }
+.omens .lit, .guard-keys button.dodge.lit { color:#352004; background:linear-gradient(115deg,#fff7c0,#ffbf58); border-color:#fff3aa; box-shadow:0 0 12px #ffc14b88 }
+.guard-keys .dodge.lit kbd { color:#52300a }
 .omens .lord { position:relative; overflow:hidden; border-color:var(--hue); min-width:132px; padding-bottom:6px; color:var(--hue) }
 .lord b { color:#fff1da; margin-right:5px }
 .lord i { height:3px; position:absolute; bottom:0; left:0; background:linear-gradient(90deg,#e74469,var(--hue)) }

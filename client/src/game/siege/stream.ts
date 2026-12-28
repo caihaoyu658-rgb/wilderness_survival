@@ -129,7 +129,7 @@ export interface Result {
   time:number; map:Battlefield; win:boolean; attack:boolean; hp:number
   wave?:number; night?:NightMode; mate?:string; hits?:number; harvest?:number
   day?:string; team?:string; kills?:number; bosses?:number; uses?:number; saved?:boolean; chain?:number
-  mvp?:boolean; combos?:number; rescues?:number
+  mvp?:boolean; combos?:number; rescues?:number; blocked?:number
 }
 
 export function describeResult(s:SiegeState, match:SiegeInit, time:number):Result|undefined {
@@ -141,7 +141,7 @@ export function describeResult(s:SiegeState, match:SiegeInit, time:number):Resul
   const mate=attack ? undefined : players.find(p=>p.name!==match.self && p.name!==match.attacker && p.eligible!==false)
   return {time,map:match.variant??match.map,win:(s.winner==='attack')===attack,attack,hp:s.hp,
     ...(s.pact ? {day:s.pact.day,team:match.bots?.length===1 ? (players.length>1?'双守':'单守'):'人机搭档',
-      kills:s.pact.kills,bosses:s.pact.bosses,uses:s.pact.uses,chain:s.pact.best,saved:s.pact.saved}:{}),
+      blocked:s.pact.beacons?.blocked,kills:s.pact.kills,bosses:s.pact.bosses,uses:s.pact.uses,chain:s.pact.best,saved:s.pact.saved}:{}),
     wave:s.wave,night:match.night,mate:mate?.name,hits:me?.hits,harvest:me?.harvest,
     mvp:bestGuard(players,match.attacker)===match.self,
     combos:attack?undefined:s.combos,rescues:attack?undefined:s.rescues}

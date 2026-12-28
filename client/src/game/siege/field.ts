@@ -10,9 +10,9 @@ import { paintTerrain } from './terrain'
 import { weather } from './weather'
 import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
-import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
+import { beaconMark, impactSpark, brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
 import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
-import { crest, ledger, lords } from './pact'
+import { counterPhase, crest, ledger, lords } from './pact'
 import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
 import { battleTier, presets, renderSize } from '../quality'
@@ -164,7 +164,7 @@ export class SiegeField {
     let budget=this.effectBudget()
     for (const fx of state.effects) {
       const actor=this.actors.get(fx.id)
-      if (actor && (fx.kind==='attack' || fx.kind==='skill' || fx.kind==='heal' || fx.kind==='harvest')) {
+      if (actor && (fx.kind==='attack' || fx.kind==='art' || fx.kind==='skill' || fx.kind==='heal' || fx.kind==='harvest')) {
         actor.strike=now
         const dx=fx.tx-fx.x, dy=fx.ty-fx.y
         const d=Math.hypot(dx,dy)
@@ -901,7 +901,31 @@ export class SiegeField {
         Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
     c.globalAlpha=Math.min(1,(1-age)*2)
-    if (e.kind==='dash' || e.kind==='art' || e.kind==='duet') {
+    if (e.kind==='beacon' || e.kind==='beaconLink' || e.kind==='riposte') {
+      const counter=e.kind==='riposte', link=e.kind==='beaconLink'
+      const hue=counter?'#ffd26c':link?'#ffebaf':'#74ffe8'
+      const at=link?core:{x:tx,y:ty}
+      const radius=e.radius*(.5+.55*t)
+      const quiet=this.quiet()
+      if (counter || link) {
+        c.beginPath()
+        c.moveTo(e.x,e.y-20)
+        c.quadraticCurveTo((e.x+tx)/2,(e.y+ty)/2-(link?120:55),tx,ty-20)
+        c.strokeStyle=hue+'92'
+        c.lineWidth=quiet?4:14*(1-t)
+        c.stroke()
+        c.strokeStyle='#fffce6'
+        c.lineWidth=3
+        c.stroke()
+      }
+      this.ellipse(at.x,at.y,radius,hue+'1e',hue,4)
+      if (!quiet) {
+        seal(c,at,radius,hue,t*1.8,3)
+        impactSpark(c,at.x,at.y,Math.atan2(ty-e.y,tx-e.x),t,hue,counter || link)
+      }
+      const title=counter?'破势 −'+e.amount:link?(e.amount?'双守同燃 +12':'破势就绪'):'烽火 +8'
+      this.label(title,at.x,at.y-(link?144:68)-t*28,hue,counter?29:23)
+    } else if (e.kind==='dash' || e.kind==='art' || e.kind==='duet') {
       const joined=e.kind==='duet'
       const hue=joined?'#ffda83':e.kind==='dash'?'#79ffe9':'#d6abff'
       c.strokeStyle=hue
@@ -915,7 +939,9 @@ export class SiegeField {
         const mid={x:(e.x+tx)/2,y:(e.y+ty)/2}
         this.ellipse(mid.x,mid.y,e.radius,hue+'14',hue,4)
         if (!this.quiet()) seal(c,mid,e.radius*(.65+t*.35),hue,t,3)
+        if (!this.quiet()) impactSpark(c,mid.x,mid.y,Math.atan2(ty-e.y,tx-e.x),t,'#ffda82',true)
       } else if (e.kind==='art') {
+        if (!this.quiet() && e.amount) impactSpark(c,tx,ty,Math.atan2(ty-e.y,tx-e.x),t,'#ebbaff',false)
         this.ellipse(tx,ty,20+t*18,'',hue,3)
         if(e.amount) this.label('−'+e.amount,tx,ty-48-t*44,'#f7dbff',20)
       }
@@ -1101,6 +1127,8 @@ export class SiegeField {
     }
     for(const p of this.init.gates??[]) dot(p,75,'#1d253a',this.init.map===1?'#8effff':'#ffb841')
     if(this.init.map===1) for(const p of this.init.exits??[]) dot(p,32,'#68ffe8')
+    const pads=s.pact?.beacons?.pads
+    if (pads) for (const pad of pads) dot(pad,54,pad.by?'#77ffdf':'#ff913e','#fff4bf')
     if (s.pact?.danger) dot(s.pact.danger,130,'#ff744553',s.pact.danger.type==='eclipse'?'#ffdb77':'#ff856f')
     if(s.objective) {
       const p=this.init.points[s.objective.index]!
@@ -1256,7 +1284,24 @@ export class SiegeField {
     }
     const pact=s.pact
     if (pact) {
+      const b=pact.beacons
+      if (b?.pads && b.radius) {
+        for (const [i,pad] of b.pads.entries()) {
+          const hue=pad.by?'#89ffe4':'#ffce75'
+          const phase=this.quiet()?0:now/230
+          beaconMark(c,pad,b.radius,pad.progress,!!pad.by,phase,i===1)
+          const title=(i?'东烽':'西烽')+(pad.by?' · 已截':pad.progress?' · 点燃中':' · 敌×'+b.size)
+          this.stamp(title,pad.x,pad.y+b.radius+24,hue,20)
+        }
+      }
       const d=pact.danger
+      if (d && counterPhase(pact,!!hero?.hp && !hero.dashMs)==='now') {
+        const caster=s.units.find(u=>u.hp && u.boss && u.lord===d.type)
+        if (caster && b?.windowMs) {
+          this.arc(caster,80,-Math.PI/2,pi2*d.ms/b.windowMs,'#ffdf7c',7)
+          this.stamp('闪避破势',caster.x,caster.y-112,'#ffef99',23)
+        }
+      }
       if (d && d.type!=='rift' && d.type!=='drake') {
         const hue=d.type==='eclipse'?'#ffdc75':'#ff575a'
         this.ellipse(d.x,d.y,130,hue+'44',hue,4)

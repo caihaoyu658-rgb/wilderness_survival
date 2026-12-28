@@ -19,7 +19,12 @@ if (ferryTest) {
   config.siege.economy.income = 40
 }
 const guard = process.argv.includes('--guard')
-const clocks = process.argv.includes('--v6')
+const beacons = process.argv.includes('--v7')
+const clocks = beacons || process.argv.includes('--v6')
+if (beacons) {
+  config.siege.core.durationMs=52000
+  for (const kind of ['imp','wolf','moth','brute','ram']) config.siege[kind].power=1
+}
 const pact = process.argv.includes('--pact')
 if (pact) {
   config.siege.core.durationMs = 93000
@@ -295,7 +300,7 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   async function enter(p, modern=true, resume=false) {
     const game = await connect(p.name)
     game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact || guard) && modern, siegeV4:(pact || guard) && modern, siegeV5:guard && (tag!=='old' || p!==host),
-      siegeV6:guard && clocks && (tag==='new' || p!==host), resume })
+      siegeV6:guard && clocks && (tag==='new' || tag==='v6' || p!==host), siegeV7:guard && beacons && (tag==='new' || p!==host), resume })
     const init = await game.take('siegeInit')
     assert.equal(init.siegeV2,modern)
     assert.equal(init.variant,map)
@@ -315,8 +320,14 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
   const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
   const [g,h,k] = clients
   if (guard) {
-    const v6=clocks && tag==='new'
+    const v6=clocks && (tag==='new' || tag==='v6')
+    const v7=beacons && tag==='new'
+    assert.equal(!!active[0].pact?.beacons,v7)
     assert.equal(active[0].cooldownAge,v6?0:undefined)
+    if (tag==='v6') {
+      assert.equal(active[0].guard.form,'haste')
+      return h.send('siegeQuit')
+    }
     if (tag==='v5') {
       assert.equal(active[0].guard.form,'haste')
       const delta=await g.take('siege',s=>s.base===active[0].frame && s.frame!==s.base)
@@ -341,7 +352,7 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
     h.close()
     await g.take('siege',s=>s.substitute===h.name)
     const old=await connect(h.name)
-    old.send('join',{mode:'siege',party:id,token:team[1].token,role:'tank',siegeV2:true,siegeV3:true,siegeV4:true,resume:true})
+    old.send('join',{mode:'siege',party:id,token:team[1].token,role:'tank',siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:v7,siegeV6:v7,resume:true})
     await old.take('joinFailed')
     old.close()
     await delay(650)
@@ -364,6 +375,33 @@ async function upgradedRoom(map, humans, legacy = false, tag = '') {
       assert.equal(current.artMs,mate.artMs-delta.cooldownAge)
       assert.equal(current.dashMs,mate.dashMs-delta.cooldownAge)
       console.log('V6 重连基准和跨帧冷却还原通过')
+    }
+    if (v7) {
+      const first=await back.take('siege',s=>s.pact?.beacons?.wave===3,39000)
+      const info=first.pact.beacons
+      assert.equal(info.size,4)
+      assert.equal(info.pads.length,2)
+      assert.ok(info.ms>6000 && info.ms<=7000)
+      const ids=[g,back].map(p=>restored.units.find(u=>u.name===p.name).id)
+      let latest=first
+      while (!latest.pact.beacons.armed) {
+        assert.equal(latest.pact.beacons.wave,3)
+        for (const [i,p] of [g,back].entries()) {
+          const raw=latest.units.find(u=>(u.id??u[0])===ids[i])
+          const pad=info.pads[i]
+          const dx=pad.x-(raw.x??raw[1]), dy=pad.y-(raw.y??raw[2])
+          const d=Math.max(60,Math.hypot(dx,dy))
+          p.send('siegeMove',{dx:dx/d,dy:dy/d})
+        }
+        latest=await back.take('siege',s=>s.frame>latest.frame)
+      }
+      assert.equal(latest.pact.beacons.pairs,1)
+      assert.deepEqual(latest.pact.beacons.pads.map(p=>p.by),[g.name,back.name])
+      const wave=await back.take('siege',s=>s.wave===3,8000)
+      assert.equal(wave.pact.beacons.blocked,2)
+      assert.equal(wave.pact.beacons.pads,undefined)
+      assert.equal(wave.pact.beacons.armed,true)
+      console.log('V7 双守分路、截潮、破势保留和旧版续接拦截通过')
     }
     console.log('双守共鸣、闪避、进化、版本回退与保留冷却重连通过')
     return g.send('siegeQuit')
@@ -619,6 +657,7 @@ try {
   if (guard) {
     await Promise.all([upgradedRoom(5,2,false,'new'),upgradedRoom(5,2,false,'old')])
     if (clocks) await upgradedRoom(5,2,false,'v5')
+    if (beacons) await upgradedRoom(5,2,false,'v6')
   }
   else if (pact) {
     const [a,b]=await Promise.all([upgradedRoom(5,2,false,'a'),upgradedRoom(5,2,false,'b'),upgradedRoom(5,2,true,'c')])
