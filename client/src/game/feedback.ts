@@ -6,7 +6,7 @@ export const feedback = reactive({
   quality: 'hd' as Quality,
   frameCap: 60,
   sound: false,
-  music: false,
+  music: 'forest' as 'off' | 'forest' | 'adaptive',
   volume: 35,
   reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   fps: false,
@@ -19,7 +19,8 @@ try {
   }
   if (frameCaps.includes(prefs.frameCap)) feedback.frameCap = prefs.frameCap
   if (typeof prefs.sound === 'boolean') feedback.sound = prefs.sound
-  if (typeof prefs.music === 'boolean') feedback.music = prefs.music
+  if (['off', 'forest', 'adaptive'].includes(prefs.music)) feedback.music = prefs.music
+  else if (typeof prefs.music === 'boolean') feedback.music = prefs.music ? 'adaptive' : 'off'
   if (Number.isFinite(prefs.volume)) feedback.volume = Math.min(100, Math.max(0, prefs.volume))
   if (typeof prefs.reduced === 'boolean') feedback.reduced = prefs.reduced
   if (typeof prefs.fps === 'boolean') feedback.fps = prefs.fps
@@ -41,7 +42,7 @@ export function resetFrames() {
   start = frames = frameRate.value = 0
 }
 export function sampleFrame(now: number, pressure:number|null=0) {
-  if (pressure!==null && feedback.music && feedback.sound && feedback.volume) score(pressure)
+  if (pressure!==null && feedback.music === 'adaptive' && feedback.volume) score(pressure)
   if (!feedback.fps) return
   if (!start || now < start || now - start > 2500) {
     resetFrames()
@@ -99,9 +100,9 @@ const melody = [
 ]
 let bus: GainNode | undefined
 let beat = 0, nextBeat = 0
-watch(() => [feedback.music, feedback.sound, feedback.volume], () => {
+watch(() => [feedback.music, feedback.volume], () => {
   if (!bus || !context) return
-  const volume = feedback.music && feedback.sound ? feedback.volume / 100 : 0
+  const volume = feedback.music === 'adaptive' ? feedback.volume / 100 : 0
   bus.gain.setTargetAtTime(volume, context.currentTime, .025)
 })
 
@@ -137,7 +138,7 @@ function score(pressure:number) {
 
 // 仅在用户交互手势内调用；没有 Web Audio 时不影响游戏。
 export function unlockSound() {
-  if (!feedback.sound || document.hidden || !window.AudioContext) return
+  if ((!feedback.sound && feedback.music !== 'adaptive') || document.hidden || !window.AudioContext) return
   try {
     context ??= new AudioContext()
     if (context.state === 'suspended') void context.resume().catch(() => {})

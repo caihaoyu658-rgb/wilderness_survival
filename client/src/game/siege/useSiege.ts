@@ -1,3 +1,4 @@
+import { bindings } from '@/game/bindings'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { ClientMessage, Role, ServerMessage } from '../../../../shared/protocol'
 import type { CardKind, Point, SiegeCard, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
@@ -88,7 +89,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     if (!match || !tactics.value) return []
     // 未扩展地图的旧主机仅支持第一种法术。
     return spellsFor(attacker.value).slice(0,match.bounds?3:1).map((id,i)=>({
-      id,key:['E','R','F'][i],...spellInfo(id,match.config),
+      id,key:bindings.siege[i+1],...spellInfo(id,match.config),
     }))
   })
   const spell=computed(()=>spells.value.find(s=>s.id===aiming.value))
@@ -173,12 +174,12 @@ export function useSiege(props: {party?:string; role:Role}) {
       return
     }
     if (!commandReady(id)) {
-      // 切换失败也要撤销旧落点，避免下次点击误召唤。保留已查看单位以便接 Q。
+      // 切换失败也要撤销旧落点，避免下次点击误召唤。保留已查看单位以便接技能。
       aiming.value=''
       selected.value=undefined
       return
     }
-    // 保留已选怪物，战鼓落地后可以直接接 Q，省去在怪群里重新点选。
+    // 保留已选怪物，战鼓落地后可以直接接技能，省去在怪群里重新点选。
     selected.value=undefined
     expanded.value=false
     confirmSell.value=false
@@ -517,7 +518,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     if (!inPlay.value) return
     const hotkey=spells.value.find(s=>s.key.toLowerCase()===k)
-    if (k==='q') cast()
+    if (k===bindings.siege[0].toLowerCase()) cast()
     else if (k===' ' && state.value?.orders?.[attacker.value?'defend':'attack'].ms) {
       e.preventDefault()
       locateSpell()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bindings } from '@/game/bindings'
 import { computed, ref } from 'vue'
 import type { AccountState, GearSlot, ItemId, Role, ShopKind, SkillId } from '../../../shared/protocol'
 import { ROLES, roleInfo } from '@/game/roles'
@@ -85,7 +86,7 @@ function toggleItem(id: ItemId) {
                @equip="(slot, uid) => emit('equipGear', slot, uid)" @salvage="uid => emit('salvageGear', uid)" />
 
     <template v-else-if="tab === 'loadout'">
-      <h3 class="section">出战栏 <small>Q / E 放技能，F 用道具。点已装备的格子可卸下。</small></h3>
+      <h3 class="section">出战栏 <small>{{ bindings.battle.join(' / ') }} 放技能，F 用道具。点已装备的格子可卸下。</small></h3>
       <div class="loadout">
         <button
           v-for="(id, i) in skillSlots"
@@ -97,7 +98,7 @@ function toggleItem(id: ItemId) {
           :title="id ? '点一下卸下' : ''"
           @click="id && toggleSkill(id)"
         >
-          <kbd>{{ i === 0 ? 'Q' : 'E' }}</kbd>
+          <kbd>{{ bindings.battle[i] }}</kbd>
           <template v-if="id">
             <AppIcon :name="skillInfo(id).icon" :size="24" />
             <span>{{ skillInfo(id).name }}</span>

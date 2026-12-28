@@ -734,6 +734,10 @@ export class SiegeField {
       if (t<1) footDust(c,a.step,t)
     }
     this.ellipse(x,y+5,size*.39,'#1f142663',selected||mine?'#ffec78':color,selected?5:2,size*.16)
+    if (mine) {
+      this.ellipse(x,y+5,size*.51,'','#142035',9,size*.23)
+      this.ellipse(x,y+5,size*.51,'','#ffed79',5,size*.23)
+    }
     if (this.init.map===1 && !airborne && onTerrain(a,this.init)) {
       const ripple=feedback.reduced ? .35 : now%820/820
       this.ellipse(x,y,24+ripple*24,'','#d0ffffcc',2,8+9*ripple)

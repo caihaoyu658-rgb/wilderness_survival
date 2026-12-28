@@ -80,6 +80,10 @@ export function painter(canvas:HTMLCanvasElement) {
     }
     const hero=run.hero
     disk(hero,21,run.invulnerable>0?'#ff947866':'#80edd52b',run.invulnerable>0?'#ff9b74':'#72ffdf')
+    c.beginPath()
+    c.ellipse(hero.x,hero.y+16,24,9,0,0,Math.PI*2)
+    c.strokeStyle='#142035';c.lineWidth=5;c.stroke()
+    c.strokeStyle='#ffed79';c.lineWidth=2.5;c.stroke()
     const pose=run.firing>0?9:run.moving?2+Math.floor(run.elapsed*10)%6:0
     c.save()
     c.translate(hero.x,hero.y);c.scale(run.face,1)

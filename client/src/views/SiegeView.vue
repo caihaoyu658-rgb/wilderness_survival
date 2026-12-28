@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bindings } from '@/game/bindings'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Role } from '../../../shared/protocol'
@@ -374,7 +375,7 @@ function cancelByMouse(e:MouseEvent) {
           <button v-else-if="skill && target && current" class="cast" @click="cast" :class="{primed:skillPreview?.useful}"
             :title="skills[current]+' · '+skillHint" :disabled="!!target.skillMs || amount<(skill.skillCost||0)">
             <strong><AppIcon name="zap" :size="15"/>{{target.skillMs?Math.ceil(target.skillMs/1000)+' 秒':skills[current]}}
-              <span>{{skill.skillCost}}</span><kbd>Q</kbd>
+              <span>{{skill.skillCost}}</span><kbd>{{bindings.siege[0]}}</kbd>
             </strong>
             <small>{{skillHint}}</small>
           </button>
@@ -384,7 +385,7 @@ function cancelByMouse(e:MouseEvent) {
           <SiegeIcon class="badge" :kind="attacker?'drake':role"/>
           <div class="context">
             <div><b>{{attacker?'击碎水晶':roleInfo(role).name+' · '+(me?.hp??0)+' / '+(me?.maxHp??0)}}</b> {{guidance}}</div>
-            <small v-if="attacker">放大后拖动平移 · 点单位看详情{{touch?'，点技能施放':'，按 Q 施放技能'}}</small>
+            <small v-if="attacker">放大后拖动平移 · 点单位看详情{{touch?'，点技能施放':'，按 '+bindings.siege[0]+' 施放技能'}}</small>
             <small v-else-if="forgeWarning" class="forge-warning">{{forgeWarning}} · 看小地图金圈，留意回防</small>
             <small v-else>{{touch?'按住空地移动':'WASD 移动 · 数字键选牌'}} · 点单位看详情</small>
           </div>
@@ -485,7 +486,7 @@ function cancelByMouse(e:MouseEvent) {
             <p v-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>
             <p v-for="k in state?.tides?.picked" :key="k"><b>{{tideCards[k].name}}</b> {{tideCards[k].detail}}</p>
             <p v-if="botSummary"><b>本局阵容</b> {{botSummary}}</p>
-            <p v-if="attacker"><b>限时击碎水晶</b> 点卡牌，在保护圈外召唤。怪物遇敌会转火，攻城怪只攻建筑。点带闪电的怪物或下方头像，再点技能{{touch?'':'或按 Q'}}施放。技能按钮会按当前站位提示覆盖目标或预计治疗量。每只怪物独立冷却，收入每 {{config.economy.growthMs/1000}} 秒增长。</p>
+            <p v-if="attacker"><b>限时击碎水晶</b> 点卡牌，在保护圈外召唤。怪物遇敌会转火，攻城怪只攻建筑。点带闪电的怪物或下方头像，再点技能{{touch?'':'或按 '+bindings.siege[0]}}施放。技能按钮会按当前站位提示覆盖目标或预计治疗量。每只怪物独立冷却，收入每 {{config.economy.growthMs/1000}} 秒增长。</p>
             <template v-else>
               <p><b>守到倒计时结束</b> {{touch?'按住空地':'用 WASD 或按住空地'}}移动，靠近{{map.resource}}采集，自动攻击。点建筑牌，在水晶周围布防，最多 12 座。放塔时金色短弧标出当前可攻击的首个目标。<template v-if="tactics">{{map.id===1?'水域':'熔岩'}}上不能建造。双守共用生命源和法术冷却。</template><template v-else>双守共用生命源。</template></p>
               <p v-if="tactics"><b>强化与回收</b> 点自己或人机建造的建筑。强化一次，生命上限和伤害、治疗或产出提高 50%。再次点回收确认拆除，返还总投入的一半乘以剩余生命比例。</p>

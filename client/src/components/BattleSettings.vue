@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bindings, choices, groups } from '@/game/bindings'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { feedback, frameRate, playCue, resetFrames, stopSound, unlockSound } from '@/game/feedback'
 import { frameCaps, presets } from '@/game/quality'
@@ -9,19 +10,46 @@ const button = ref<HTMLButtonElement>()
 const open = ref(false)
 const audioSupported = !!window.AudioContext
 
+let track: HTMLAudioElement | undefined
+let starting = false
+function syncMusic() {
+  if (feedback.music !== 'forest' || !feedback.volume || document.hidden) {
+    track?.pause()
+    return
+  }
+  if (!track) {
+    track = new Audio('/forest.mp3')
+    track.loop = true
+  }
+  track.volume = feedback.volume / 100
+  if (track.paused && !starting) {
+    starting = true
+    // 浏览器禁止自动播放时，在下一次点击或按键时重试。
+    track.play().catch(() => {}).finally(() => { starting = false })
+  }
+}
+watch(() => [feedback.music, feedback.volume], () => {
+  syncMusic()
+  if (feedback.music === 'adaptive') unlockSound()
+})
+
 function toggleSound() {
   feedback.sound = !feedback.sound
-  if (!feedback.sound) return stopSound()
+  if (!feedback.sound) {
+    if (feedback.music !== 'adaptive') stopSound()
+    return
+  }
   if (!feedback.volume) feedback.volume = 35
   unlockSound()
   playCue('pickup')
 }
 function onPointer(e: PointerEvent) {
   unlockSound()
+  syncMusic()
   if (!root.value?.contains(e.target as Node)) open.value = false
 }
 function onKey(e: KeyboardEvent) {
-  if (!e.repeat) unlockSound()
+  if (!e.repeat) { unlockSound(); syncMusic() }
   if (open.value && e.key === 'Escape') {
     e.stopPropagation()
     open.value = false
@@ -29,6 +57,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 function onVisibility() {
+  syncMusic()
   resetFrames()
   if (document.hidden) {
     open.value = false
@@ -38,11 +67,13 @@ function onVisibility() {
 
 watch(() => [feedback.fps, feedback.frameCap, feedback.quality], resetFrames)
 onMounted(() => {
+  syncMusic()
   document.addEventListener('pointerdown', onPointer, true)
   window.addEventListener('keydown', onKey, true)
   document.addEventListener('visibilitychange', onVisibility)
 })
 onBeforeUnmount(() => {
+  track?.pause()
   document.removeEventListener('pointerdown', onPointer, true)
   window.removeEventListener('keydown', onKey, true)
   document.removeEventListener('visibilitychange', onVisibility)
@@ -74,13 +105,32 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <small v-if="inGame">立即生效，卡顿时可切到流畅档</small>
+      <label>背景音乐
+        <select v-model="feedback.music">
+          <option value="off">关闭</option>
+          <option value="forest">林间晨光</option>
+          <option v-if="audioSupported" value="adaptive">动态战场</option>
+        </select>
+      </label>
       <label>战斗音效<input type="checkbox" :checked="feedback.sound" :disabled="!audioSupported" @change="toggleSound"/></label>
       <small v-if="!audioSupported">浏览器不支持音效</small>
-      <label v-else-if="feedback.sound" class="volume">
+      <label v-if="feedback.sound || feedback.music !== 'off'" class="volume">
         <input v-model.number="feedback.volume" type="range" min="0" max="100" step="5" aria-label="音量"
           @change="playCue('pickup')" />{{ feedback.volume }}%
       </label>
-      <label v-if="audioSupported && feedback.sound">战场配乐<input v-model="feedback.music" type="checkbox" /></label>
+      <details>
+        <summary>技能键位</summary>
+        <div v-for="group in groups" :key="group.id">
+          <b>{{ group.title }}</b>
+          <button type="button" @click="bindings[group.id] = [...group.defaults]">恢复默认</button>
+          <label v-for="(label, i) in group.labels" :key="label">{{ label }}
+            <select v-model="bindings[group.id][i]">
+              <option v-for="key in choices(group)" :key="key"
+                :disabled="key !== bindings[group.id][i] && bindings[group.id].includes(key)">{{ key }}</option>
+            </select>
+          </label>
+        </div>
+      </details>
       <label>精简特效<input v-model="feedback.reduced" type="checkbox" /></label>
       <small>{{ feedback.quality === 'smooth' ? '流畅档已自动精简，保留攻击预警' : '减少粒子，关闭震屏，保留攻击预警' }}</small>
       <label>显示战斗帧率<input v-model="feedback.fps" type="checkbox" /></label>
@@ -104,6 +154,11 @@ onBeforeUnmount(() => {
   padding: 14px 16px; background: var(--surface-strong); text-align: left; color: var(--text); touch-action:pan-y;
   font: 14px/1.5 var(--font); box-shadow: var(--shadow); max-height: calc(100dvh - 90px); overflow: auto;
 }
+details { margin-top: 10px; padding: 8px 0; border-block: 1px solid var(--border-strong) }
+summary { cursor: pointer; color: var(--accent) }
+details div { margin-top: 12px; font-size: 13px }
+details button { float: right; background: none; color: var(--accent); border: none; cursor: pointer }
+details label { padding-top: 5px }
 .settings-card strong { color: var(--accent); letter-spacing: 2px }
 .presets { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-top:10px }
 .presets button,select {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bindings } from '@/game/bindings'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type Phaser from 'phaser'
@@ -443,6 +444,10 @@ const HINT_KEYS: Record<string, string> = {
 function onKeyDown(e: KeyboardEvent) {
   const key = HINT_KEYS[e.code]
   if (key) pressed.add(key)
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.defaultPrevented) return
+  if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return
+  const slot = bindings.battle.indexOf(e.key.toUpperCase())
+  if (slot >= 0) virtualInput.skillTaps[slot]++
 }
 function onKeyUp(e: KeyboardEvent) {
   const key = HINT_KEYS[e.code]

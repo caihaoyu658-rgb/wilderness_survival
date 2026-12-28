@@ -131,7 +131,6 @@ export interface ActionSlot {
   kind: 'skill' | 'item'
   id: SkillId | ItemId
   /** 快捷键 */
-  key: 'Q' | 'E' | 'F'
   cooldown: number
   /** 下次可以用的时刻（本地 Date.now() 时钟） */
   readyAt: number
@@ -258,6 +257,7 @@ interface HpBar {
 interface PlayerView {
   image: Phaser.GameObjects.Image
   ring: Phaser.GameObjects.Ellipse
+  marker?: Phaser.GameObjects.Graphics
   shadow: Phaser.GameObjects.Ellipse
   label: Phaser.GameObjects.Text
   role: Role
@@ -390,7 +390,6 @@ export class MainScene extends Phaser.Scene {
   private dashVel = new Phaser.Math.Vector2()
   /** 出战栏：技能在前，道具在最后 */
   private actions: ActionSlot[] = []
-  private skillKeys: Phaser.Input.Keyboard.Key[] = []
   private itemKey!: Phaser.Input.Keyboard.Key
   private handledSkillTaps: number[] = [0, 0]
   private handledItemTaps = 0
@@ -501,16 +500,14 @@ export class MainScene extends Phaser.Scene {
     this.keys = keyboard.addKeys('W,A,S,D') as WASDKeys
     const { ONE, NUMPAD_ONE } = Phaser.Input.Keyboard.KeyCodes
     this.attackKeys = [keyboard.addKey(ONE), keyboard.addKey(NUMPAD_ONE)]
-    const { Q, E, F } = Phaser.Input.Keyboard.KeyCodes
-    this.skillKeys = [keyboard.addKey(Q), keyboard.addKey(E)]
-    this.itemKey = keyboard.addKey(F)
+    this.itemKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F)
     this.aimPreview = this.add.graphics().setDepth(8.8)
     this.trails = this.add.graphics().setDepth(11.5)
     this.monsterHalos = this.add.graphics().setDepth(6.45)
     this.edgeMarks = this.add.graphics().setDepth(30)
     if (!this.touch) {
       // 电脑：鼠标瞄准，左键攻击；画面里显示准星光标，右键不弹菜单
-      this.input.setDefaultCursor('crosshair')
+      this.input.setDefaultCursor('url(/reticle.svg) 16 16, crosshair')
       this.input.mouse?.disableContextMenu()
       const press = (p: Phaser.Input.Pointer) => {
         if (p.button !== 0 || !this.alive || (this.mode === 'arena' && !this.arenaLive)) return
@@ -571,7 +568,6 @@ export class MainScene extends Phaser.Scene {
       this.player.setVelocity(0)
       this.handledSkillTaps = [...this.virtualInput.skillTaps]
       this.discardAttacks()
-      this.skillKeys.forEach(key => Phaser.Input.Keyboard.JustDown(key))
       Phaser.Input.Keyboard.JustDown(this.itemKey)
       this.updateAim()
       return
@@ -580,11 +576,10 @@ export class MainScene extends Phaser.Scene {
       this.updateMovement(time)
       this.updateAim()
       this.readAttack(time)
-      // 技能：按 Q / E，或点技能按钮
-      this.skillKeys.forEach((key, slot) => {
-        const tapped = this.virtualInput.skillTaps[slot] !== this.handledSkillTaps[slot]
-        this.handledSkillTaps[slot] = this.virtualInput.skillTaps[slot]
-        if (Phaser.Input.Keyboard.JustDown(key) || tapped) this.useSkill(slot, time)
+      this.virtualInput.skillTaps.forEach((count, slot) => {
+        const tapped = count !== this.handledSkillTaps[slot]
+        this.handledSkillTaps[slot] = count
+        if (tapped) this.useSkill(slot, time)
       })
       this.syncPosition(time)
     } else {
@@ -2524,6 +2519,30 @@ export class MainScene extends Phaser.Scene {
     if (region) createRegionAtlas(this, region, atlas, tileSize, TILE_VARIANTS)
     const tileset = map.addTilesetImage('tiles', atlas, tileSize, tileSize, 0, 0)!
     const layer = map.createLayer(0, tileset, 0, 0)!
+    // 仅描绘阻挡区与通路的交界，连续的树林和水面不画内部网格。
+    const edges = this.add.graphics().setDepth(.45)
+    this.map.forEach((row, y) => row.forEach((tile, x) => {
+      if (!BLOCKING_TILES.includes(tile)) return
+      const color = tile === Tile.Water ? 0x98f5ff : 0xffd182
+      const u = x * tileSize, v = y * tileSize
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const next = this.map[y+dy]?.[x+dx]
+        if (next === undefined || BLOCKING_TILES.includes(next)) continue
+        const a = u + Math.max(dx, 0)*tileSize, b = v + Math.max(dy, 0)*tileSize
+        const endX = a + (dy ? tileSize : 0), endY = b + (dx ? tileSize : 0)
+        edges.lineStyle(4, 0x152336, .8).lineBetween(a,b,endX,endY)
+        edges.lineStyle(2, color, .94).lineBetween(a,b,endX,endY)
+      }
+    }))
+    // 在常规尺寸地图上缓存静态轮廓，避免每帧重绘大量短线。
+    const edgeWidth = width * tileSize, edgeHeight = height * tileSize
+    if (edgeWidth * edgeHeight <= 2_100_000 && Math.max(edgeWidth, edgeHeight) <= 2048) {
+      const key = 'blocking-edges'
+      edges.generateTexture(key, edgeWidth, edgeHeight)
+      this.add.image(0, 0, key).setOrigin(0).setDepth(.45)
+      edges.destroy()
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(key))
+    }
     layer.setCollision(
       BLOCKING_TILES.flatMap((t) => Array.from({ length: TILE_VARIANTS }, (_, v) => tileFrame(t, v))),
     )
@@ -2678,7 +2697,11 @@ export class MainScene extends Phaser.Scene {
       .setScale(this.textScale)
     const hpBar = this.createHpBar(HP_BAR_WIDTH, depth + 0.4)
     this.setHpBar(hpBar, p.hp, p.maxHp)
-    const view = { image, ring, shadow, label, hpBar, role: p.role, stride: 0, attackAt: -Infinity }
+    const marker = isSelf ? this.add.graphics().setDepth(depth - .4)
+      .lineStyle(6, 0x142035, .9).strokeEllipse(0, 0, 54, 23)
+      .lineStyle(3, 0xffed79).strokeEllipse(0, 0, 54, 23)
+      .fillStyle(0xfff7cc).fillTriangle(-5, 18, 5, 18, 0, 11) : undefined
+    const view = { image, ring, marker, shadow, label, hpBar, role: p.role, stride: 0, attackAt: -Infinity }
     this.placeView(view, p.x, p.y)
     return view
   }
@@ -2703,6 +2726,7 @@ export class MainScene extends Phaser.Scene {
     image.setPosition(x, y)
     const frame = 'pose' + pose
     if (image.frame.name !== frame) image.setFrame(frame)
+    view.marker?.setPosition(x, y + 17)
     ring.setPosition(x, y + 17)
     shadow.setPosition(x + 1, y + 18)
     const barY = y - barOffset(view.role)
@@ -2738,6 +2762,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   private setViewVisible(view: PlayerView, visible: boolean) {
+    view.marker?.setVisible(visible)
     for (const obj of [view.image, view.ring, view.shadow, view.label, view.hpBar.bg, view.hpBar.fill]) {
       obj.setVisible(visible)
     }
@@ -2762,18 +2787,17 @@ export class MainScene extends Phaser.Scene {
   }
 }
 
-/** 由 welcome 里的出战栏生成技能栏：技能按 Q、E，道具按 F */
+/** 由 welcome 里的出战栏生成技能栏：道具按 F */
 function actionsFrom(loadout: LoadoutState | undefined): ActionSlot[] {
-  const slots: ActionSlot[] = (loadout?.skills ?? []).map((s, i) => ({
+  const slots: ActionSlot[] = (loadout?.skills ?? []).map((s) => ({
     kind: 'skill',
     id: s.id,
-    key: i === 0 ? 'Q' : 'E',
     cooldown: s.cooldown,
     readyAt: s.remainingMs ? Date.now() + s.remainingMs : 0,
   }))
   if (loadout?.item) {
     const { id, count, remainingMs } = loadout.item
-    slots.push({ kind: 'item', id, key: 'F', cooldown: ITEM_COOLDOWN, readyAt: remainingMs ? Date.now() + remainingMs : 0, count })
+    slots.push({ kind: 'item', id, cooldown: ITEM_COOLDOWN, readyAt: remainingMs ? Date.now() + remainingMs : 0, count })
   }
   return slots
 }

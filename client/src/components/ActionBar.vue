@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { bindings } from '@/game/bindings'
 /**
- * 战斗中的技能栏：出战栏的技能（Q / E）和道具（F）。冷却中的格子盖一层由上往下退去的遮罩并显示剩余秒数，
+ * 战斗中的技能栏：出战栏的技能和道具（F）。冷却中的格子盖一层由上往下退去的遮罩并显示剩余秒数，
  * 道具显示剩余数量。点格子和按快捷键一样（触屏上就靠点）。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -42,13 +43,13 @@ function secondsLeft(slot: ActionSlot): string {
       class="action"
       :class="{ empty: slot.kind === 'item' && !slot.count, cooling: cooling(slot) > 0 }"
       :style="{ '--c': info(slot).css }"
-      :title="`${info(slot).name}（${slot.key}）：${info(slot).desc}`"
+      :title="`${info(slot).name}（${slot.kind === 'item' ? 'F' : bindings.battle[i]}）：${info(slot).desc}`"
       @pointerdown.prevent="emit('press', i)"
     >
       <AppIcon :name="info(slot).icon" :size="touch ? 22 : 24" />
       <span class="mask" :style="{ height: `${cooling(slot) * 100}%` }"></span>
       <span v-if="secondsLeft(slot)" class="left">{{ secondsLeft(slot) }}</span>
-      <kbd v-if="!touch">{{ slot.key }}</kbd>
+      <kbd v-if="!touch">{{ slot.kind === 'item' ? 'F' : bindings.battle[i] }}</kbd>
       <span v-if="slot.kind === 'item'" class="count">{{ slot.count ?? 0 }}</span>
     </button>
   </div>

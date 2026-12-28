@@ -45,6 +45,16 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
       ctx.drawImage(art[r.file]!,r.x,r.y,r.w,r.h,-a*.59,-h1*.67,a*1.18,h1*1.34)
       ctx.restore()
     }
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(x,y,w,h,5)
+    ctx.strokeStyle='#21162c'
+    ctx.lineWidth=7
+    ctx.stroke()
+    ctx.strokeStyle='#ffce80'
+    ctx.lineWidth=3
+    ctx.stroke()
+    ctx.restore()
   }
   // 地貌色调和微光只烘焙一次，不在每帧重画，也不影响单位和技能颜色。
   if (init.variant && init.variant>=3) {

@@ -158,9 +158,9 @@ kbd { font:600 12px var(--mono); opacity:.8 }
   width:min(100cqw,160cqh); aspect-ratio:1.6; position:relative; overflow:hidden; border-radius:14px;
   box-shadow:0 0 0 2px #ffd985be,0 0 0 5px #271f23,0 9px 20px #0208189c;
 }
-canvas { display:block; width:100%; height:100%; touch-action:none; cursor:pointer }
+canvas { display:block; width:100%; height:100%; touch-action:none; cursor:url(/reticle.svg) 16 16, crosshair }
 .draggable canvas { cursor:grab }
-.placing canvas { cursor:crosshair }
+.placing canvas { cursor:url(/reticle.svg) 16 16, crosshair }
 .panning canvas { cursor:grabbing }
 .team-calls,.field-status { position:absolute; top:7px; display:flex; gap:4px; font-size:12px }
 .team-calls { right:8px }
@@ -286,7 +286,7 @@ aside {
 }
 .camera canvas {
   align-self:center; width:100%; height:auto; aspect-ratio:1.6; border-radius:8px;
-  box-shadow:0 0 0 1px #c3a674; cursor:crosshair; background:#071227;
+  box-shadow:0 0 0 1px #c3a674; cursor:url(/reticle.svg) 16 16, crosshair; background:#071227;
 }
 .camera small {
   position:absolute; bottom:37px; left:0; background:#091327ce; border-radius:0 5px 0 7px;
