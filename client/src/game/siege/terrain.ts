@@ -46,16 +46,6 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
       ctx.drawImage(art[r.file]!,r.x,r.y,r.w,r.h,-a*.59,-h1*.67,a*1.18,h1*1.34)
       ctx.restore()
     }
-    ctx.save()
-    ctx.beginPath()
-    ctx.roundRect(x,y,w,h,5)
-    ctx.strokeStyle='#21162c'
-    ctx.lineWidth=7
-    ctx.stroke()
-    ctx.strokeStyle='#ffce80'
-    ctx.lineWidth=3
-    ctx.stroke()
-    ctx.restore()
   }
   // 地貌色调和微光只烘焙一次，不在每帧重画，也不影响单位和技能颜色。
   if (init.variant && init.variant>=3) {
@@ -66,7 +56,7 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
     grade.addColorStop(.55,night?'#22537a':ice?'#578be3':'#df733d')
     grade.addColorStop(1,night?'#642e82':ice?'#cbfaff':'#ffda70')
     ctx.globalCompositeOperation='color'
-    ctx.globalAlpha=night?.74:.61
+    ctx.globalAlpha=night ? .74 : .61
     ctx.fillStyle=grade
     ctx.fillRect(b.x,b.y,b.w,b.h)
     ctx.globalCompositeOperation='source-over'
@@ -83,4 +73,17 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
     ctx.restore()
     paintOutposts(ctx,init)
   }
+  // 障碍轮廓最后绘制，避免夜色与塔楼装饰覆盖协作版的范围提示。
+  ctx.save()
+  for(const {x,y,w,h} of init.obstacles) {
+    ctx.beginPath()
+    ctx.roundRect(x,y,w,h,5)
+    ctx.strokeStyle='#21162c'
+    ctx.lineWidth=7
+    ctx.stroke()
+    ctx.strokeStyle='#ffce80'
+    ctx.lineWidth=3
+    ctx.stroke()
+  }
+  ctx.restore()
 }

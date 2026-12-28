@@ -122,6 +122,11 @@ const botSummary=computed(()=>{
   return [attack?'进攻方 1 名人机':'',defenders?'守护方 '+defenders+' 名人机':''].filter(Boolean).join(' · ')
 })
 const endless=computed(()=>init.value?.survival && init.value.night===3)
+const richNodes=computed(()=>{
+  const s=state.value, base=config.value?.economy.harvest
+  return !!(s && base && (init.value?.grove??s.trees).some((t,i)=>
+    (init.value?.grove || i!==s.cache) && (t.yield??0)>base))
+})
 const waveText=computed(()=>{
   const s=state.value
   if (!s || s.wave===undefined) return ''
@@ -218,7 +223,7 @@ function cancelByMouse(e:MouseEvent) {
             <small v-if="spend" :class="{short:spend.short}">{{spend.short?'还差 '+spend.short+' 生命源':'使用后剩余 '+(amount-(placementCost??spell?.cost??0))+' 生命源'}}</small>
             <small v-else-if="attacker">+{{state.income}} / {{config.economy.incomeMs/1000}} 秒 · {{Math.ceil(state.incomeMs/1000)}} 秒后获得</small>
             <small v-else-if="state.tides?.aid">补给 +{{state.tides.aid}} / {{config.economy.incomeMs/1000}} 秒 · 采集 +{{config.economy.harvest}}</small>
-            <small v-else>{{map.yieldLabel}} +{{config.economy.harvest}} · {{config.economy.harvestMs/1000}} 秒采集<template v-if="state.trees.some((t,i)=>i!==state?.cache && (t.yield??0)>(config?.economy.harvest??0))"> · 远端双倍</template></small>
+            <small v-else>{{map.yieldLabel}} +{{config.economy.harvest}} · {{config.economy.harvestMs/1000}} 秒采集<template v-if="richNodes"> · 远端双倍</template></small>
           </div>
         </div>
         <div class="tools">

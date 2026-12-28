@@ -68,7 +68,7 @@ export function paintOutposts(c:Brush, init:SiegeInit) {
 // 帧内只做定长路径绘制，无粒子数组、随机数或渐变分配。
 export function weather(c:Brush, view:View, theme:number, now:number) {
   const night=theme===5, sand=theme===4
-  const wind=sand?1.6:theme===3?.32:.1
+  const wind=sand ? 1.6 : theme===3 ? .32 : .1
   c.save()
   c.translate(view.left,view.top)
   c.scale(view.width/1600,view.height/1000)
@@ -85,7 +85,7 @@ export function weather(c:Brush, view:View, theme:number, now:number) {
     }
     c.lineCap='round'
     c.lineWidth=layer*1.7
-    c.globalAlpha=(night?.52+.22*Math.cos(t/17):.2+layer*.1)
+    c.globalAlpha=night ? .52+.22*Math.cos(t/17) : .2+layer*.1
     c.strokeStyle=night?'#fff293':theme===2?'#ffb85f':sand?'#ffeba1':theme===3?'#ebffff':'#ffc3d1'
     c.stroke()
   }
