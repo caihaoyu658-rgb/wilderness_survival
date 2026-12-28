@@ -79,7 +79,7 @@ const lesson = ref(false)
 const tidesEnabled = ref(soloTides)
 watch(tidesEnabled, setSoloTides)
 const siegeSize = ref<2 | 3>(2)
-const siegeMap = ref<1 | 2>(1)
+const siegeMap = ref<1 | 2 | 3 | 4 | 5>(1)
 const createAsAttacker = ref(false)
 const supportsBots = computed(() => siegeMode.value && lobby.value?.supportsSiegeBots && !needsSiegeUpdate.value)
 // 第一个空位始终在房主对面。三人局才有第二位守护者，切回双人局时不计入。
@@ -106,7 +106,7 @@ watch(() => myRoom.value?.siege, (siege, _, onCleanup) => {
 })
 const attacking = computed(() => siegeMode.value &&
   (myRoom.value ? myRoom.value.attacker === playerName : createAsAttacker.value))
-const battlefield = computed(() => (myRoom.value?.startLevel ?? siegeMap.value) === 2 ? 2 : 1)
+const battlefield = computed(() => Math.max(1,Math.min(5,myRoom.value?.startLevel ?? siegeMap.value)) as 1|2|3|4|5)
 /** 创建房间时填的房间名，空着就叫「某某的房间」 */
 const roomName = ref('')
 const roomError = ref('')
@@ -430,7 +430,7 @@ function chooseLevel(level: number) {
   if (isHost.value) lobbyConn?.send({ type: 'setRoomLevel', level })
 }
 
-function chooseMap(map: 1 | 2) {
+function chooseMap(map: 1 | 2 | 3 | 4 | 5) {
   if (myRoom.value) chooseLevel(map)
   else siegeMap.value = map
 }
@@ -499,7 +499,7 @@ watch([lobby, account], ([info, a]) => {
     return
   }
   cancelReplay()
-  if (team.kind === 'siege' && (!info.supportsSiege || (team.bots && !info.supportsSiegeBots))) {
+  if (team.kind === 'siege' && (!info.supportsSiege || (team.bots && !info.supportsSiegeBots) || (team.map>2 && !info.supportsSiegeV2))) {
     roomError.value = '当前服务器无法复用上一局阵容，请手动建房。'
     return
   }
@@ -965,7 +965,7 @@ onBeforeUnmount(() => {
             </label>
           </div>
           <SiegeBriefing
-            v-if="siegeMode" :map="battlefield" :attacking="attacking"
+            v-if="siegeMode" :expanded-maps="!!lobby?.supportsSiegeV2" :map="battlefield" :attacking="attacking"
             :locked="!!myRoom && !isHost" @choose="chooseMap"
           />
           <template v-if="!attacking">
@@ -2335,7 +2335,7 @@ onBeforeUnmount(() => {
 .preview-info strong { font-size:22px; color:var(--glow) }
 @media(max-width:480px), (min-width:761px) and (max-width:940px) { .roles { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 .mode.boss { grid-column:1/-1; flex-direction:row; align-items:center; padding-block:7px }
-.mode.boss::before { background:linear-gradient(90deg,#321f34 10%,#321f34d9 55%,#381b3055),url('/siege/caldera.png') center 48%/cover }
+.mode.boss::before { background:linear-gradient(90deg,#321f34 10%,#321f34d9 55%,#381b3055),url('/siege/caldera.webp') center 48%/cover }
 .mode.boss .mode-icon { color:#ffac80; background:#ff835622 }
 .mode.boss .mode-title { color:#ffd5a1 }
 .kit { display:flex; width:100%; align-items:center; color:var(--text-faint); padding:9px; gap:5px; background:#0a1530; border:1px solid var(--border); border-radius:8px; cursor:pointer }

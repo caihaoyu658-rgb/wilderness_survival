@@ -35,6 +35,14 @@ for image in camp siege/{isles,caldera,atlas,creatures,guardians,tactics,spells,
     exit 1
   fi
 done
+# 地图与图标优先读取 WebP。PNG 仅供旧页面和解码失败回退，不能掩盖新版漏包。
+for image in isles caldera atlas creatures guardians tactics spells; do
+  file="$dist/siege/$image.webp"
+  if [[ ! -s "$file" || "$(head -c 4 "$file")" != RIFF || "$(dd if="$file" bs=1 skip=8 count=4 2>/dev/null)" != WEBP ]]; then
+    echo "安装包缺少图片或 WebP 文件头无效：siege/$image.webp" >&2
+    exit 1
+  fi
+done
 # 核对实际被引用的哈希文件，避免旧版同名前缀文件掩盖缺少的新分包。
 if ! chunks=$(LC_ALL=C grep -hEo '[[:alnum:]_][[:alnum:]_.-]*-[[:alnum:]_-]{8}\.(js|css)' \
     "$dist/index.html" "$dist"/assets/*.js | sort -u); then

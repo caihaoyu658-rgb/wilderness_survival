@@ -46,4 +46,29 @@ export function paintTerrain(canvas:HTMLCanvasElement, init:SiegeInit, art:Recor
       ctx.restore()
     }
   }
+  // 地貌色调和微光只烘焙一次，不在每帧重画，也不影响单位和技能颜色。
+  if (init.variant && init.variant>=3) {
+    const ice=init.variant===3, night=init.variant===5
+    ctx.save()
+    const grade=ctx.createLinearGradient(b.x,b.y,b.x+b.w,b.y+b.h)
+    grade.addColorStop(0,night?'#2c286b':ice?'#91fbff':'#f7b24c')
+    grade.addColorStop(.55,night?'#22537a':ice?'#578be3':'#df733d')
+    grade.addColorStop(1,night?'#642e82':ice?'#cbfaff':'#ffda70')
+    ctx.globalCompositeOperation='color'
+    ctx.globalAlpha=night?.74:.61
+    ctx.fillStyle=grade
+    ctx.fillRect(b.x,b.y,b.w,b.h)
+    ctx.globalCompositeOperation='source-over'
+    ctx.globalAlpha=1
+    ctx.fillStyle=night?'#080e39a0':ice?'#ccffff33':'#ffb54826'
+    ctx.fillRect(b.x,b.y,b.w,b.h)
+    ctx.fillStyle=night?'#fff7a2b0':ice?'#f6ffffc9':'#ffe7b985'
+    for(let i=1;i<=275;i++){
+      const x=b.x+(i*1493)%b.w, y=b.y+(i*97+i*i*11)%b.h
+      const r=1+i%3
+      ctx.fillRect(x,y,ice||night?r:r*3,r)
+      if (night && !(i%7)) ctx.fillRect(x-4,y+1,10,1)
+    }
+    ctx.restore()
+  }
 }

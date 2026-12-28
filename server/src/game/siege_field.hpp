@@ -42,7 +42,7 @@ class Field {
   std::vector<Obstacle> zones;
   std::vector<Point> points, gates, exits;
 
-  explicit Field(int map) {
+  explicit Field(int map, int variant = 0) {
     if (map == 1) {
       // 潮汐群岛。中桥连通圣坛，两条水门航线分别通往对岸的北桥和南桥。
       for (int x : {316, 1100}) {
@@ -96,6 +96,23 @@ class Field {
       trees = {{640, 410}, {927, 631}, {565, 189}, {958, 373},
                {572, 667}, {711, 624}, {1070, 830}, {1212, 399},
                {66, 844}, {1534, 156}, {696, -37}, {904, 1037}};
+    }
+    // 复用两套底图的地貌和桥面，变体单独布置高地、前哨、补给线和入口。
+    if (variant == 3) {
+      points = {{1490, 834}, {110, 166}};
+      gates = {{-245, 500}, {1845, 500}};
+      exits = {{1060, 20}, {540, 980}};
+      trees[0] = {667, 477}; trees[1] = {933, 523};
+      walls.push_back({-85, 446, 122, 108}); walls.push_back({1563, 446, 122, 108});
+    } else if (variant == 4) {
+      points = {{154, 504}, {1446, 496}};
+      gates = {{-236, 198}, {1836, 802}}; exits = gates;
+      trees[0] = {785, 350}; trees[1] = {815, 650};
+      walls.push_back({-45, 671, 123, 92}); walls.push_back({1522, 237, 123, 92});
+    } else if (variant == 5) {
+      points = {{1435, 497}, {165, 503}};
+      trees[4] = {622, 481}; trees[5] = {978, 519};
+      walls.push_back({600, 90, 72, 100}); walls.push_back({928, 810, 72, 100});
     }
     routes_.push_back(routeCorners(kCore));
     for (Point p : points) routes_.push_back(routeCorners(p));

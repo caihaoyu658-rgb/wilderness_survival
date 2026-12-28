@@ -49,6 +49,7 @@ export interface LobbyInfo {
   rooms: RoomInfo[]
   supportsSiege: boolean
   supportsSiegeBots: boolean
+  supportsSiegeV2: boolean
   supportsExpedition: boolean
 }
 
@@ -199,6 +200,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
             rooms: msg.rooms,
             supportsSiege: !!msg.supportsSiege,
             supportsSiegeBots: !!msg.supportsSiegeBots,
+            supportsSiegeV2: !!msg.supportsSiegeV2,
             supportsExpedition: !!msg.supportsExpedition,
           })
           break

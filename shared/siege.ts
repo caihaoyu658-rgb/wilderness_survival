@@ -28,7 +28,15 @@ export type SiegeConfig = typeof raw.siege
 export type CardKind = Exclude<keyof SiegeConfig, 'core' | 'economy' | 'tactics' | 'spells'>
 export type SiegeSpell = 'drum' | 'meteor' | 'veil' | 'ice' | 'ward' | 'heal'
 
+export type CallKind = 'meet' | 'push' | 'back' | 'help'
+export type Battlefield = 1 | 2 | 3 | 4 | 5
+export interface Contribution {
+  name:string; built:number; hits:number; harvest:number; spells:number; skills:number
+}
 export interface SiegeInit {
+  siegeV2?: boolean
+  variant?: Battlefield
+  survival?: boolean
   type: 'siegeInit'
   self: string
   attacker: string
@@ -65,6 +73,8 @@ export interface SiegeUnit extends Point {
   upgradeCost?: number
   refund?: number
   forged?: boolean
+  armored?: boolean
+  elite?: boolean
   stats?: {
     power: number
     intervalMs: number
@@ -143,6 +153,16 @@ export interface CoreDamage {
 
 /** 位置使用地图像素。每个快照包含完整可见状态和本次新增的表现事件。 */
 export interface SiegeState {
+  frame?: number
+  base?: number
+  call?: Point & { by:string; kind:CallKind; ms:number }
+  ghost?: Point & { by:string; kind:CardKind; ms:number }
+  cache?: number
+  cacheMs?: number
+  wave?: number
+  nextWaveMs?: number
+  substitute?: string
+  contributions?: Contribution[]
   /** 仅发给同侧真人；字段消失即撤销，不重播旧分工。 */
   partner?: 'cover' | 'west' | 'east' | 'altar' | 'ferry'
   tides?: TideState
@@ -179,4 +199,4 @@ export interface SiegeState {
   effects: SiegeEffect[]
 }
 
-export type SiegeMessage = SiegeInit | SiegeState | {type: 'siegeError'; reason: string}
+export type SiegeMessage = SiegeInit | SiegeState | {type:'siegePong'; stamp:number} | {type: 'siegeError'; reason: string}

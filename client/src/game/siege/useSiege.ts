@@ -8,6 +8,8 @@ import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
 import { meteorInTime, skillWindow, spellCycle } from './resonance'
 import { SiegeField } from './field'
+import { createDecoder, qualityMeter, historyFor } from './stream'
+import type { CallKind } from '../../../../shared/siege'
 import { scanFront } from '../compass'
 import type { ArtProgress } from './art'
 import { feedback, playCue, sampleFrame } from '../feedback'
@@ -39,6 +41,14 @@ export function useSiege(props: {party?:string; role:Role}) {
   const notice=ref('')
   const acted=ref(false)
   const failure=ref('')
+  const reconnecting=ref(false)
+  const net=ref({ping:0,jitter:0,fps:0,limited:false})
+  const sampleQuality=qualityMeter()
+  let decode=createDecoder()
+  let reconnectBy=0, retry=0, probe=0, lastPacket=0, lastGhost=0, ghostVisible=false
+  const connected=computed(()=>!!init.value?.siegeV2 && !reconnecting.value)
+  const cooperation=computed(()=>connected.value && !attacker.value &&
+    state.value?.units.some(u=>u.kind==='hero' && u.name!==init.value?.self && !init.value?.bots?.includes(u.name??'')))
   const modal=ref<'help'|'leave'>()
   const loaded=ref(false)
   const loading=shallowRef<ArtProgress>()
@@ -53,7 +63,7 @@ export function useSiege(props: {party?:string; role:Role}) {
   const cap=computed(()=>attacker.value?state.value?.attackCap??0:state.value?.defendCap??0)
   const drafting=computed(()=>!!state.value?.tides?.offers?.length)
   const pressure=computed(()=>failure.value?0:closingPressure(state.value))
-  const inPlay=computed(()=>state.value?.phase==='playing' && !failure.value && !modal.value && !drafting.value)
+  const inPlay=computed(()=>state.value?.phase==='playing' && !reconnecting.value && !failure.value && !modal.value && !drafting.value)
   function pickTide(key:TideKey) {
     const tides=state.value?.tides
     if (tides?.offers?.includes(key)) send({type:'siegePick',round:tides.round,key})
@@ -181,11 +191,11 @@ export function useSiege(props: {party?:string; role:Role}) {
     // 同伴可能在瞄准期间花掉共用的生命源或使用本方指令。
     if (commandReady(id)) send({type:'siegeOrder',spell:init.value?.bounds?id:undefined,...p})
   }
-  function manage(action:'upgrade'|'sell') {
+  function manage(action:'upgrade'|'armor'|'sell') {
     const u=building.value
     if (!inPlay.value || !u || !canManage.value) return
     if (!me.value?.hp) return inform('复活后才能管理建筑')
-    if (action==='upgrade') {
+    if (action!=='sell') {
       if (!u.upgradeCost) return
       if (amount.value<u.upgradeCost) return inform('生命源不足')
     } else if (!confirmSell.value) {
@@ -458,6 +468,32 @@ export function useSiege(props: {party?:string; role:Role}) {
     send({type:'siegePlace',kind,...p})
     if (!repeat) selected.value=undefined
   }
+  function call(kind:CallKind) {
+    if (cooperation.value && inPlay.value) send({type:'siegeCall',kind})
+  }
+  function pingCamera() {
+    if(!field || !inPlay.value || !state.value?.call) return
+    beforeCameraChange()
+    field.camera.scout(state.value.call)
+  }
+  function previewTower(cursor:Point|undefined, now:number) {
+    if (!cooperation.value || !inPlay.value) return
+    const kind=selected.value
+    if (!cursor || !kind || !buildings.includes(kind)) {
+      if (ghostVisible) send({type:'siegeGhost',kind:'',x:0,y:0})
+      ghostVisible=false
+      return
+    }
+    if (now-lastGhost<175) return
+    lastGhost=now
+    if (blocked(cursor,init.value!,state.value!)) {
+      if (ghostVisible) send({type:'siegeGhost',kind:'',x:0,y:0})
+      ghostVisible=false
+      return
+    }
+    ghostVisible=true
+    send({type:'siegeGhost',kind,x:cursor.x,y:cursor.y})
+  }
   function key(e:KeyboardEvent) {
     const k=e.key.toLowerCase()
     if (e.type==='keyup') {
@@ -506,9 +542,15 @@ export function useSiege(props: {party?:string; role:Role}) {
     move(now)
     if (field && loaded.value && due(now, feedback.frameCap)) {
       sampleFrame(now,failure.value || drafting.value || state.value?.phase==='finished'?null:pressure.value)
+      const meter=sampleQuality(now,feedback.frameCap)
+      if (meter) {
+        net.value={...net.value,...meter}
+        field.limited=meter.limited
+      }
       const aim={screen:panning.value?undefined:pointer,gate:gateAim.value?.at,
         touch:held?.mode==='place' && fingers.has(held.id)}
       const cursor=field.draw(now,selected.value,aim,aiming.value?'':focus.value,aiming.value,skillPreview.value)
+      previewTower(cursor,now)
       hoveringGate.value=!gateAim.value && !!(cursor && selected.value && attacker.value && init.value?.gates && gateIndex(cursor,init.value)>=0)
       if (mini.value) field.drawMini(mini.value)
       following.value=field.camera.following
@@ -528,7 +570,7 @@ export function useSiege(props: {party?:string; role:Role}) {
       init.value=msg
       if (field) {
         field.init=msg
-        inform('主机已更新对局参数')
+        if (!reconnecting.value) inform('主机已更新对局参数')
         return
       }
       field=new SiegeField(canvas.value!,msg)
@@ -548,6 +590,11 @@ export function useSiege(props: {party?:string; role:Role}) {
     }
     if (msg.type!=='siege') return
     clearTimeout(timeout)
+    if (reconnecting.value) {
+      reconnectBy=0
+      reconnecting.value=false
+      inform('已接回角色 · 战场同步完成')
+    }
     const prev=state.value
     const {pulse,bell}=rhythm.read(prev,msg)
     if (msg.phase==='playing' || (msg.phase==='finished' && prev?.phase==='playing')) {
@@ -558,6 +605,9 @@ export function useSiege(props: {party?:string; role:Role}) {
       }
     }
     if (msg.phase==='finished' && prev?.phase!=='finished' && msg.winner) {
+      const match=init.value
+      if (msg.concluded && match) historyFor(match.self,{time:Date.now(),map:match.variant??match.map,
+        win:(msg.winner==='attack')===attacker.value,attack:attacker.value,hp:msg.hp,wave:msg.wave})
       if (init.value) letter.value=unlockLetter(init.value.map,attacker.value,msg)
       playCue(msg.winner===(attacker.value?'attack':'defend')?'win':'loss')
     } else if (msg.phase==='playing' && prev && !msg.tides?.offers?.length) {
@@ -629,15 +679,70 @@ export function useSiege(props: {party?:string; role:Role}) {
       else if (!target.value && focus.value) focus.value=''
     } else if (focus.value && !target.value) focus.value=''
   }
-  onMounted(()=>{
-    socket=new WebSocket(serverUrl())
-    socket.onopen=()=>send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party})
-    socket.onmessage=event=>{if(!stopped) void receive(JSON.parse(event.data) as ServerMessage)}
-    socket.onclose=()=>{
-      clearTimeout(timeout)
-      if (!stopped && !failure.value && state.value?.phase!=='finished') failure.value='与游戏服务器的连接已断开'
+  function connect() {
+    if (stopped || failure.value) return
+    if (reconnectBy && Date.now()>=reconnectBy) return fail('重连超时，请返回大厅重新组局')
+    const ws=socket=new WebSocket(serverUrl())
+    lastPacket=performance.now()
+    decode=createDecoder()
+    ws.onopen=()=>{
+      if(ws!==socket || stopped) return
+      send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party,siegeV2:true,resume:!!reconnectBy})
     }
-    timeout=window.setTimeout(()=>fail('进入攻防对局超时，请检查服务器版本'),12000)
+    ws.onmessage=event=>{
+      if(stopped || ws!==socket || failure.value) return
+      const data=JSON.parse(event.data)
+      lastPacket=performance.now()
+      if (data.type==='siegePong') {
+        const ping=Math.max(1,Math.round(lastPacket-data.stamp))
+        const prev=net.value
+        net.value={...prev,ping,jitter:prev.ping?Math.round(.7*prev.jitter+.3*Math.abs(ping-prev.ping)):0}
+        return
+      }
+      if (data.type==='joinFailed' && reconnectBy && Date.now()<reconnectBy && data.reason?.includes('席位')) {
+        ws.close()
+        return
+      }
+      const msg=data.type==='siege'?decode(data):data
+      if (msg) void receive(msg)
+    }
+    ws.onclose=event=>disconnected(ws,event.code)
+    timeout=window.setTimeout(()=>{
+      if(reconnectBy) abandon(ws)
+      else fail('进入攻防对局超时，请检查服务器版本')
+    },reconnectBy?4000:12000)
+  }
+  function disconnected(ws:WebSocket,code?:number) {
+    if (ws!==socket) return
+    if (code===4001) return fail('角色已在其他连接恢复，请返回大厅')
+    clearTimeout(timeout)
+    if(stopped || failure.value || state.value?.phase==='finished') return
+    if (!init.value?.siegeV2 || state.value?.phase!=='playing') {
+      failure.value='与游戏服务器的连接已断开'
+      return
+    }
+    if (!reconnectBy) reconnectBy=Date.now()+30000
+    if (Date.now()>=reconnectBy) return fail('保留席位已过期，或本局已结束')
+    reconnecting.value=true
+    blur()
+    inspect('')
+    retry=window.setTimeout(connect,Math.min(1200,reconnectBy-Date.now()))
+  }
+  // 断网时浏览器可能长时间停留在 CLOSING；先解绑旧连接，再走一次正常的重试调度。
+  function abandon(ws:WebSocket) {
+    if (ws!==socket || !ws.onclose) return
+    ws.onopen=ws.onclose=ws.onmessage=null
+    ws.close()
+    disconnected(ws)
+  }
+  onMounted(()=>{
+    connect()
+    probe=window.setInterval(()=>{
+      if (stopped || !init.value?.siegeV2 || state.value?.phase!=='playing' || socket.readyState!==WebSocket.OPEN) return
+      const stamp=performance.now()
+      if (stamp-lastPacket>6500) abandon(socket)
+      else send({type:'siegeProbe',stamp})
+    },2000)
     window.addEventListener('keydown',key)
     window.addEventListener('keyup',key)
     window.addEventListener('blur',blur)
@@ -645,7 +750,10 @@ export function useSiege(props: {party?:string; role:Role}) {
     frame=requestAnimationFrame(draw)
   })
   onBeforeUnmount(()=>{
+    if (connected.value && state.value?.phase==='playing') send({type:'siegeQuit'})
     stopped=true
+    clearTimeout(retry)
+    clearInterval(probe)
     clearTimeout(toast)
     clearTimeout(sellTimer)
     clearTimeout(timeout)
@@ -656,7 +764,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     window.removeEventListener('blur',blur)
     window.removeEventListener('resize',resetPointer)
   })
-  return {canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+  return {call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
     acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes,
     mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
     aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage}

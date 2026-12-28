@@ -11,6 +11,7 @@ import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
 import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
 import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
+import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
 import { presets, renderSize } from '../quality'
 
@@ -38,6 +39,8 @@ const loadImage = async (url: string) => {
 
 /** 服务器负责碰撞和攻击。只插值画面，不用预测位置提交移动或判定扣血。 */
 export class SiegeField {
+  limited=false
+  private quiet() { return this.limited || lightEffects() }
   readonly camera: SiegeCamera
   private art: Record<string,HTMLImageElement> = {}
   private c: CanvasRenderingContext2D
@@ -138,7 +141,7 @@ export class SiegeField {
         actor.aimY=d?dy/d:0
       }
       const source=present.get(fx.id)?.kind || prev?.units.find(u=>u.id===fx.id)?.kind || ''
-      if (fx.kind==='death' && buildings.some(k=>k===source) && !lightEffects()) {
+      if (fx.kind==='death' && buildings.some(k=>k===source) && !this.quiet()) {
         this.ruins.push({x:fx.tx,y:fx.ty,kind:source,at:now})
       }
       this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
@@ -251,7 +254,7 @@ export class SiegeField {
     const warn=!water && !lava && s.lavaMs<=this.init.config.tactics.lavaWarnMs
     const pulse=.5+.5*Math.sin(now/100)
     c.save()
-    const cam=this.camera, simple=lightEffects()
+    const cam=this.camera, simple=this.quiet()
     for (const z of this.init.zones) {
       if (z.x>cam.left+cam.width+40 || z.x+z.w<cam.left-40 ||
           z.y>cam.top+cam.height+80 || z.y+z.h<cam.top-40) continue
@@ -376,7 +379,7 @@ export class SiegeField {
   private ferry(now:number, f:NonNullable<SiegeState['ferry']>) {
     const c=this.c, {x,y,endX,radius:r}=f
     const light=f.leader==='attack'?'#ff9766':f.leader==='defend'?'#65f5f2':'#ffe39a'
-    const still=lightEffects()
+    const still=this.quiet()
     const motion=still?0:now
     c.save()
     c.lineCap='round'
@@ -451,7 +454,7 @@ export class SiegeField {
       for(let j=0;j<6;j++) this.arc(g,r-6,now/1800+j*pi2/6,.53,'#fffab4',4)
       this.sprite(water?'portal':'furnace',g.x,g.y+41,174)
       this.glow(g.x,g.y-16,60+10*Math.sin(now/250),color+'9a')
-      if (!lightEffects()) for(let j=0;j<15;j++){
+      if (!this.quiet()) for(let j=0;j<15;j++){
         const t=(now/1700+.23*j)%1
         this.ellipse(g.x+Math.sin(j*4.3+t)*53,g.y-110*t,3*Math.sin(t*Math.PI),water?'#ecffff':'#ffef94')
       }
@@ -482,7 +485,7 @@ export class SiegeField {
     const c=this.c, info=spellInfo(spell,this.init.config)
     const {radius:r,color}=info
     const attack=spell==='drum'||spell==='meteor'||spell==='veil'
-    const simple=lightEffects()
+    const simple=this.quiet()
     const t=simple?0:now/850
     c.save()
     this.ellipse(p.x,p.y,r,color+'31','#15163692',6)
@@ -625,7 +628,7 @@ export class SiegeField {
     const front=this.front
     if (!front?.count) return
     const c=this.c
-    const pulse=lightEffects()?0:Math.sin(now/180)
+    const pulse=this.quiet()?0:Math.sin(now/180)
     const hue=front.urgent?'#ff7055':'#ffc976'
     c.save()
     c.translate(core.x,core.y)
@@ -660,7 +663,7 @@ export class SiegeField {
     const level=fractureLevel(this.state!.hp,this.init.config.core.maxHp)
     const critical=level===3
     const hue=critical?'#ff977f':'#8cffff'
-    const reduced=lightEffects()
+    const reduced=this.quiet()
     const pulse=reduced ? 0 : Math.sin(now/460)
     if (this.state!.tides?.surgeMs) {
       const attack=this.init.self===this.init.attacker
@@ -725,7 +728,8 @@ export class SiegeField {
       }
       if (card?.skillRadius) this.ellipse(x,y,card.skillRadius,'#d473f522','#e3acff',3)
     }
-    if (a.step && !lightEffects()) {
+    if (u.elite || u.armored) this.label(u.elite?'精英':'重甲',x,y+40,u.elite?'#ffe688':'#b2efff',17)
+    if (a.step && !this.quiet()) {
       const t=Math.max(0,now-a.step.at)/335
       if (t<1) footDust(c,a.step,t)
     }
@@ -736,10 +740,10 @@ export class SiegeField {
     }
     if (u.slowMs) this.ellipse(x,y,32,'#97fbff7f','#aaffff',3,13)
     const push=attacking && !feedback.reduced && kind!=='spring'?attackPush(kind,now-a.strike):0
-    const idle=!moving && !airborne && !tower && !attacking && !lightEffects()
+    const idle=!moving && !airborne && !tower && !attacking && !this.quiet()
     const stretch=idle?1+.023*Math.sin(now/(heavy?490:360)+seed*1.73):1+Math.min(0,push)*.011
     c.save()
-    if (!lightEffects() && a.hurt>0 && now-a.hurt<135) c.filter='brightness(1.55)'
+    if (!this.quiet() && a.hurt>0 && now-a.hurt<135) c.filter='brightness(1.55)'
     this.sprite(u.role??kind,x+push*a.aimX,y-lift+push*a.aimY,size,frame,tower?1:a.face,stretch)
     c.restore()
     if (u.shieldMs) this.ellipse(x,y-24,51,'#ffe47d44','#ffdf6b',4)
@@ -799,7 +803,7 @@ export class SiegeField {
       this.glow(tx,ty,r*1.3,tone)
       this.ellipse(tx,ty,r*Math.sqrt(t),tone+'42','#fff4d0',6)
       if(gate) this.ellipse(e.x,e.y,r*(1-t),'',tone,8)
-      const sparks=lightEffects()?0:this.pixel>3?8:24
+      const sparks=this.quiet()?0:this.pixel>3?8:24
       for(let j=0;j<sparks;j++) {
         const a=j*2.4, d=r*(.4+.6*Math.sin(j)**2)*(meteor?Math.sqrt(t):1)
         this.ellipse(tx+d*Math.cos(a),ty+d*Math.sin(a)-t*48,5*(1-t),'#fffbee','',0,8*(1-t))
@@ -811,7 +815,7 @@ export class SiegeField {
       const radius=shield?48:e.radius
       const reach=radius*(.35+.65*Math.min(1,t*2.5))
       this.ellipse(tx,ty,reach,color+'28',color,3,shield?reach*.6:reach)
-      if (!lightEffects()) {
+      if (!this.quiet()) {
         seal(c,e,reach*.82,color,(e.source==='witch'?-1:1)*t*.78,3)
         if (!shield) {
           this.arc(e,reach,-Math.PI+t*2,.92,'#fffada',5)
@@ -822,7 +826,7 @@ export class SiegeField {
       const tone=buildings.some(k=>k===e.source)?'#95fff1':'#ffd78b'
       const r=38+24*Math.sin(t*Math.PI)
       seal(c,e,r,tone,t*.6,Math.max(3,this.pixel*1.3))
-      if (!lightEffects()) this.glow(tx,ty-14,60*(1-t),tone+'99')
+      if (!this.quiet()) this.glow(tx,ty-14,60*(1-t),tone+'99')
     } else if (e.kind==='order') {
       this.ellipse(tx,ty,e.radius*Math.min(1,t*1.35),'',e.id==='attack'?'#ffcc68':'#b7ffff',5)
     } else if (e.kind==='attack'||heal) {
@@ -835,7 +839,7 @@ export class SiegeField {
       if (melee && p<1) {
         slash(c,e,{x:tx,y:ty},p,color)
       } else if (p<1) {
-        if (!lightEffects()) this.glow(x,y,24,color)
+        if (!this.quiet()) this.glow(x,y,24,color)
         if (e.source==='frost' || e.source==='bolt' || e.source==='flare') {
           shot(c,x,y,dx,dy-style.arc*Math.PI*Math.cos(p*Math.PI),e.source,color)
         } else {
@@ -852,7 +856,7 @@ export class SiegeField {
         // 强调实际重击，不伪造暴击或在低动态模式中抖屏。
         const heavy=!heal && e.amount>=12
         this.glow(tx,ty-22,heavy?50:33,color)
-        if(heavy && e.total!==undefined && !lightEffects()) {
+        if(heavy && e.total!==undefined && !this.quiet()) {
           this.ellipse(tx,ty-15,14+t*38,'transparent','#ffe9aa',3)
           for(let i=0;i<6;i++) {
             const a=i*pi2/6
@@ -874,7 +878,7 @@ export class SiegeField {
       const r=(e.radius||54)*Math.sin(Math.min(t*1.6,1)*Math.PI/2)
       const shade=e.kind==='death'?'#ffbe8c':e.kind==='spawn'?'#fff0a5':color
       this.ellipse(tx,ty,r,shade+'32',shade,4)
-      if(e.kind==='death' && buildings.some(k=>k===e.source) && !lightEffects()) {
+      if(e.kind==='death' && buildings.some(k=>k===e.source) && !this.quiet()) {
         for(let i=0;i<7;i++) {
           const a=i*pi2/7
           const x=tx+Math.cos(a)*t*74, y=ty-20+Math.sin(a)*t*30-58*Math.sin(t*Math.PI)
@@ -882,7 +886,7 @@ export class SiegeField {
           c.fillRect(x,y,12*(1-t),9*(1-t))
         }
       }
-      const sparks=lightEffects()?0:this.pixel>3?5:13
+      const sparks=this.quiet()?0:this.pixel>3?5:13
       for(let i=0;i<sparks;i++){
         const a=pi2*i/sparks+t*.5
         this.ellipse(tx+Math.cos(a)*r,ty+Math.sin(a)*r-t*29,5*(1-t),'#fffac8')
@@ -946,6 +950,8 @@ export class SiegeField {
       ctx.lineWidth=8
     }
     dot(core,41,'#36e9ff','#e9ffff')
+    if (s.call) dot(s.call,36,'#ffee80','#561749')
+    if (s.cache!==undefined && s.trees[s.cache]) dot(s.trees[s.cache],26,'#92ffcd')
     if(s.ferry) {
       const f=s.ferry
       ctx.strokeStyle='#ffe1a0'; ctx.lineWidth=12
@@ -1033,7 +1039,7 @@ export class SiegeField {
       this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)
       this.altars(ambient,s)
     }
-    if (this.ruins.length && !lightEffects()) {
+    if (this.ruins.length && !this.quiet()) {
       for (const mark of this.ruins) {
         const t=(now-mark.at)/ruinLifetime
         if (t>0 && t<1) rubble(c,mark,colors[mark.kind]??'#eca86a',t)
@@ -1059,7 +1065,7 @@ export class SiegeField {
       } else if (readyMs && !attack) this.label(Math.ceil(readyMs/1000)+'s',x,y-37,'#fff9df')
       else if (!readyMs) {
         if(!attack) this.sprite('source',x+27,y-57,29)
-        if((tree.yield??0)>this.init.config.economy.harvest) this.label('双倍 +'+tree.yield,x,y+37,'#b0ff8d',20)
+        if((tree.yield??0)>this.init.config.economy.harvest) this.label((s.cache!==undefined && tree===s.trees[s.cache]?'秘藏 +':'双倍 +')+tree.yield,x,y+37,'#b0ff8d',20)
       }
     }
     let crystalDrawn=false
@@ -1080,7 +1086,7 @@ export class SiegeField {
       // 按插值后真实走过的距离换步，掉帧和重定位时不补发尘土。
       const before=a.travel
       a.travel+=delta*rate
-      if ((u.kind==='brute' || u.kind==='ram') && !lightEffects() && dt<160 && delta<60 &&
+      if ((u.kind==='brute' || u.kind==='ram') && !this.quiet() && dt<160 && delta<60 &&
           Math.floor(a.travel/26)!==Math.floor(before/26) && !onTerrain(a,this.init)) {
         a.step={x:a.x,y:a.y,at:now}
       }
@@ -1091,12 +1097,31 @@ export class SiegeField {
       this.unit(u,a,now,selected)
     }
     if(!crystalDrawn) this.crystal(now)
+    const cache=s.cache===undefined?undefined:s.trees[s.cache]
+    if (cache && s.cacheMs) {
+      brackets(c,cache,52,'#99ffd7',Math.max(3,2*this.pixel))
+      this.label('秘藏 '+Math.ceil(s.cacheMs/1000)+'s',cache.x,cache.y-75,'#c8ffab',19)
+    }
+    if (s.ghost) {
+      const g=s.ghost
+      c.save()
+      c.globalAlpha=.48
+      this.sprite(g.kind,g.x,g.y,75)
+      c.restore()
+      this.ellipse(g.x,g.y,43,'#baffef20','#abf7ff',3,24)
+      this.label('队友拟建',g.x,g.y+42,'#abf7ff',17)
+    }
+    if (s.call) {
+      const p=s.call
+      brackets(c,p,56+(this.quiet()?0:5*Math.sin(now/160)),'#ffe789',Math.max(4,2*this.pixel))
+      this.label(calls[p.kind],p.x,p.y-65,'#ffe789',21)
+    }
     if (this.mark) {
       const p=this.actors.get(this.mark.id)
       const t=Math.min(1,Math.max(0,now-this.mark.at)/1450)
       if (!p || (t>=1 && !cam.isScouting(now))) this.mark=undefined
       else {
-        const size=lightEffects()?52:47+24*(1-t)**4
+        const size=this.quiet()?52:47+24*(1-t)**4
         brackets(c,p,Math.max(size,18*this.pixel),this.mark.ally?'#87ffeb':'#ffe48b',Math.max(4,2*this.pixel))
       }
     }
@@ -1126,7 +1151,7 @@ export class SiegeField {
       if(attack && !reason) this.forecast(spawn,card,now)
       this.ellipse(cursor.x,cursor.y,29,color+'77',color,4,15)
       const r=Math.max(46,10*this.pixel)
-      seal(c,cursor,r,color,lightEffects()?0:now/3500,Math.max(3,1.4*this.pixel))
+      seal(c,cursor,r,color,this.quiet()?0:now/3500,Math.max(3,1.4*this.pixel))
       if (spawn!==cursor) seal(c,spawn,r,color,0,Math.max(3,1.4*this.pixel))
       c.globalAlpha=.79
       this.sprite(card,spawn.x,spawn.y,sizes[card]!)

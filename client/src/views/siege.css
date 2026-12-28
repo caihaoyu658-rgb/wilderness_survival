@@ -162,6 +162,31 @@ canvas { display:block; width:100%; height:100%; touch-action:none; cursor:point
 .draggable canvas { cursor:grab }
 .placing canvas { cursor:crosshair }
 .panning canvas { cursor:grabbing }
+.team-calls,.field-status { position:absolute; top:7px; display:flex; gap:4px; font-size:12px }
+.team-calls { right:8px }
+.team-calls button,.field-status span {
+  background:#081831e6; color:#c8fff3; border:1px solid #66d2c39c; border-radius:7px; padding:5px 7px;
+  box-shadow:0 2px 6px #0e101b80; line-height:1.3;
+}
+.team-calls button:hover,.team-calls .locate { background:#30475b; color:#ffecab; border-color:#ffd383 }
+.team-calls .locate { position:absolute; top:calc(100% + 4px); right:0; white-space:nowrap }
+.field-status { left:8px; flex-direction:column; align-items:start; pointer-events:none }
+.field-status span { border:0; color:#ffecab; padding:3px 6px }
+.rejoining {
+  position:absolute; inset:0; display:grid; place-items:center; background:#071125bc;
+  color:#ffde91; font-weight:700; z-index:5;
+}
+.tally { display:grid; gap:6px; margin:10px 0; text-align:left; color:#ffde91; font-size:13px }
+.tally > div { display:flex; flex-wrap:wrap; gap:6px; justify-content:space-between; padding:6px 10px;
+  background:#11263c; border-radius:7px; color:#c8dfed }
+.tally strong { color:#92ffdc }
+.manage .armor { border-color:#b4b5fd; color:#e4efff; background:#3a3660 }
+@container (max-width:580px) {
+  .team-calls,.field-status { top:4px; font-size:10px; gap:2px }
+  .team-calls { right:4px }
+  .team-calls button { padding:5px 4px; font-size:10px }
+  .field-status { left:4px; max-width:48% }
+}
 .signals {
   position:absolute; bottom:3%; inset-inline:1%; display:grid; grid-template-columns:minmax(0,1fr); justify-items:center;
   gap:4px; pointer-events:none;

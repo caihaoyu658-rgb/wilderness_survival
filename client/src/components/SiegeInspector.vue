@@ -44,7 +44,8 @@ const data=computed(()=>{
   const tags:string[]=[]
   if (hero) tags.push(hero.attack==='ranged'?'远程守卫':'近战守卫','自动攻击')
   if (monster && card) tags.push(flying(card)?'飞行 · 无视特殊地形':'地面',c?.buildingsOnly?'攻城':'遇敌转火')
-  if (tower) tags.push(level===2?'已强化':'防御建筑')
+  if (tower) tags.push(unit?.armored?'重甲 · 双倍耐久':level===2?'已强化':'防御建筑')
+  if (unit?.elite) tags.push('夜巡精英 · 双倍生命')
   if (forged) tags.push('熔炉 · 生命 +35%')
   if (stats?.suppressed) tags.push('暗幕 · 停机中')
   if (unit?.slowMs) tags.push('减速 '+seconds(Math.ceil(unit.slowMs/100)*100))

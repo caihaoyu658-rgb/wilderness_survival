@@ -1,18 +1,29 @@
 <script lang="ts">
 export const siegeMaps = [
-  { id: 1, name: '潮汐群岛', art: '/siege/isles.png', feature: '涉水减速',
+  { id: 1, name: '潮汐群岛', art: '/siege/isles.webp', feature: '涉水减速',
     resource: '果树', yieldLabel: '每棵果树', first: '西圣坛',
     attack: '水门八折召唤，西门通北桥、东门通南桥。先抢坛，再绕后。',
     defend: '走中桥抢坛，提防水门绕后。守在出口能挡住落点。' },
-  { id: 2, name: '熔火裂谷', art: '/siege/caldera.png', feature: '周期喷发',
+  { id: 2, name: '熔火裂谷', art: '/siege/caldera.webp', feature: '周期喷发',
     resource: '晶矿', yieldLabel: '每处晶矿', first: '东圣坛',
     attack: '熔炉八折召唤，生命 +35%。先发重兵，再从中路夹击。',
     defend: '熔炉能强化怪物。等喷发时用冰封把重兵留在熔岩上。' },
+  { id:3, name:'霜河哨所', art:'/siege/isles.webp', feature:'冰河 · 秘藏',
+    resource:'果树',yieldLabel:'每棵果树',first:'东圣坛',
+    attack:'从浮冰两翼穿门奇袭，抢夺限时补给。',defend:'先向东南占坛，留意北岸和南岸出口。' },
+  { id:4, name:'赤沙遗城', art:'/siege/caldera.webp', feature:'热砂 · 秘藏',
+    resource:'晶矿',yieldLabel:'每处晶矿',first:'西圣坛',
+    attack:'高地熔炉强化前排，配合热砂爆发推进。',defend:'东西两翼争坛，北矿与南矿可轮流采集。' },
+  { id:5, name:'长夜灯塔', art:'/siege/isles.webp', feature:'夜巡 · 生存',
+    resource:'果树',yieldLabel:'每棵果树',first:'东圣坛',
+    attack:'真人进攻为自由攻城。改选守灯人和人机进攻者可挑战生存。',defend:'人机进攻时每 18 秒一波，每三波出现双倍生命精英。选 2 守 1 攻可与好友并肩。' },
 ] as const
 </script>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { historyFor } from '@/game/siege/stream'
+import { getCurrentUser } from '@/services/auth'
 import { GAME_CONFIG } from '../../../shared/config'
 import type { CardKind, SiegeCard, SiegeSpell } from '../../../shared/siege'
 import { buildings, monsters, skills, skillText, spellInfo, spellsFor, tips } from '@/game/siege/cards'
@@ -20,12 +31,14 @@ import AppIcon from './AppIcon.vue'
 import SiegeIcon from './SiegeIcon.vue'
 import { archive, covenant, faction, letters, letterFor, postscript } from '@/game/siege/dawn'
 
+const recent=historyFor(getCurrentUser()?.username??'')
 const props = defineProps<{
-  map: 1 | 2
+  map: 1 | 2 | 3 | 4 | 5
+  expandedMaps: boolean
   locked: boolean
   attacking: boolean
 }>()
-defineEmits<{ choose: [map: 1 | 2] }>()
+defineEmits<{ choose: [map: 1 | 2 | 3 | 4 | 5] }>()
 
 // 大厅用出厂值，主机的实时平衡配置在进入战场时下发。
 const units = GAME_CONFIG.siege
@@ -39,7 +52,7 @@ const card = computed<SiegeCard>(()=>units[selected.value])
 const battlefield = computed(() => siegeMaps[props.map - 1])
 const expanded = ref(false)
 const found = ref(archive())
-const note = computed(() => letterFor(props.map, props.attacking))
+const note = computed(() => letterFor(props.map===2 || props.map===4 ? 2 : 1, props.attacking))
 const collected = (id: string) => found.value.some(l => l.id === id)
 const spell = computed(()=>magic.value && spellInfo(magic.value,units))
 const numbers = computed(()=>{
@@ -77,11 +90,11 @@ function preview(kind: CardKind) {
     </div>
     <h2 id="siege-title">{{ locked ? '本局地图' : '选择地图' }}</h2>
     <div class="maps">
-      <button v-for="m in siegeMaps" :key="m.id" class="map" :aria-pressed="m.id === map"
+      <button v-for="m in siegeMaps.slice(0,expandedMaps?5:2)" :key="m.id" class="map" :aria-pressed="m.id === map"
         :disabled="locked" @click="$emit('choose', m.id)">
         <img v-if="expanded" :src="m.art" alt="" decoding="async" />
         <svg v-else viewBox="0 0 220 96" preserveAspectRatio="xMidYMid slice" aria-hidden="true" class="panorama">
-          <g v-if="m.id===1">
+          <g v-if="m.id!==2 && m.id!==4">
             <path fill="#418397" d="M0 44 39 23 67 46 84 36 122 53 182 22 220 37V96H0Z"/>
             <circle cx="135" cy="36" r="18" fill="#ffe1a7"/>
             <path fill="#185069" d="M0 42 42 34 68 55H160L198 27 220 48V96H0Z"/>
@@ -99,8 +112,8 @@ function preview(kind: CardKind) {
             <path stroke="#291c30" stroke-width="2" fill="none" d="M43 37Q117 58 181 31M111 46v8h9v-9"/>
           </g>
         </svg>
-        <small :class="{ lava: m.id === 2 }">
-          <AppIcon :name="m.id === 1 ? 'waves' : 'flame'" :size="13" />{{ m.feature }}
+        <small :class="{ lava: m.id === 2 || m.id === 4 }">
+          <AppIcon :name="m.id === 2 || m.id === 4 ? 'flame' : 'waves'" :size="13" />{{ m.feature }}
         </small>
         <span>{{ m.name }}</span>
         <i v-if="m.id === map"><AppIcon name="check" :size="16" /></i>
@@ -108,7 +121,7 @@ function preview(kind: CardKind) {
     </div>
     <p><b>{{battlefield.first}}先开放</b>{{ attacking ? battlefield.attack : battlefield.defend }}</p>
     <div class="objective" aria-live="polite">
-      <SiegeIcon v-if="expanded" :kind="map===1?'portal':'furnace'" class="emblem" />
+      <SiegeIcon v-if="expanded" :kind="map===2 || map===4?'furnace':'portal'" class="emblem" />
       <AppIcon v-else :name="attacking?'swords':'shield'" :size="24" />
       <div>
         <strong>{{ attacking ? '逐火人 · 限时击碎晨晶' : '守灯人 · 守到倒计时结束' }}</strong>
@@ -157,6 +170,14 @@ function preview(kind: CardKind) {
       </template>
     </div>
     </template>
+    <details v-if="recent.length" class="history">
+      <summary>本机最近战绩 · {{recent.filter(r=>r.win).length}} 胜 / {{recent.length}} 局</summary>
+      <div v-for="r in recent" :key="r.time">
+        <b>{{r.win?'胜':'负'}}</b> {{siegeMaps[r.map-1]?.name}} · {{r.attack?'进攻':'防守'}} · 晨晶 {{r.hp}}
+        <span v-if="r.wave!==undefined"> · {{r.wave}} 波</span>
+        <time>{{new Date(r.time).toLocaleDateString()}}</time>
+      </div>
+    </details>
   </div>
 </template>
 
@@ -180,6 +201,10 @@ function preview(kind: CardKind) {
 .letter p { line-height:1.8; text-wrap:pretty }
 .panorama { position:absolute; width:100%; height:100%; background:linear-gradient(#2f627f,#ffd59e) }
 .map:nth-child(2) .panorama { background:linear-gradient(#543456,#fe9c5b) }
+.map:nth-child(3) :is(img,.panorama) { filter:hue-rotate(68deg) saturate(.72) brightness(1.2) }
+.map:nth-child(4) :is(img,.panorama) { filter:sepia(.8) saturate(1.55) }
+.map:nth-child(5) :is(img,.panorama) { filter:hue-rotate(135deg) brightness(.62) }
+.map:nth-child(5) { grid-column:1/-1; aspect-ratio:5 }
 .map[aria-pressed=false] .panorama { opacity:.74 }
 .briefing .atlas-switch { display:block; width:100%; margin-bottom:14px; padding:9px; color:var(--side); font-size:13px }
 .objective > svg { flex:none; color:var(--side) }
@@ -214,7 +239,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 button:not(:disabled):hover { border-color: var(--accent) }
 button:disabled { cursor: default }
 button[aria-pressed=true] { color: var(--accent); border-color: currentColor; box-shadow: 0 0 0 1px currentColor }
+.history { color:#c5dfed; font-size:12px; line-height:1.9; margin-top:10px }
+.history summary { cursor:pointer; color:#ffdc94 }
+.history time { float:right; opacity:.75 }
 .map { width: 100%; aspect-ratio: 2.3 }
+.maps:has(:nth-child(5)) .map { aspect-ratio:3 }
+.maps:has(:nth-child(5)) .map:nth-child(5) { aspect-ratio:6 }
 .map small {
   position: absolute;
   display: flex;

@@ -7,6 +7,16 @@ import {
 } from '../src/services/party.ts'
 import { TrialRun, dateKey, side } from '../src/game/trial/run.ts'
 
+test('扩展战场换边再来一局时保留地图',()=>{
+  for (const map of [3,4,5]) {
+    const team=lineup({...room('甲',['甲','乙'],[]),startLevel:map})
+    assert.equal(team.map,map)
+    const replay=replayRoom({team,swap:true},'tank')
+    assert.equal(replay.siegeMap,map)
+    assert.equal(replay.attacker,false)
+  }
+})
+
 function room(attack, humans, bots) {
   const members = [...humans, ...bots].map((name, i) => ({
     name, id: String(i), role: 'fox', bot: i >= humans.length,

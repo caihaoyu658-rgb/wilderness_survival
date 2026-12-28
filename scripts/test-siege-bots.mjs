@@ -18,6 +18,8 @@ if (ferryTest) {
   config.siege.core.durationMs = 42000
   config.siege.economy.income = 40
 }
+const v2 = process.argv.includes('--v2')
+if (v2) config.siege.core.durationMs = 45000
 const reservation = createServer()
 reservation.listen(0, '127.0.0.1')
 await once(reservation, 'listening')
@@ -267,9 +269,124 @@ async function mixed() {
   await battle(final, [next, original], await player('extraMixed'))
 }
 
+async function upgradedRoom(map, humans, legacy = false) {
+  const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + 'p' + i)))
+  const [host] = team
+  assert.equal(host.initialLobby.supportsSiegeV2, true)
+  host.send('createRoom', { ...create(3,map,humans===3,0) })
+  const { id } = await host.room()
+  for (const member of team.slice(1)) {
+    member.send('joinRoom', { room:id, role:'mage' })
+    await host.room()
+  }
+  host.send('startRoom')
+  async function enter(p, modern=true, resume=false) {
+    const game = await connect(p.name)
+    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, resume })
+    const init = await game.take('siegeInit')
+    assert.equal(init.siegeV2,modern)
+    assert.equal(init.variant,map)
+    assert.equal(init.map,map===2 || map===4 ? 2 : 1)
+    assert.equal(init.survival,map===5 && humans===2)
+    return game
+  }
+  const clients = await Promise.all(team.map(async (p,i)=>{
+    await p.take('roomStarted',m=>m.id===id)
+    p.close()
+    const g = await enter(p,!legacy || i!==0)
+    g.send('ready')
+    return g
+  }))
+  const phase = m=>m.phase==='playing'
+  const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
+  const [g,h,k] = clients
+  if (legacy) {
+    const full = await h.take('siege',phase)
+    assert.equal(full.base,undefined)
+    assert.ok(full.units.every(u=>u.id))
+    g.send('siegeQuit')
+    assert.equal((await h.take('siege',m=>m.phase==='finished')).concluded,false)
+    console.log('混合客户端回退到全量帧通过')
+    return
+  }
+  const first=active[0]
+  assert.ok(first.frame>0 && first.base===first.frame)
+  const delta=await g.take('siege',m=>m.base===first.frame && m.units.some(Array.isArray))
+  assert.ok(JSON.stringify(delta.units).length<JSON.stringify(first.units).length)
+  const point={ kind:'bolt', x:920, y:520 }
+  if (map===1) {
+    const start=Date.now()
+    h.close()
+    await g.take('siege',m=>m.substitute===h.name)
+    const end=await g.take('siege',m=>m.phase==='finished',35000)
+    assert.ok(Date.now()-start>=29500)
+    assert.ok(!end.concluded && end.winner==='attack' && end.reason.includes('30'))
+    console.log('断线保留超过 30 秒才判离场，不发完赛奖励')
+    return
+  }
+  if (map===2) {
+    h.send('siegeProbe',{stamp:123})
+    await h.take('siegePong')
+    const duplicate=await connect(h.name)
+    duplicate.send('join',{mode:'siege',party:id,token:team[1].token,role:'tank',siegeV2:true,resume:true})
+    await duplicate.take('joinFailed')
+    duplicate.close()
+    await delay(8300)
+    const reclaimed=await enter(team[1],true,true)
+    const fresh=await reclaimed.take('siege',phase)
+    assert.ok(!fresh.substitute && fresh.frame===fresh.base)
+    await delay(300)
+    reclaimed.send('siegeCall',{kind:'help'})
+    await k.take('siege',m=>m.call?.by===h.name)
+    reclaimed.send('siegeQuit')
+    await g.take('siege',m=>m.phase==='finished')
+    console.log('拒绝重复连接、半开续接和原连接清理通过')
+    return
+  }
+  if (k) {
+    h.send('siegeCall',{kind:'help'})
+    h.send('siegeGhost',point)
+    const privateFrame=await k.take('siege',m=>m.call && m.ghost)
+    assert.equal(privateFrame.call.by,h.name)
+    const publicFrame=await g.take('siege',m=>m.frame>=privateFrame.frame)
+    assert.ok(!publicFrame.call && !publicFrame.ghost)
+    g.send('siegeQuit')
+    const result=await k.take('siege',m=>m.phase==='finished')
+    assert.ok(!result.concluded && !result.contributions)
+    console.log('攻守信号、预建隐私、主动离开通过')
+    return
+  }
+  g.send('siegeProbe',{stamp:123})
+  assert.equal((await g.take('siegePong')).stamp,123)
+  g.send('siegePlace',point)
+  const tower=(await g.take('siege',m=>m.units.some(u=>u.kind==='bolt'))).units.find(u=>u.kind==='bolt')
+  g.send('siegeBuilding',{id:tower.id,action:'armor'})
+  const armor=(await g.take('siege',m=>m.units.some(u=>u.armored))).units.find(u=>u.armored)
+  assert.equal(armor.maxHp,2*tower.maxHp)
+  assert.equal(armor.stats.power,tower.stats.power)
+  h.close()
+  const held=await g.take('siege',m=>m.substitute===h.name)
+  await delay(900)
+  const back=await enter(team[1],true,true)
+  const resumed=await back.take('siege',phase)
+  assert.ok(!resumed.substitute && resumed.frame>held.frame && resumed.frame===resumed.base)
+  assert.equal(resumed.units.filter(u=>u.name===h.name).length,1)
+  await back.take('siege',m=>m.frame>resumed.frame && m.frame===m.base)
+  await g.take('siege',m=>m.wave===1 && m.units.some(u=>u.kind==='imp'),7000)
+  await g.take('siege',m=>m.cache>=0 && m.cacheMs>0,24000)
+  await g.take('siege',m=>m.wave===3 && m.units.some(u=>u.elite),20000)
+  const end=await g.take('siege',m=>m.phase==='finished',8000)
+  assert.ok(end.concluded)
+  assert.equal(end.contributions.find(p=>p.name===g.name).built,1)
+  assert.equal(end.contributions.length,2)
+  console.log('差量、重甲、重连、补给、精英波次和结算通过，首帧/差量单位字节',
+    JSON.stringify(first.units).length,JSON.stringify(delta.units).length)
+}
+
 try {
   await start()
-  if (ferryTest) await Promise.all([soloDefense(), soloAttack(1), soloAttack(2)])
+  if (v2) await Promise.all([upgradedRoom(1,3),upgradedRoom(2,3),upgradedRoom(3,3),upgradedRoom(4,3,true),upgradedRoom(5,2)])
+  else if (ferryTest) await Promise.all([soloDefense(), soloAttack(1), soloAttack(2)])
   else await Promise.all([soloDefense(), soloAttack(1), soloAttack(2), mixed(), dualDefense(true), dualDefense(false)])
 } finally {
   for (const ws of sockets) ws.close()

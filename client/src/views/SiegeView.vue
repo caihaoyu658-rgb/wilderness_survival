@@ -8,6 +8,7 @@ import { feedback } from '@/game/feedback'
 import { closingLights } from '@/game/siege/impact'
 import { meteorHint, meteorInTime, meteorWindow, spendPreview, wardWindow } from '@/game/siege/resonance'
 import DawnCrest from '@/components/DawnCrest.vue'
+import { calls, bestGuard } from '@/game/siege/stream'
 import { useSiege } from '@/game/siege/useSiege'
 import { prefersTouchControls } from '@/game/input'
 import { roleInfo } from '@/game/roles'
@@ -25,7 +26,7 @@ const props=defineProps<{party?:string;role:Role}>()
 const router=useRouter()
 const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
-const { canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+const { call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage,
   mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
   acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes }=useSiege(props)
@@ -38,12 +39,14 @@ const skillHint=computed(()=>{
 const turning=computed(()=>state.value && debrief(state.value,attacker.value,recap.value,
   init.value?.gates?.length?init.value.map:undefined))
 const impact=computed(()=>config.value && hitNote(state.value?.coreHit,config.value,skills))
+const guard=computed(()=>bestGuard(state.value?.contributions??[],init.value?.attacker??''))
 const surge=computed(()=>state.value && tidePrompt(state.value,attacker.value))
 const map=computed(()=>{
   const match=init.value
-  const current=siegeMaps[(match?.map ?? 1)-1]
+  const current=siegeMaps[match?.map===2?1:0]
+  const scene=siegeMaps[(match?.variant??match?.map??1)-1]??current
   // 旧主机没有特殊地形，沿用与战场渲染一致的地图和资源说明。
-  if (!match || match.zones) return current
+  if (!match || match.zones) return {...scene,id:current.id}
   return {...current,art:'/siege/map'+match.map+'.png',name:match.map===1?'翡翠环庭':'暮霞断谷',
     resource:'树木',yieldLabel:'每棵树'}
 })
@@ -217,6 +220,16 @@ function cancelByMouse(e:MouseEvent) {
           :style="{'--pressure':pressure}">
           <canvas ref="canvas" aria-label="水晶攻防战场" @pointerdown.prevent="down" @pointermove="pointerMove"
             @pointerup="up" @pointercancel="resetPointer" @lostpointercapture="lostCapture" @pointerleave="leave" @wheel.prevent="wheel"></canvas>
+          <div v-if="state?.phase==='playing'" class="field-status">
+            <span v-if="state.wave!==undefined">夜巡 · 第 {{state.wave}} 波 · 下波 {{seconds(state.nextWaveMs??0)}}</span>
+            <span v-if="state.substitute">{{state.substitute}} 暂由人机接管</span>
+            <span v-if="feedback.fps && net.ping">{{net.ping}} ms · 抖动 {{net.jitter}} ms{{net.limited?' · 精简特效':''}}</span>
+          </div>
+          <nav v-if="cooperation && state?.phase==='playing' && !drafting" class="team-calls" aria-label="小队信号">
+            <button v-if="state.call" class="locate" @click="pingCamera">定位 · {{calls[state.call.kind]}}</button>
+            <button v-for="(label,key) in calls" :key="key" :title="label" @click="call(key)">{{key==='push'?'进攻':key==='back'?'回防':label.slice(-2)}}</button>
+          </nav>
+          <div v-if="reconnecting && !failure" class="rejoining" role="status">正在重连 · 席位最多保留 30 秒</div>
           <div v-if="surge || (state?.ferry && dispatch)" class="signals">
             <div v-if="surge" class="surge" role="status">{{ surge }}</div>
             <div v-if="state?.ferry && dispatch" class="ferry-signal" :class="state.ferry.leader">
@@ -349,8 +362,10 @@ function cancelByMouse(e:MouseEvent) {
             </button>
           </div>
           <div v-if="building && canManage" class="manage">
-            <button v-if="building.upgradeCost" class="upgrade" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
+            <button v-if="building.upgradeCost" class="upgrade" title="强化：提高生命和效能" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
               @click="manage('upgrade')">强化 <span><SiegeIcon kind="source"/>{{building.upgradeCost}}</span></button>
+            <button v-if="init?.siegeV2 && building.upgradeCost" class="armor" title="重甲：只提高生命上限至两倍，不能再强化"
+              :disabled="!!me?.respawnMs || amount<building.upgradeCost" @click="manage('armor')">重甲 <span>{{building.upgradeCost}}</span></button>
             <button class="sell" :class="{confirm:confirmSell}" :disabled="!!me?.respawnMs" @click="manage('sell')">
               {{confirmSell?'确认回收':'回收'}} <span>+{{refund}}</span>
             </button>
@@ -443,6 +458,16 @@ function cancelByMouse(e:MouseEvent) {
               <span v-if="state.tides?.picked.length">潮印 · {{state.tides.picked.map(k=>tideCards[k].name).join(' / ')}}</span>
               <span v-if="state.participated !== false" class="retry-tip">下局试试：{{turning.tip}}</span>
             </div>
+            <div v-if="state.contributions?.length" class="tally">
+              <b>战局贡献 <template v-if="state.wave!==undefined"> · 夜巡 {{state.wave}} 波</template></b>
+              <div v-for="p in state.contributions" :key="p.name">
+                <strong>{{p.name}} {{p.name===guard?'· 守方 MVP':''}}</strong>
+                <span>{{p.name===init?.attacker?'召唤':'建造'}} {{p.built}} · 伤害 {{p.hits}} · 法术 {{p.spells}}
+                  <template v-if="p.name!==init?.attacker"> · 采集 {{p.harvest}}</template>
+                  <template v-else> · 技能 {{p.skills}}</template>
+                </span>
+              </div>
+            </div>
           </div>
           <div class="result-actions">
             <ReplayActions :party="party" :siege-winner="state.concluded ? state.winner : undefined" />
@@ -474,6 +499,8 @@ function cancelByMouse(e:MouseEvent) {
                 <template v-else-if="lava">每 {{tactics.lavaPeriodMs/1000}} 秒喷发 {{lava.duration/1000}} 秒。熔岩上的地面单位每 {{tactics.lavaTickMs/1000}} 秒受到 {{tactics.lavaDamage}} 点伤害。铁桥和中路始终安全。小地图上带金圈的红点是熔炉强化怪。</template>
                 飞行怪不受影响。
               </p>
+              <p v-if="init?.siegeV2 && !attacker"><b>塔防分支</b> 强化提高生命和效能，重甲将生命上限翻倍。每座塔只能选一次。双人防守可发信号，虚影只提示队友、不扣资源。</p>
+              <p v-if="init?.survival"><b>夜巡</b> 守到计时结束。每 18 秒增援，每三波有一只双倍生命的精英。小地图的绿点是限时秘藏。</p>
               <p v-if="attacker"><b>行军预览</b> 虚线是当前路线，金色短弧标出目标，遇敌后可能转火。{{map.id===1?'蓝点标出沿途的浅水。':'橙点标出沿途的熔岩。'}}</p>
               <p><b>圣坛</b> 每 {{tactics.cycleMs/1000}} 秒换位。{{attacker?'在圈内召唤，怪物会留守争夺。':'英雄走进圈内争夺。'}}独占 {{tactics.captureMs/1000}} 秒，获得 {{tactics.reward}} 生命源，全队攻速提高 {{tactics.boostPct}}%，持续 {{tactics.boostMs/1000}} 秒或至换位。双方同时在场时进度暂停。</p>
               <p v-if="init?.gates?.length"><b>{{map.id===1?'远端水门':'远端熔炉'}}</b> <template v-if="attacker">选牌后点下方路线预览，再点同一路线确认。也可直接在地图选点。</template>在远端圆圈内召唤怪物只需八折，{{map.id===1?'怪物会从对侧出口进场。':'怪物生命额外提高 35%。'}}守方采集附近的{{map.resource}}可获得双倍生命源。</p>

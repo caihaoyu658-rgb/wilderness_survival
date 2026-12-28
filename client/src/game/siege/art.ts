@@ -1,5 +1,5 @@
 const sheets = ['atlas', 'creatures', 'guardians', 'tactics', 'spells']
-const url = (name: string) => '/siege/' + name + '.png'
+const url = (name: string) => '/siege/' + name + (name.startsWith('map') ? '.png' : '.webp')
 
 // 只在已加入攻防房间后预取两张地图共用的图集。切换地图不重复申请。
 export function preloadSheets() {
@@ -21,7 +21,12 @@ export interface ArtProgress { ready: number; total: number; retrying: number }
 async function decode(name: string) {
   const image = new Image()
   image.src = url(name)
-  await image.decode()
+  try { await image.decode() }
+  catch (error) {
+    if (!image.src.endsWith('.webp')) throw error
+    image.src='/siege/'+name+'.png'
+    await image.decode()
+  }
   return image
 }
 

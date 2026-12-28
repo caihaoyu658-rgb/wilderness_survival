@@ -120,7 +120,7 @@ void GameServer::onClose(ConnId id) {
   auto it = sessions_.find(id);
   if (it == sessions_.end()) return;
   if (it->second.room) it->second.room->leave(it->second.playerId);
-  if (it->second.siege) it->second.siege->leave(id);
+  if (it->second.siege) it->second.siege->leave(id, true);
   leaveWaitingRoom(id, it->second);
   sessions_.erase(it);
   // 没人的房间在 tick 里统一删除：开始游戏后大家会断开大厅的连接、重新连进游戏，房间要多留一会儿
@@ -139,6 +139,11 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
   if (!type) return;
 
   if (session.siege) {
+    if (*type == "siegeQuit") {
+      session.siege->leave(id);
+      session.siege = nullptr;
+      return;
+    }
     session.siege->message(id, *msg);
     return;
   }
@@ -365,14 +370,26 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
 
   if (mode == "siege") {
     Party* party = findParty(str(msg.get("party")));
+    const bool modern = msg.get("siegeV2") && msg.get("siegeV2")->boolean().value_or(false);
+    const bool resume = modern && msg.get("resume") && msg.get("resume")->boolean().value_or(false);
+    if (resume && party && party->siege) {
+      // 半开连接可能等不到 TCP 关闭；先解除旧会话，防止其迟到的 onClose 再次触发托管。
+      if (const ConnId old = party->siege->staleSeat(req.name)) {
+        if (auto it = sessions_.find(old); it != sessions_.end() && it->second.siege == party->siege.get()) {
+          it->second.siege = nullptr;
+          party->siege->leave(old, true);
+          ws_.close(old, 4001);
+        }
+      }
+    }
     if (!party || !party->siege || !party->siege->accepts(req.name)) {
       sendJoinFailed(id, "攻防对局已结束或没有你的席位，请回大厅重新组局");
       return;
     }
     leaveWaitingRoom(id, session);
     session.siege = party->siege.get();
-    session.siege->join(id, req.name);
-    accounts().track(session.account, Milestone::Enter);
+    session.siege->join(id, req.name, modern);
+    if (!resume) accounts().track(session.account, Milestone::Enter);
     return;
   }
   Room* room = nullptr;
@@ -543,7 +560,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     } else if (siegeSize) {
       party.siegeSize = siegeSize;
       party.bots = bots;
-      if (const auto* map = msg.get("siegeMap")) party.startLevel = map->number() == 2 ? 1 : 0;
+      if (const auto* map = msg.get("siegeMap")) party.startLevel = static_cast<size_t>(std::clamp(map->number().value_or(1), 1., 5.)) - 1;
       if (humanAttacker) party.attacker = req.name;
     } else if (const auto* arenaSize = msg.get("arenaSize")) {
       party.arenaSize = arenaSize->number().value_or(2) == 3 ? 3 : 2;
@@ -636,7 +653,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     const json::Value* level = msg.get("level");
     auto n = level ? level->number() : std::nullopt;
     if (!n) return;
-    const auto count = party->siegeSize ? 2.0 : static_cast<double>(party->boss ? bossLevels().size() : campaignLevels().size());
+    const auto count = party->siegeSize ? 5.0 : static_cast<double>(party->boss ? bossLevels().size() : campaignLevels().size());
     party->startLevel = static_cast<size_t>(std::clamp(*n, 1.0, count) - 1);
     sendRoomState(*party);
   } else if (type == "kickMember" && isHost) {
@@ -806,7 +823,7 @@ void GameServer::removeEmptyParties(Clock::time_point now) {
 
 std::string GameServer::lobbyMessage() const {
   json::Writer w;
-  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true);
+  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true).key("supportsSiegeV2").boolean(true);
   w.key("supportsExpedition").boolean(true);
   const auto* team = nextTeam();
   w.key("team").beginObject();
@@ -841,7 +858,7 @@ std::string GameServer::lobbyMessage() const {
     if (party->expedition) w.key("expedition").boolean(true);
     w.key("level").integer(party->game ? party->game->currentLevel() : static_cast<long long>(party->startLevel) + 1);
     const auto levels = party->boss ? bossLevels().size() : campaignLevels().size();
-    w.key("levelCount").integer(party->siegeSize ? 2 : static_cast<long long>(levels));
+    w.key("levelCount").integer(party->siegeSize ? 5 : static_cast<long long>(levels));
     if (party->boss) w.key("boss").boolean(true);
     if (party->siegeSize) {
       w.key("siege").boolean(true).key("attacker").string(party->bots.attack ? bots.front().name : party->attacker);

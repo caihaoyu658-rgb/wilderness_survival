@@ -9,7 +9,7 @@ const icon = computed(() => {
   if (guardian) return { backgroundImage: 'url(' + guardian.toDataURL() + ')', backgroundSize: 'contain' }
   const { file,x,y,w,h,width,height } = region(props.kind)
   return {
-    backgroundImage: 'url(/siege/' + file + '.png)',
+    backgroundImage: 'url(/siege/' + file + '.webp)',
     backgroundSize: (100*width/w) + '% ' + (100*height/h) + '%',
     backgroundPosition: (100*x/(width-w)) + '% ' + (100*y/(height-h)) + '%',
   }
