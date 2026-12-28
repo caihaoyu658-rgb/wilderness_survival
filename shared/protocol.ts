@@ -73,6 +73,8 @@ export interface AccountState {
 /** 进入游戏时自己的出战栏和货币（welcome 里），冷却时间以毫秒计 */
 export interface LoadoutState {
   skills: { id: SkillId; cooldown: number; remainingMs?: number }[]
+  /** 射手自带的回身箭，独立于两个出战栏技能。 */
+  backshot?: { cooldown: number; remainingMs?: number }
   item?: { id: ItemId; count: number; remainingMs?: number }
   gold?: number
   diamonds?: number
@@ -469,6 +471,8 @@ export type ClientMessage =
    * (x, y) 是出手时自己的实时位置，服务端用它判定（与服务端记录的位置相差太远时不采信）
    */
   | { type: 'attack'; epoch?: number; dirX: number; dirY: number; x?: number; y?: number }
+  /** 移动方向由客户端提供，服务端从已验证的位置计算落点并反向射击。 */
+  | { type: 'backshot'; epoch?: number; dirX: number; dirY: number }
   /** 释放出战栏第 slot 个技能，(dirX, dirY) 是方向（冲刺用），(x, y) 同 attack */
   | { type: 'skill'; epoch?: number; slot: number; dirX: number; dirY: number; x?: number; y?: number }
   /** 使用出战栏的道具，(dirX, dirY) 是从自己指向瞄准点的向量（炸弹扔到那里，有最远距离） */
@@ -513,6 +517,8 @@ export type ServerMessage =
   /** 本轮移动过的玩家和怪物 */
   | { type: 'positions'; players: Position[]; monsters: Position[] }
   | { type: 'positionCorrection'; epoch: number; x: number; y: number }
+  | { type: 'backshotUsed'; id: string; epoch: number; fromX: number; fromY: number; x: number; y: number; dirX: number; dirY: number; cooldown: number }
+  | { type: 'backshotCooldown'; remainingMs: number }
   | { type: 'bulletFired'; bullet: BulletState }
   /** 子弹命中、撞到障碍物或超出射程 */
   | { type: 'bulletRemoved'; id: number }

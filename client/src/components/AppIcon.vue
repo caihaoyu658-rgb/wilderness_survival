@@ -14,6 +14,7 @@ export type IconName =
   | 'swords'
   | 'shuffle'
   | 'arrow-left'
+  | 'backshot'
   | 'play'
   | 'check'
   | 'shield'
@@ -153,6 +154,9 @@ defineProps<{ name: IconName; size?: number }>()
     <template v-else-if="name === 'arrow-left'">
       <path d="M19 12H5" />
       <path d="M12 19l-7-7 7-7" />
+    </template>
+    <template v-else-if="name === 'backshot'">
+      <path d="M11 12H2l5-4m-5 4 5 4M11 5l6 7-6 7M16 5l6 7-6 7" />
     </template>
     <template v-else-if="name === 'play'">
       <path d="M6 4l14 8-14 8z" fill="currentColor" />

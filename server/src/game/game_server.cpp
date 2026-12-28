@@ -185,6 +185,7 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
   const auto epoch = num("epoch");
   if (!session.room->active() || (session.actionEpoch && !epoch) || (epoch && !session.room->acceptsEpoch(*epoch))) {
     if (*type == "useItem") session.room->syncItem(session.playerId, "战场已切换，本次未使用道具");
+    if (*type == "backshot") session.room->syncBackshot(session.playerId);
     return;
   }
   if (*type == "move") {
@@ -193,6 +194,8 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
   } else if (*type == "attack") {
     auto dx = num("dirX"), dy = num("dirY");
     if (dx && dy) session.room->attack(session.playerId, *dx, *dy, num("x"), num("y"), now);
+  } else if (*type == "backshot") {
+    session.room->backshot(session.playerId, num("dirX").value_or(0), num("dirY").value_or(0), now);
   } else if (*type == "skill") {
     auto slot = num("slot"), dx = num("dirX"), dy = num("dirY");
     if (slot && (*slot == 0 || *slot == 1) && dx && dy) {

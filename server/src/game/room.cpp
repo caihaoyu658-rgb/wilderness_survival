@@ -394,6 +394,65 @@ void Room::slowEnemies(Faction side, double x, double y, double radius, int dura
   }
 }
 
+void Room::syncBackshot(const std::string& playerId) {
+  const Player* p = findPlayer(playerId);
+  if (!p || p->role != Role::Shooter) return;
+  json::Writer w;
+  w.beginObject().key("type").string("backshotCooldown").key("remainingMs").integer(msLeft(p->backshotReadyAt, combatTime()));
+  send_(p->conn, w.endObject().str());
+}
+
+void Room::recordKill(Player& killer) {
+  ++killer.kills;
+  const auto now = combatTime();
+  if (killer.role != Role::Shooter || killer.backshotReadyAt <= now) return;
+  killer.backshotReadyAt = std::max(now, killer.backshotReadyAt - std::chrono::milliseconds(rules::kBackshotKillReductionMs));
+  syncBackshot(killer.id);
+}
+
+void Room::backshot(const std::string& playerId, double dirX, double dirY, Clock::time_point now) {
+  Player* p = findPlayer(playerId);
+  if (!p || p->role != Role::Shooter) return;
+  const double len = std::hypot(dirX, dirY);
+  if (!p->alive || now < p->backshotReadyAt || !std::isfinite(len) || len < 1e-6) {
+    syncBackshot(playerId);
+    return;
+  }
+  const double dx = dirX / len, dy = dirY / len;
+  const double fromX = p->x, fromY = p->y;
+  const double radius = gameConfig().playerRadius;
+  const double distance = rules::kBackshotTiles * world_.tileSize;
+  // 沿直线逐像素检查，撞墙就停，避免斜向滑墙改变回射路线。直接结算位移，不发额外移动额度。
+  const int steps = static_cast<int>(std::ceil(distance));
+  for (int i = 1; i <= steps; ++i) {
+    const double d = distance * i / steps;
+    const double x = fromX + d * dx, y = fromY + d * dy;
+    if (circleBlocked(map_, x, y, radius, world_.tileSize)) break;
+    p->x = x;
+    p->y = y;
+  }
+  p->moved = true;
+  p->backshotReadyAt = now + std::chrono::milliseconds(rules::kBackshotCooldownMs);
+  if (countsParticipation()) p->participation.acted = true;
+
+  json::Writer w;
+  w.beginObject().key("type").string("backshotUsed").key("id").string(p->id).key("epoch").integer(epoch_);
+  w.key("fromX").number(fromX).key("fromY").number(fromY).key("x").number(p->x).key("y").number(p->y);
+  w.key("dirX").number(dx).key("dirY").number(dy).key("cooldown").integer(rules::kBackshotCooldownMs);
+  broadcast(w.endObject().str());
+
+  // 复用射手的弹道和伤害，独立于普攻计时及每第三击效果。
+  const auto& role = roleConfig(p->role);
+  fireBullet({p->id, p->faction}, p->x, p->y, -dx, -dy, role.bulletSpeed, role.bulletRange,
+             role.damage + p->bonusDamage, radius, role.blastRadius, role.knockback);
+  finishSkill(*p, now);
+}
+
+void Room::finishSkill(Player& p, Clock::time_point now) {
+  if (const auto* gear = relicByKey(p.run.relic)) healPlayer(p, gear->skillHeal);
+  afterSkill(p, now);
+}
+
 void Room::useSkill(const std::string& playerId, int slot, double dirX, double dirY, std::optional<double> fromX,
                     std::optional<double> fromY, Clock::time_point now) {
   Player* p = findPlayer(playerId);
@@ -492,8 +551,7 @@ void Room::useSkill(const std::string& playerId, int slot, double dirX, double d
       explode({p->id, p->faction}, x, y, sk.radius, sk.amount, 0, now);
       break;
   }
-  if (const auto* gear = relicByKey(p->run.relic)) healPlayer(*p, gear->skillHeal);
-  afterSkill(*p, now);
+  finishSkill(*p, now);
 }
 
 bool Room::useItem(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
@@ -687,6 +745,11 @@ void Room::writeLoadout(json::Writer& w, const Player& p) const {
     w.endObject();
   }
   w.endArray();
+  if (p.role == Role::Shooter) {
+    w.key("backshot").beginObject().key("cooldown").integer(rules::kBackshotCooldownMs);
+    remaining(p.backshotReadyAt);
+    w.endObject();
+  }
   if (p.item && p.account) {
     w.key("item").beginObject().key("id").string(itemConfig(*p.item).key);
     w.key("count").integer(p.account->itemCount(*p.item));
@@ -922,7 +985,7 @@ void Room::killMonster(Monster& victim, const std::string& killerId) {
   victim.alive = false;
   victim.killedBy = killerId;
   if (Player* killer = findPlayer(killerId)) {
-    killer->kills++;
+    recordKill(*killer);
     accounts().track(killer->account, Milestone::Kill);
     if (killer->kills % 4 == 0 && killer->run.perks.has("harvest")) healPlayer(*killer, 1);
     if (killer->kills % 3 == 0) {

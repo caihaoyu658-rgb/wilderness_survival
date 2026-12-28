@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bindings } from '@/game/bindings'
+import { BACKSHOT_KEY_INDEX, bindings } from '@/game/bindings'
 import { defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { inviteQuery } from '@/services/party'
@@ -90,7 +90,8 @@ function switchMode(next: 'login' | 'register') {
         <h3>和朋友开一局</h3>
         <p>各自在设备上注册账号，进入同一服务器。选「好友竞技」创建房间，朋友从房间列表加入，满员后由房主开局。想一起打怪就选「组队闯关」，也可以一个人挑战。</p>
         <h3>闯关与竞技 · 电脑操作</h3>
-        <p>WASD 移动，鼠标瞄准，按住左键或 1 连续攻击。{{ bindings.battle.join(' / ') }} 释放技能，F 使用道具。</p>
+        <p>WASD 移动，鼠标瞄准，按住左键或 1 连续攻击。{{ bindings.battle.slice(0, 2).join(' / ') }} 释放技能，F 使用道具。</p>
+        <p>射手专属「回身箭」按 {{ bindings.battle[BACKSHOT_KEY_INDEX] }} 或点金色技能按钮，沿移动方向突进 2 格，同时向后射出一箭。停下时沿上次移动方向突进，尚未移动时沿瞄准方向。冷却 4 秒，每击败一个敌人减少 0.5 秒。</p>
         <h3>闯关与竞技 · 手机操作</h3>
         <p>左摇杆移动，右摇杆拖动瞄准并攻击，轻点自动瞄准，按住中心连续攻击。点技能图标释放，在大厅的背包里可以更换装备。</p>
         <h3>BOSS 挑战与装备</h3>

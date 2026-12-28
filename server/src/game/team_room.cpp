@@ -43,7 +43,7 @@ void TeamRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_poin
   // 攻击者可能已经离开房间（子弹还在飞），此时只给队伍加分
   Player* killer = findPlayer(by.id);
   if (killer) {
-    killer->kills++;
+    recordKill(*killer);
     if (killer->account != victim.account) accounts().track(killer->account, Milestone::Kill);
     reward(*killer, gameConfig().rewards.playerKill, 0);
   }

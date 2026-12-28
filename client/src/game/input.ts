@@ -20,10 +20,12 @@ export interface VirtualInput {
   /** 点技能按钮（出战栏的两个技能）、道具按钮的次数；电脑上点 HUD 的技能栏也走这里 */
   skillTaps: number[]
   itemTaps: number
+  /** 射手专属动作独立于两个出战栏技能槽，下一帧消费一次。 */
+  backshot: boolean
 }
 
 export function createVirtualInput(): VirtualInput {
-  return { guideId: '', moveX: 0, moveY: 0, aimX: 0, aimY: 0, aiming: false, autoAt: Infinity, shot: undefined, skillTaps: [0, 0], itemTaps: 0 }
+  return { guideId: '', moveX: 0, moveY: 0, aimX: 0, aimY: 0, aiming: false, autoAt: Infinity, shot: undefined, skillTaps: [0, 0], itemTaps: 0, backshot: false }
 }
 
 export function updateAimStick(input: VirtualInput, x: number, y: number, aiming: boolean, now = performance.now()) {

@@ -86,7 +86,7 @@ function toggleItem(id: ItemId) {
                @equip="(slot, uid) => emit('equipGear', slot, uid)" @salvage="uid => emit('salvageGear', uid)" />
 
     <template v-else-if="tab === 'loadout'">
-      <h3 class="section">出战栏 <small>{{ bindings.battle.join(' / ') }} 放技能，F 用道具。点已装备的格子可卸下。</small></h3>
+      <h3 class="section">出战栏 <small>{{ bindings.battle.slice(0, 2).join(' / ') }} 放技能，F 用道具。点已装备的格子可卸下。</small></h3>
       <div class="loadout">
         <button
           v-for="(id, i) in skillSlots"

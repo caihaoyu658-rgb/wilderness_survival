@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bindings } from '@/game/bindings'
+import { BACKSHOT_KEY_INDEX, bindings } from '@/game/bindings'
 /**
  * 战斗中的技能栏：出战栏的技能和道具（F）。冷却中的格子盖一层由上往下退去的遮罩并显示剩余秒数，
  * 道具显示剩余数量。点格子和按快捷键一样（触屏上就靠点）。
@@ -12,6 +12,10 @@ import AppIcon from './AppIcon.vue'
 
 defineProps<{ slots: ActionSlot[]; touch: boolean }>()
 const emit = defineEmits<{ press: [index: number] }>()
+const backshot = {
+  name: '回身箭', icon: 'backshot', css: '#ffca66',
+  desc: '沿移动方向突进 2 格，反向射出一箭。冷却 4 秒，每击败一个敌人减少 0.5 秒。',
+} as const
 
 // 冷却遮罩要平滑，用自己的时钟（每 100 毫秒）
 const now = ref(Date.now())
@@ -20,7 +24,13 @@ onMounted(() => (timer = setInterval(() => (now.value = Date.now()), 100)))
 onBeforeUnmount(() => clearInterval(timer))
 
 function info(slot: ActionSlot) {
+  if (slot.kind === 'backshot') return backshot
   return slot.kind === 'skill' ? skillInfo(slot.id as SkillId) : itemInfo(slot.id as ItemId)
+}
+
+function hotkey(slot: ActionSlot, index: number) {
+  if (slot.kind === 'backshot') return bindings.battle[BACKSHOT_KEY_INDEX]
+  return slot.kind === 'item' ? 'F' : bindings.battle[index]
 }
 
 /** 冷却还剩多少（0 ~ 1） */
@@ -31,6 +41,7 @@ function cooling(slot: ActionSlot): number {
 
 function secondsLeft(slot: ActionSlot): string {
   const left = (slot.readyAt - now.value) / 1000
+  if (slot.kind === 'backshot' && left > 0) return (Math.ceil(Math.min(slot.cooldown / 1000, left) * 10) / 10).toFixed(1)
   return left >= 1 ? String(Math.ceil(left)) : left > 0 ? left.toFixed(1) : ''
 }
 </script>
@@ -43,13 +54,14 @@ function secondsLeft(slot: ActionSlot): string {
       class="action"
       :class="{ empty: slot.kind === 'item' && !slot.count, cooling: cooling(slot) > 0 }"
       :style="{ '--c': info(slot).css }"
-      :title="`${info(slot).name}（${slot.kind === 'item' ? 'F' : bindings.battle[i]}）：${info(slot).desc}`"
+      :title="`${info(slot).name}（${hotkey(slot, i)}）：${info(slot).desc}`"
+      :aria-label="info(slot).name"
       @pointerdown.prevent="emit('press', i)"
     >
       <AppIcon :name="info(slot).icon" :size="touch ? 22 : 24" />
       <span class="mask" :style="{ height: `${cooling(slot) * 100}%` }"></span>
       <span v-if="secondsLeft(slot)" class="left">{{ secondsLeft(slot) }}</span>
-      <kbd v-if="!touch">{{ slot.kind === 'item' ? 'F' : bindings.battle[i] }}</kbd>
+      <kbd v-if="!touch">{{ hotkey(slot, i) }}</kbd>
       <span v-if="slot.kind === 'item'" class="count">{{ slot.count ?? 0 }}</span>
     </button>
   </div>

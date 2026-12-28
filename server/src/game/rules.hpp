@@ -56,6 +56,10 @@ inline constexpr int kRoomEmptyGraceMs = 20000;
 inline constexpr double kMaxAttackOriginDrift = 80;
 /** 出战栏最多带几个技能 */
 inline constexpr size_t kMaxLoadoutSkills = 2;
+/** 射手专属回身箭，冷却只受击杀减免影响。 */
+inline constexpr int kBackshotTiles = 2;
+inline constexpr int kBackshotCooldownMs = 4000;
+inline constexpr int kBackshotKillReductionMs = 500;
 /** 两次使用道具之间至少隔多久（毫秒），防止连按一下子用掉好几个 */
 inline constexpr int kItemCooldownMs = 800;
 /** 被冰霜新星减速时的移动速度倍率 */

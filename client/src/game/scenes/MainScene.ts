@@ -126,11 +126,11 @@ export interface BossStatus {
   enraged: boolean
 }
 
-/** 出战栏的一个格子（技能或道具），用于界面上的技能栏 */
+/** 技能栏格子，职业专属动作不占用出战栏。 */
 export interface ActionSlot {
-  kind: 'skill' | 'item'
-  id: SkillId | ItemId
-  /** 快捷键 */
+  kind: 'skill' | 'item' | 'backshot'
+  id: SkillId | ItemId | 'backshot'
+  /** 冷却毫秒数 */
   cooldown: number
   /** 下次可以用的时刻（本地 Date.now() 时钟） */
   readyAt: number
@@ -377,6 +377,9 @@ export class MainScene extends Phaser.Scene {
   private touch = false
   /** 最后一次移动的方向：没有瞄准输入时也用作攻击方向 */
   private facing = new Phaser.Math.Vector2(1, 0)
+  private hasMoved = false
+  /** 等待服务端确认回身箭落点，期间不上报起跳处的旧坐标。 */
+  private backshotPendingUntil = 0
   /** 攻击方向：电脑上指向鼠标，触屏上来自攻击摇杆 */
   private aimDir = new Phaser.Math.Vector2(1, 0)
   /** 电脑上鼠标移到过画面里：之后用鼠标瞄准 */
@@ -388,7 +391,7 @@ export class MainScene extends Phaser.Scene {
   /** 突进和击退：在截止时间之前，用这个速度代替（或叠加到）正常移动 */
   private dashUntil = 0
   private dashVel = new Phaser.Math.Vector2()
-  /** 出战栏：技能在前，道具在最后 */
+  /** 技能在前，其后是道具和职业专属动作。 */
   private actions: ActionSlot[] = []
   private itemKey!: Phaser.Input.Keyboard.Key
   private handledSkillTaps: number[] = [0, 0]
@@ -444,13 +447,16 @@ export class MainScene extends Phaser.Scene {
     this.respawnAt = new Map()
     this.alive = this.self.alive
     this.facing = new Phaser.Math.Vector2(1, 0)
+    this.hasMoved = false
+    this.backshotPendingUntil = 0
+    input.backshot = false
     this.aimDir = new Phaser.Math.Vector2(1, 0)
     input.shot = undefined
     this.pendingShot = undefined
     this.mouseAim = false
     this.handledSkillTaps = [...input.skillTaps]
     this.handledItemTaps = input.itemTaps
-    this.actions = actions ?? actionsFrom(welcome.loadout)
+    this.actions = actions ?? actionsFrom(welcome.loadout, this.self.role)
     this.auras = new Map()
     this.mines = new Map()
     this.initialMines = welcome.mines ?? []
@@ -561,6 +567,9 @@ export class MainScene extends Phaser.Scene {
     }
 
     this.updateShields(time)
+    const backshot = this.virtualInput.backshot
+    this.virtualInput.backshot = false
+    if (time >= this.backshotPendingUntil) this.backshotPendingUntil = 0
     const phase = this.campaign?.phase
     if (this.campaign?.draftOpen || (this.mode === 'arena' && !this.arenaLive) || phase === 'cleared' || phase === 'failed' || phase === 'complete') {
       this.edgeMarks.clear()
@@ -581,7 +590,8 @@ export class MainScene extends Phaser.Scene {
         this.handledSkillTaps[slot] = count
         if (tapped) this.useSkill(slot, time)
       })
-      this.syncPosition(time)
+      if (backshot) this.useBackshot(time)
+      if (!this.backshotPendingUntil) this.syncPosition(time)
     } else {
       // 倒下期间的轻点不累积到复活之后
       this.discardAttacks()
@@ -828,6 +838,50 @@ export class MainScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- 技能和道具
 
+  private useBackshot(time: number) {
+    const slot = this.actions.find(a => a.kind === 'backshot')
+    if (!slot || this.backshotPendingUntil || Date.now() < slot.readyAt) return
+    const dir = this.hasMoved ? this.facing : this.aimDir
+    this.syncPosition(time, true)
+    this.client.send({ type: 'backshot', epoch: this.epoch, dirX: dir.x, dirY: dir.y })
+    this.backshotPendingUntil = time + 800
+  }
+
+  private syncBackshot(remainingMs: number) {
+    this.backshotPendingUntil = 0
+    const slot = this.actions.find(a => a.kind === 'backshot')
+    if (!slot) return
+    slot.readyAt = Date.now() + remainingMs
+    this.emitActions()
+  }
+
+  private onBackshot(msg: Extract<ServerMessage, { type: 'backshotUsed' }>) {
+    if (msg.epoch !== (this.epoch ?? 0)) return
+    const { id, x, y, fromX, fromY, dirX, dirY } = msg
+    if (id === this.self.id) {
+      this.syncBackshot(msg.cooldown)
+      if (!this.alive) return
+      this.correctPosition(x, y)
+      this.strike(this.selfView, -dirX, -dirY)
+      playCue('skill')
+    } else {
+      const remote = this.remotes.get(id)
+      if (!remote?.alive) return
+      remote.targetX = x
+      remote.targetY = y
+    }
+    const trail = this.add.graphics().setDepth(8.9)
+    trail.lineStyle(9, 0xffad37, .4).lineBetween(fromX, fromY, x, y)
+    trail.lineStyle(2, 0xffefbb, .9).lineBetween(fromX, fromY, x, y)
+    this.tweens.add({ targets: trail, alpha: 0, duration: 250, onComplete: () => trail.destroy() })
+  }
+
+  /** 等待落点期间仍可攻击和使用道具，由服务端使用其已确认的位置。 */
+  private actionOrigin() {
+    if (this.backshotPendingUntil) return {}
+    return { x: Math.round(this.player.x * 10) / 10, y: Math.round(this.player.y * 10) / 10 }
+  }
+
   private useSkill(slot: number, time: number) {
     // 技能排在出战栏前面，下标就是技能格的序号
     const s = this.actions[slot]
@@ -835,7 +889,7 @@ export class MainScene extends Phaser.Scene {
     // 冲刺朝移动方向（没在移动就朝瞄准方向），其他技能用瞄准方向
     const moving = this.player.body.velocity.lengthSq() > 1
     const dir = s.id === 'dash' && moving ? this.facing.clone() : this.aimDir.clone()
-    this.client.send({ type: 'skill', slot, epoch: this.epoch, dirX: dir.x, dirY: dir.y, x: this.player.x, y: this.player.y })
+    this.client.send({ type: 'skill', slot, epoch: this.epoch, dirX: dir.x, dirY: dir.y, ...this.actionOrigin() })
     // 先按本地估计开始冷却，服务端的 skillUsed 回来再校准
     s.readyAt = Date.now() + s.cooldown
     if (s.id === 'dash') {
@@ -870,7 +924,7 @@ export class MainScene extends Phaser.Scene {
         dy *= range
       }
     }
-    this.client.send({ type: 'useItem', epoch: this.epoch, dirX: dx, dirY: dy, x: this.player.x, y: this.player.y })
+    this.client.send({ type: 'useItem', epoch: this.epoch, dirX: dx, dirY: dy, ...this.actionOrigin() })
     it.readyAt = Date.now() + ITEM_COOLDOWN
     this.emitActions()
   }
@@ -1131,7 +1185,10 @@ export class MainScene extends Phaser.Scene {
     }
 
     const dir = new Phaser.Math.Vector2(dx, dy)
-    if (dir.lengthSq() > 0) this.facing.copy(dir).normalize()
+    if (dir.lengthSq() > 0) {
+      this.facing.copy(dir).normalize()
+      this.hasMoved = true
+    }
     // 归一化，避免斜向移动更快；不同职业的移动速度倍率不同（刺客 1.5 倍）
     // 被冰霜新星减速、喝了疾风药剂时速度跟着变（移动由本地计算）
     const effects = (this.hasAura('slow', time) ? SLOW_FACTOR : 1) * (this.hasAura('haste', time) ? (ITEM_STATS.haste.speed ?? 1) : 1)
@@ -1275,8 +1332,7 @@ export class MainScene extends Phaser.Scene {
       epoch: this.epoch,
       dirX: Math.round(dir.x * 1000) / 1000,
       dirY: Math.round(dir.y * 1000) / 1000,
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
+      ...this.actionOrigin(),
     })
     if (stats.attack === 'melee') {
       if (stats.lunge > 0) {
@@ -1334,14 +1390,22 @@ export class MainScene extends Phaser.Scene {
   }
 
   /** 位置有变化且距上次上报超过间隔时，向服务端发送 */
-  private syncPosition(time: number) {
+  private syncPosition(time: number, force = false) {
     const x = Math.round(this.player.x * 10) / 10
     const y = Math.round(this.player.y * 10) / 10
     if (x === this.lastSentX && y === this.lastSentY) return
-    if (time - this.lastSentAt < SEND_INTERVAL) return
+    if (!force && time - this.lastSentAt < SEND_INTERVAL) return
 
     this.client.send({ type: 'move', x, y, epoch: this.epoch })
     this.lastSentAt = time
+    this.lastSentX = x
+    this.lastSentY = y
+  }
+
+  private correctPosition(x: number, y: number) {
+    this.dashUntil = this.knockUntil = 0
+    this.player.body.reset(x, y)
+    this.placeView(this.selfView, x, y)
     this.lastSentX = x
     this.lastSentY = y
   }
@@ -1522,10 +1586,13 @@ export class MainScene extends Phaser.Scene {
       }
       case 'positionCorrection':
         if (!this.alive || msg.epoch !== (this.epoch ?? 0)) break
-        this.dashUntil = this.knockUntil = 0
-        this.player.body.reset(msg.x, msg.y)
-        this.lastSentX = msg.x
-        this.lastSentY = msg.y
+        this.correctPosition(msg.x, msg.y)
+        break
+      case 'backshotUsed':
+        this.onBackshot(msg)
+        break
+      case 'backshotCooldown':
+        this.syncBackshot(msg.remainingMs)
         break
       case 'positions':
         for (const p of msg.players) {
@@ -2788,7 +2855,7 @@ export class MainScene extends Phaser.Scene {
 }
 
 /** 由 welcome 里的出战栏生成技能栏：道具按 F */
-function actionsFrom(loadout: LoadoutState | undefined): ActionSlot[] {
+function actionsFrom(loadout: LoadoutState | undefined, role: Role): ActionSlot[] {
   const slots: ActionSlot[] = (loadout?.skills ?? []).map((s) => ({
     kind: 'skill',
     id: s.id,
@@ -2798,6 +2865,10 @@ function actionsFrom(loadout: LoadoutState | undefined): ActionSlot[] {
   if (loadout?.item) {
     const { id, count, remainingMs } = loadout.item
     slots.push({ kind: 'item', id, cooldown: ITEM_COOLDOWN, readyAt: remainingMs ? Date.now() + remainingMs : 0, count })
+  }
+  if (role === 'shooter' && loadout?.backshot) {
+    const { cooldown, remainingMs } = loadout.backshot
+    slots.push({ kind: 'backshot', id: 'backshot', cooldown, readyAt: remainingMs ? Date.now() + remainingMs : 0 })
   }
   return slots
 }

@@ -138,7 +138,7 @@
     "shooter": {
       "campaignHp": 1, "campaignHaste": 0,
       "name": "射手",
-      "description": "金羽箭可以飞越水面，遇树木和岩石会被挡住。保持距离，按住攻击可连续射击。",
+      "description": "金羽箭可飞越水面。回身箭（默认空格），沿移动方向突进两格并反向射一箭。冷却 4 秒，每击杀一个敌人减 0.5 秒。",
       "maxHp": 3,
       "speed": 1,
       "attack": "ranged",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bindings } from '@/game/bindings'
+import { BACKSHOT_KEY_INDEX, bindings } from '@/game/bindings'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type Phaser from 'phaser'
@@ -397,6 +397,7 @@ function pressAction(index: number) {
   const slot = actions.value[index]
   if (!slot) return
   if (slot.kind === 'item') virtualInput.itemTaps++
+  else if (slot.kind === 'backshot') virtualInput.backshot = true
   else virtualInput.skillTaps[index]++
 }
 
@@ -446,7 +447,16 @@ function onKeyDown(e: KeyboardEvent) {
   if (key) pressed.add(key)
   if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.defaultPrevented) return
   if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]')) return
-  const slot = bindings.battle.indexOf(e.key.toUpperCase())
+  const space = e.code === 'Space' || e.key === ' '
+  const slot = bindings.battle.indexOf(space ? '空格' : e.key.toUpperCase())
+  if (slot === BACKSHOT_KEY_INDEX) {
+    if (space && e.target instanceof HTMLElement && e.target.closest('button,summary,a')) return
+    if (actions.value.some(slot => slot.kind === 'backshot')) {
+      e.preventDefault()
+      virtualInput.backshot = true
+    }
+    return
+  }
   if (slot >= 0) virtualInput.skillTaps[slot]++
 }
 function onKeyUp(e: KeyboardEvent) {
@@ -455,6 +465,7 @@ function onKeyUp(e: KeyboardEvent) {
 }
 function clearKeys() {
   pressed.clear()
+  virtualInput.backshot = false
 }
 // 鼠标左键在游戏画面上按下时点亮提示（HUD 上的按钮会拦下点击，不算攻击）
 function onMouseDown(e: MouseEvent) {

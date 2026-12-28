@@ -1334,6 +1334,7 @@ void CampaignRoom::placeNewPlayer(Player& p, const JoinRequest& req) {
     }
     p.run = std::move(old.run);
     p.kills = old.kills;
+    p.backshotReadyAt = old.backshotReadyAt;
     p.itemReadyAt = old.itemReadyAt;
     for (size_t i = 0; i < p.skills.size(); ++i) {
       const auto pos = std::find(old.skills.begin(), old.skills.end(), p.skills[i]);

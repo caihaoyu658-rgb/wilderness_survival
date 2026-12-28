@@ -83,7 +83,8 @@ void ArenaRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_poi
   broadcast(w.str());
   if (auto* killer = findPlayer(by.id)) {
     if (killer->account != victim.account) accounts().track(killer->account, Milestone::Kill);
-    if (++killer->kills >= config.target) finish("达到目标分数", killer->name);
+    recordKill(*killer);
+    if (killer->kills >= config.target) finish("达到目标分数", killer->name);
     else publish();
   }
 }

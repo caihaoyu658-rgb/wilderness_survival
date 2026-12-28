@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
           <button type="button" @click="bindings[group.id] = [...group.defaults]">恢复默认</button>
           <label v-for="(label, i) in group.labels" :key="label">{{ label }}
             <select v-model="bindings[group.id][i]">
-              <option v-for="key in choices(group)" :key="key"
+              <option v-for="key in choices(group, i)" :key="key"
                 :disabled="key !== bindings[group.id][i] && bindings[group.id].includes(key)">{{ key }}</option>
             </select>
           </label>

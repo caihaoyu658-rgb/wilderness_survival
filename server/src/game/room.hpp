@@ -76,6 +76,7 @@ class Room {
   void leave(const std::string& playerId, bool voluntary = false);
   // 账号验证后仍需本局凭据；原地换连接，不触发离房、重生或再次发奖。
   bool rebind(const std::string& playerId, ConnId oldConn, ConnId newConn, std::string_view key);
+  void syncBackshot(const std::string& playerId);
   void syncItem(const std::string& playerId, std::string_view reason = {});
   bool acceptsEpoch(double epoch) const { return epoch == epoch_; }
   Clock::time_point combatTime(Clock::time_point wall = Clock::now()) const { return wall - paused_; }
@@ -87,6 +88,7 @@ class Room {
    */
   void attack(const std::string& playerId, double dirX, double dirY, std::optional<double> fromX,
               std::optional<double> fromY, Clock::time_point now);
+  void backshot(const std::string& playerId, double dirX, double dirY, Clock::time_point now);
   /**
    * 释放出战栏第 slot 个技能。(dirX, dirY) 是方向（冲刺用），(fromX, fromY) 和 attack 一样是出手时的实时位置
    */
@@ -170,6 +172,7 @@ class Room {
     std::vector<SkillType> skills;
     /** 每个技能下次可以用的时刻，和 skills 一一对应 */
     std::vector<Clock::time_point> skillReadyAt;
+    Clock::time_point backshotReadyAt{};
     std::optional<ItemType> item;
     Clock::time_point itemReadyAt{};
     /** 护盾持续到这个时刻，之前不受伤害 */
@@ -298,6 +301,7 @@ class Room {
   // ---------------------------------------------------------------- 子类可以使用的工具函数
 
   Player* findPlayer(const std::string& id);
+  void recordKill(Player& killer);
   /**
    * 发射一颗子弹：从射击者（半径 shooterRadius）边缘外侧出发，方向 (dirX, dirY) 须为单位向量。
    * blastRadius 大于 0 时是法球，结束时爆炸（见 explode）
@@ -377,6 +381,7 @@ class Room {
   /** 出手位置：客户端上报的实时位置和服务端记录的相差不远就用前者（见 attack） */
   std::pair<double, double> actionOrigin(const Player& p, std::optional<double> fromX, std::optional<double> fromY) const;
   void writeLoadout(json::Writer& w, const Player& p) const;
+  void finishSkill(Player& p, Clock::time_point now);
   void sendWelcome(const Player& p) const;
   void announceJoin(const Player& p);
   static void writeBullet(json::Writer& w, const Bullet& b);
