@@ -6,13 +6,29 @@
 namespace game {
 using namespace std::chrono_literals;
 
-ArenaRoom::ArenaRoom(SendFn send, std::vector<std::string> roster, Clock::time_point now)
+ArenaRoom::ArenaRoom(SendFn send, std::vector<JoinRequest> roster, Clock::time_point now)
     : Room("arena", {31, 23, 32, roster.size() == 3 ? "arena-tides" : "arena-grove"}, std::move(send)),
-      roster_(std::move(roster)), deadline_(now + 30s) {}
+      roster_(std::move(roster)), deadline_(now + 30s) {
+  if (!duo()) {
+    constexpr Faction colors[] = {Faction::Red, Faction::Blue, Faction::Gold};
+    for (size_t i = 0; i < roster_.size(); ++i) roster_[i].team = colors[i];
+  }
+}
 
-bool ArenaRoom::accepts(const std::string& name) const {
-  return phase_ == "loading" && std::find(roster_.begin(), roster_.end(), name) != roster_.end() &&
-         std::none_of(players_.begin(), players_.end(), [&](const Player& p) { return p.name == name; });
+const JoinRequest* ArenaRoom::seat(const std::string& name) const {
+  for (const auto& member : roster_) if (member.name == name) return &member;
+  return nullptr;
+}
+
+bool ArenaRoom::accepts(const JoinRequest& req) const {
+  const auto* member = seat(req.name);
+  return phase_ == "loading" && !interrupted_ && member && (!duo() || member->role == req.role) &&
+         std::none_of(players_.begin(), players_.end(), [&](const Player& p) { return p.name == req.name; });
+}
+
+void ArenaRoom::onLeaving(const Player&, bool) {
+  // 立即停止 2v2 战斗，等离开者从 players_ 删掉后再广播最终状态。
+  if (duo()) interrupted_ = true;
 }
 
 void ArenaRoom::ready(const std::string& id) {
@@ -20,8 +36,7 @@ void ArenaRoom::ready(const std::string& id) {
 }
 
 void ArenaRoom::placeNewPlayer(Player& p, const JoinRequest&) {
-  constexpr Faction colors[] = {Faction::Red, Faction::Blue, Faction::Gold};
-  p.faction = colors[std::find(roster_.begin(), roster_.end(), p.name) - roster_.begin()];
+  p.faction = *seat(p.name)->team;
   p.maxHp += gameConfig().arena.bonusHp;
   p.hp = p.maxHp;
   p.item.reset();
@@ -31,6 +46,11 @@ void ArenaRoom::placeNewPlayer(Player& p, const JoinRequest&) {
 }
 
 std::pair<double, double> ArenaRoom::respawnPoint(const Player& p) {
+  if (duo()) {
+    // 按开局名单固定上下出生位，不受游戏页面的加载顺序影响。
+    const auto first = std::find_if(roster_.begin(), roster_.end(), [&](const auto& m) { return m.team == p.faction; });
+    return tileCenter(p.faction == Faction::Red ? 4 : 26, first->name == p.name ? 9 : 13);
+  }
   if (p.faction == Faction::Gold) return tileCenter(15, 3);
   return tileCenter(p.faction == Faction::Red ? 4 : 26, roster_.size() == 2 ? 11 : 16);
 }
@@ -38,6 +58,10 @@ std::pair<double, double> ArenaRoom::respawnPoint(const Player& p) {
 void ArenaRoom::writeWelcomeExtras(json::Writer& w) const {
   w.key("arena").beginObject().key("phase").string(phase_).key("seconds").integer(seconds_);
   w.key("target").integer(gameConfig().arena.target).key("winner").string(winner_).key("reason").string(reason_);
+  if (duo()) {
+    w.key("teamScores").beginObject().key("red").integer(redScore_).key("blue").integer(blueScore_).endObject();
+    if (winnerTeam_) w.key("winnerTeam").string(teamName(*winnerTeam_));
+  }
   w.key("scores").beginArray();
   for (const auto& p : players_) {
     w.beginObject().key("name").string(p.name).key("kills").integer(p.kills);
@@ -56,19 +80,20 @@ void ArenaRoom::publish() {
   if (lastState_ != w.str()) broadcast(lastState_ = w.str());
 }
 
-void ArenaRoom::finish(std::string reason, std::string winner) {
+void ArenaRoom::finish(std::string reason, std::string winner, std::optional<Faction> team) {
   if (phase_ == "finished") return;
   if (active() && players_.size() == roster_.size()) {
     concluded_ = true;
     for (auto& player : players_) {
       if (!player.participation.eligible()) continue;
       accounts().track(player.account, Milestone::Arena);
-      if (player.name == winner) accounts().track(player.account, Milestone::ArenaWin);
+      if (team ? player.faction == *team : player.name == winner) accounts().track(player.account, Milestone::ArenaWin);
     }
   }
   phase_ = "finished";
   reason_ = std::move(reason);
   winner_ = std::move(winner);
+  winnerTeam_ = team;
   publish();
 }
 
@@ -83,8 +108,14 @@ void ArenaRoom::onPlayerDown(Player& victim, const Attacker& by, Clock::time_poi
   broadcast(w.str());
   if (auto* killer = findPlayer(by.id)) {
     if (killer->account != victim.account) accounts().track(killer->account, Milestone::Kill);
-    if (++killer->kills >= config.target) finish("达到目标分数", killer->name);
-    else publish();
+    ++killer->kills;
+    if (duo()) {
+      int& score = killer->faction == Faction::Red ? redScore_ : blueScore_;
+      if (++score >= config.target) return finish("达到目标分数", "", killer->faction);
+    } else if (killer->kills >= config.target) {
+      return finish("达到目标分数", killer->name);
+    }
+    publish();
   }
 }
 
@@ -119,6 +150,7 @@ void ArenaRoom::updateHeart(Clock::time_point now) {
 
 void ArenaRoom::tick(double dt, Clock::time_point now) {
   if (phase_ == "finished") return;
+  if (interrupted_) return finish(phase_ == "playing" ? "有玩家离开，本局结束" : "开战前有玩家离开，本局取消", "");
   if (phase_ == "loading") {
     if (players_.size() == roster_.size() &&
         std::all_of(players_.begin(), players_.end(), [](const Player& p) { return p.ready; })) {
@@ -135,6 +167,10 @@ void ArenaRoom::tick(double dt, Clock::time_point now) {
     nextHeart_ = now + std::chrono::milliseconds(gameConfig().arena.heartIntervalMs);
     deadline_ = now + std::chrono::seconds(gameConfig().arena.roundSeconds);
   } else if (active() && now >= deadline_) {
+    if (duo()) {
+      if (redScore_ == blueScore_) return finish("时间到，平局", "");
+      return finish("时间到，最高分队伍获胜", "", redScore_ > blueScore_ ? Faction::Red : Faction::Blue);
+    }
     int best = -1;
     std::string winner;
     for (const auto& p : players_) {

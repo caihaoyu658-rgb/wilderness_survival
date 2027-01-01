@@ -14,6 +14,7 @@ import type {
 
 import { reactive } from 'vue'
 import { SceneInbox } from './SceneInbox'
+import { receiveLatency, resetLagScene, startLatency, stopLatency } from './latency'
 import { ROLE_STATS } from '../../../shared/rules'
 
 // 大厅使用响应式视图，场景直接读取同一组底层数值。
@@ -50,6 +51,7 @@ export interface LobbyInfo {
   supportsSiege: boolean
   supportsSiegeBots: boolean
   supportsExpedition: boolean
+  supportsDuo: boolean
 }
 
 /** 服务端拒绝加入（如未解锁英雄），message 为可直接展示给玩家的原因 */
@@ -99,12 +101,14 @@ export class GameClient {
 
       ws.onmessage = (ev) => {
         const msg = parseMessage(ev.data as string)
+        if (msg.type === 'latencyReply') return receiveLatency(ws, msg)
         if (settled) {
           if (ws.readyState === WebSocket.OPEN && !client.inbox.push(msg, (ev.data as string).length)) {
             ws.close(4002, 'scene backlog')
           }
         } else if (msg.type === 'welcome') {
           finish()
+          startLatency(ws, 'battle')
           resolve({ client, welcome: msg })
         } else if (msg.type === 'joinFailed') {
           fail(new JoinRejectedError(msg.reason))
@@ -112,6 +116,7 @@ export class GameClient {
       }
 
       ws.onclose = (event) => {
+        stopLatency(ws)
         if (!settled) fail(new Error('无法连接服务器'))
         else if (!client.closedByUser) client.onClose?.(event.code)
       }
@@ -119,6 +124,7 @@ export class GameClient {
   }
 
   setHandler(handler: MessageHandler | null) {
+    resetLagScene(this.ws)
     this.inbox.setHandler(handler)
   }
 
@@ -130,6 +136,7 @@ export class GameClient {
     this.closedByUser = true
     this.onClose = null
     this.inbox.close()
+    stopLatency(this.ws)
     this.ws.close()
   }
 }
@@ -176,12 +183,17 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
     handlers.onStatus('connecting')
     ws = new WebSocket(url)
     const socket = ws
-    ws.onopen = () => socket.send(JSON.stringify({ type: 'auth', token }))
+    ws.onopen = () => socket.send(JSON.stringify({ type: 'auth', token, supportsZodiac: true, supportsDuo: true }))
     ws.onmessage = (ev) => {
+      if (stopped || ws !== socket) return
       const msg = parseMessage(ev.data as string)
       switch (msg.type) {
+        case 'latencyReply':
+          receiveLatency(socket, msg)
+          break
         case 'authResult':
-          if (!msg.ok) handlers.onAuthFailed(msg.reason ?? '登录已失效')
+          if (msg.ok) startLatency(socket)
+          else handlers.onAuthFailed(msg.reason ?? '登录已失效')
           break
         case 'account':
           handlers.onAccount(msg.account)
@@ -200,6 +212,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
             supportsSiege: !!msg.supportsSiege,
             supportsSiegeBots: !!msg.supportsSiegeBots,
             supportsExpedition: !!msg.supportsExpedition,
+            supportsDuo: !!msg.supportsDuo,
           })
           break
         case 'room':
@@ -218,6 +231,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
       }
     }
     ws.onclose = () => {
+      stopLatency(socket)
       if (stopped) return
       handlers.onStatus('offline')
       handlers.onRoom(null)
@@ -233,6 +247,7 @@ export function connectLobby(token: string, handlers: LobbyHandlers, url = serve
     close: () => {
       stopped = true
       clearTimeout(retryTimer)
+      if (ws) stopLatency(ws)
       ws?.close()
     },
   }

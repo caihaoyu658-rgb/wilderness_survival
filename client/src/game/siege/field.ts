@@ -11,6 +11,7 @@ import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDus
 import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
 import { feedback, lightEffects } from '../feedback'
 import { presets, renderSize } from '../quality'
+import { lowFrameRate } from '../../net/lagMonitor'
 
 type Motion = Point & {
   face:number; strike:number; hurt:number; moved:number; hp:number
@@ -49,6 +50,7 @@ export class SiegeField {
   private corePulse?: Pulse & {at:number}
   private state?: SiegeState
   private quality = feedback.quality
+  private adaptive = lowFrameRate.value
   private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
@@ -59,7 +61,8 @@ export class SiegeField {
 
   private resize() {
     this.quality=feedback.quality
-    const size=renderSize(1600,1000,this.quality)
+    this.adaptive=lowFrameRate.value
+    const size=renderSize(1600,1000,this.quality,this.adaptive)
     this.c.canvas.width=size.width
     this.c.canvas.height=size.height
   }
@@ -925,13 +928,13 @@ export class SiegeField {
     const hero=!attack && !touchAim ? s.units.find(u=>u.kind==='hero' && u.name===this.init.self) : undefined
     const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
     // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
-    if (this.quality!==feedback.quality) this.resize()
+    if (this.quality!==feedback.quality || this.adaptive!==lowFrameRate.value) this.resize()
     this.pixel=1600/(c.canvas.clientWidth || 1600)/cam.zoom
-    const scale=cam.zoom*presets[this.quality].scale
+    const scale=cam.zoom*c.canvas.width/1600
     c.setTransform(scale,0,0,scale,-cam.left*scale,-cam.top*scale)
     c.drawImage(this.terrain,b.x,b.y)
     if (s.objective) {
-      const ambient=feedback.reduced?0:now
+      const ambient=lightEffects()?0:now
       this.landscape(ambient,s)
       this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)
       this.altars(ambient,s)

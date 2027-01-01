@@ -3,6 +3,7 @@ import type { ClientMessage, Role, ServerMessage } from '../../../../shared/prot
 import type { CardKind, Point, SiegeCard, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
 import { getCurrentUser } from '@/services/auth'
 import { serverUrl } from '@/net/GameClient'
+import { receiveLatency, startLatency, stopLatency } from '@/net/latency'
 import { blocked, boundsOf, buildings, core, distance, gateIndex, gateRadius, monsters, price, spellInfo, spellsFor } from './cards'
 import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
@@ -493,12 +494,15 @@ export function useSiege(props: {party?:string; role:Role}) {
   }
   function fail(reason:string) {
     failure.value=reason
+    stopLatency(socket)
     socket.close()
   }
   async function receive(msg:ServerMessage) {
+    if (msg.type==='latencyReply') return receiveLatency(socket,msg)
     if (msg.type==='joinFailed') return fail(msg.reason)
     if (msg.type==='siegeError') return inform(msg.reason)
     if (msg.type==='siegeInit') {
+      startLatency(socket, 'battle')
       init.value=msg
       if (field) {
         field.init=msg
@@ -608,6 +612,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     socket.onopen=()=>send({type:'join',token:getCurrentUser()?.token??'',mode:'siege',role:props.role,party:props.party})
     socket.onmessage=event=>{if(!stopped) void receive(JSON.parse(event.data) as ServerMessage)}
     socket.onclose=()=>{
+      stopLatency(socket)
       clearTimeout(timeout)
       if (!stopped && !failure.value && state.value?.phase!=='finished') failure.value='与游戏服务器的连接已断开'
     }
@@ -624,6 +629,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     clearTimeout(sellTimer)
     clearTimeout(timeout)
     cancelAnimationFrame(frame)
+    stopLatency(socket)
     socket.close()
     window.removeEventListener('keydown',key)
     window.removeEventListener('keyup',key)

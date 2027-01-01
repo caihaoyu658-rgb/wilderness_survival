@@ -899,6 +899,8 @@ void Room::damageMonster(Monster& victim, int amount, const Attacker& by, double
   const auto* player = by.faction == Faction::Heroes ? findPlayer(by.id) : nullptr;
   const bool crit = player && rollChance(player->run.equipment.crit);
   if (crit) amount = (amount * (150 + player->run.equipment.critDamage) + 50) / 100;
+  // 只在首领的蓄力窗口减伤，奇数向上取整，低伤速射仍然能造成伤害。
+  if (victim.stats->boss && bossBraced()) amount = (amount + 1) / 2;
   victim.hp = std::max(0, victim.hp - amount);
   healOnHit(by);
 
@@ -930,7 +932,7 @@ void Room::killMonster(Monster& victim, const std::string& killerId) {
     }
     const RewardsConfig& rw = gameConfig().rewards;
     const int gold = (victim.stats->boss ? rw.bossKill : rw.monsterKill) * (victim.elite ? rules::kEliteGoldScale : 1);
-    reward(*killer, gold, 0, victim.stats->boss ? "击败首领 " + victim.stats->name : "");
+    reward(*killer, gold, 0, victim.stats->boss ? "击败首领 " + (victim.title ? victim.title : victim.stats->name) : "");
   }
 
   json::Writer killed;
@@ -1139,7 +1141,8 @@ void Room::writeMonsterWarning(json::Writer& w, const Monster& m, int ms) const 
 
 void Room::writeMonster(json::Writer& w, const Monster& m) const {
   w.beginObject();
-  w.key("id").string(m.id).key("type").string(m.stats->key).key("name").string(m.faust ? "星蚀领主 · Faust" : (m.elite ? "精英" : "") + m.stats->name);
+  w.key("id").string(m.id).key("type").string(m.stats->key).key("name")
+      .string(m.title ? m.title : m.faust ? "星蚀领主 · Faust" : (m.elite ? "精英" : "") + m.stats->name);
   if (m.faust) w.key("faust").boolean(true);
   if (m.enraged) w.key("enraged").boolean(true);
   if (m.windup) {

@@ -33,6 +33,7 @@ import JourneyDialog from '@/components/JourneyDialog.vue'
 import { readyCount } from '@/game/journey'
 import BattleSettings from '@/components/BattleSettings.vue'
 import RoomInvite from '@/components/RoomInvite.vue'
+import DuoRoom from '@/components/DuoRoom.vue'
 import {
   inviteQuery, joinable, locateReplay, rememberRoom, replayAttacker,
   replayRoom, roomKind, takeReplay,
@@ -66,12 +67,18 @@ watch(profile, () => saveProfile(profile), { deep: true })
 const lobby = ref<LobbyInfo | null>(null)
 const status = ref<LobbyStatus>('connecting')
 const teamRoom = computed(() => lobby.value?.team)
-const arenaSize = ref<2 | 3>(2)
+const arenaSize = computed({
+  get: () => profile.arenaSize ?? 2,
+  set: (size: 2 | 3 | 4) => { profile.arenaSize = size },
+})
 const expedition = ref(false)
 const bossMode = computed(() => profile.mode === 'boss')
 const adventure = computed(() => bossMode.value || profile.mode === 'campaign')
 const bossLevel = ref(1)
 const arenaMode = computed(() => profile.mode === 'arena')
+const duoMode = computed(() => arenaMode.value && arenaSize.value === 4)
+const activeMode = computed(() => duoMode.value ? 'duo' : profile.mode)
+const needsDuoUpdate = computed(() => duoMode.value && status.value === 'online' && !lobby.value?.supportsDuo)
 const siegeMode = computed(() => profile.mode === 'siege')
 const needsSiegeUpdate = computed(() => siegeMode.value && status.value === 'online' && !lobby.value?.supportsSiege)
 const SiegeLesson = defineAsyncComponent(()=>import('@/components/SiegeLesson.vue'))
@@ -94,11 +101,20 @@ const draftBots = computed(() => {
   return { botAttacker, botDefenders: total - Number(botAttacker) }
 })
 const rooms = computed(() => lobby.value?.rooms.filter(r =>
-  !!r.boss === bossMode.value && !!r.arena === arenaMode.value && !!r.siege === siegeMode.value,
+  !!r.boss === bossMode.value && !!r.arena === arenaMode.value && !!r.siege === siegeMode.value &&
+  (!r.arena || (r.maxPlayers === 4) === duoMode.value),
 ) ?? [])
 const arena = GAME_CONFIG.arena
 /** 自己所在的等待室。进入房间后以服务器下发的阵营和地图为准。 */
 const myRoom = ref<WaitingRoom | null>(null)
+const swapping = ref(false)
+watch(() => myRoom.value?.id, () => { swapping.value = false })
+const myMember = computed(() => myRoom.value?.members.find(m => m.id === myRoom.value?.selfId))
+const myArenaTeam = computed(() => myMember.value?.team)
+const duoReady = computed(() => {
+  const members = myRoom.value?.members ?? []
+  return members.filter(m => m.team === 'red').length === 2 && members.filter(m => m.team === 'blue').length === 2
+})
 watch(() => myRoom.value?.siege, (siege, _, onCleanup) => {
   if (!siege) return
   const release = preloadSheets()
@@ -119,6 +135,22 @@ const busy = computed(() => roomBusy.value || !!replay.value)
 let autoStart = false
 let wantedAttacker: string | undefined
 let replayTimer: number | undefined
+
+function selectMode(mode: GameMode | 'duo') {
+  if (mode === 'duo') arenaSize.value = 4
+  if (mode === 'arena' && arenaSize.value === 4) arenaSize.value = 2
+  profile.mode = mode === 'duo' ? 'arena' : mode
+  roomError.value = ''
+}
+
+function syncArenaSize(room: RoomInfo | WaitingRoom) {
+  if (room.arena) arenaSize.value = room.maxPlayers === 4 ? 4 : room.maxPlayers === 3 ? 3 : 2
+}
+
+// 邀请链接只带竞技场类型，收到房间列表后再选中对应模式。
+watch(invitedRoom, (room, previous) => {
+  if (room && room.id !== previous?.id && !myRoom.value && !busy.value && arenaMode.value) syncArenaSize(room)
+})
 
 function dismissInvite() {
   if (invite.value) void router.replace({ name: 'lobby' })
@@ -153,9 +185,10 @@ const MODES = [
   { id: 'siege', name: '水晶攻防', icon: 'gem', desc: '召怪攻城 · 建塔守灯' },
   { id: 'campaign', name: '组队闯关', icon: 'flag', desc: '1–4 人 · 40 关荒野远征' },
   { id: 'arena', name: '好友竞技', icon: 'swords', desc: '双人决斗 · 三人混战' },
-  { id: 'team', name: '团队对战', icon: 'users', desc: '红蓝阵营 · 随时加入' },
-  { id: 'boss', name: 'BOSS 挑战', icon: 'skull', desc: '1–4 人 · 四场高难首领战 · 掉落永久装备' },
-] as const satisfies readonly { id: GameMode; name: string; icon: string; desc: string }[]
+  { id: 'duo', name: '2v2 组队战', icon: 'shield', desc: '红蓝各两人 · 房主开局' },
+  { id: 'team', name: '自由团战', icon: 'users', desc: '红蓝阵营 · 随时加入' },
+  { id: 'boss', name: 'BOSS 挑战', icon: 'skull', desc: '1–4 人 · 十二生肖与四大首领 · 掉落专属装备' },
+] as const satisfies readonly { id: GameMode | 'duo'; name: string; icon: string; desc: string }[]
 
 const TEAM_OPTIONS: { value: TeamChoice; label: string }[] = [
   { value: 'red', label: '红队' },
@@ -175,7 +208,7 @@ const FEATURE_NAMES: Record<LevelFeature, string> = {
   beacons: '点灯',
   pearls: '运珠', tide: '潮汐', escort: '护送', whirlpool: '涡流',
   tiles: '地刺', mirror: '反弹', shade: '避暑', bounty: '悬赏',
-  buds: '采花', chain: '连杀', turrets: '炮台', beam: '光束', finale: '终章', dragon: '龙巢',
+  buds: '采花', chain: '连杀', turrets: '炮台', beam: '光束', finale: '终章', dragon: '龙巢', zodiac: '生肖',
 }
 
 const selectedRole = computed(() => roleInfo(profile.role))
@@ -338,11 +371,13 @@ function attackRangeText(role: Role): string {
 }
 
 const previewRing = computed(() => {
+  if (duoMode.value && myArenaTeam.value) return TEAM_CSS[myArenaTeam.value]
   if (arenaMode.value) return '#ffce69'
   if (adventure.value) return ALLY_CSS
   return profile.team === 'auto' ? 'var(--accent)' : TEAM_CSS[profile.team]
 })
 const previewModeText = computed(() => {
+  if (duoMode.value) return '2v2 组队战 · ' + (myArenaTeam.value ? TEAM_NAMES[myArenaTeam.value] : '入房后可换队')
   if (arenaMode.value) return (myRoom.value?.maxPlayers ?? arenaSize.value) === 3 ? '双溪渡口 · 三人混战' : '星湖林地 · 双人决斗'
   if (bossMode.value) return BOSS_NAMES[myRoom.value?.startLevel ?? bossLevel.value]
   if (profile.mode === 'campaign') return myRoom.value ? `房间：${myRoom.value.name}` : '创建或加入一个房间'
@@ -350,19 +385,30 @@ const previewModeText = computed(() => {
 })
 const startText = computed(() => {
   if (profile.mode === 'team') return '开始游戏'
+  if (duoMode.value && !myRoom.value) return '创建 2v2 房间'
+  if (duoMode.value && swapping.value) return '请先确认或取消交换'
+  if (duoMode.value && myRoom.value && !duoReady.value) return `等待玩家加入（${myRoom.value.members.length}/4）`
   if (bossMode.value && (!myRoom.value || isHost.value)) return myRoom.value ? '开始挑战' : '创建 BOSS 房间'
   if (!myRoom.value) return siegeMode.value ? '创建攻防房间' : arenaMode.value ? '创建竞技房间' : '创建闯关房间'
   if ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value) return '等待玩家加入…'
   return isHost.value ? '开始游戏' : '等待房主开始…'
 })
-const startDisabled = computed(
-  () => status.value !== 'online' || !account.value || busy.value || needsSiegeUpdate.value || changingBots.value || !!(myRoom.value &&
-    (!isHost.value || ((myRoom.value.arena || myRoom.value.siege) && emptySlots.value))),
-)
+const startDisabled = computed(() => {
+  if (status.value !== 'online' || !account.value || busy.value || needsSiegeUpdate.value ||
+      needsDuoUpdate.value || changingBots.value) return true
+  const room = myRoom.value
+  if (!room) return false
+  if (!isHost.value) return true
+  if (duoMode.value) return !duoReady.value || swapping.value
+  return (room.arena || !!room.siege) && emptySlots.value > 0
+})
 
 function roomStatusText(room: RoomInfo): string {
   if (room.boss) return '待挑战 · ' + BOSS_NAMES[room.level]
   if (room.siege) return `${siegeMaps[room.level - 1]?.name} · ${room.maxPlayers - 1} 守 1 攻`
+  if (room.arena && room.maxPlayers === 4) {
+    return room.teamCounts ? `2v2 · 红队 ${room.teamCounts.red} · 蓝队 ${room.teamCounts.blue}` : '2v2 组队战'
+  }
   if (room.arena) return room.maxPlayers === 2 ? '双人决斗' : '三人混战'
   if (room.expedition) return '星火远征 · ' + (room.status === 'complete' ? '已通关' : '第 ' + room.level + ' 关')
   if (room.status === 'waiting') return `等待开始 · 从第 ${room.level} 关开始`
@@ -411,6 +457,8 @@ function createRoom() {
 function joinRoom(room: RoomInfo) {
   if (busy.value || !account.value || status.value !== 'online' || !canJoin(room) || myRoom.value) return
   profile.mode = roomKind(room)
+  syncArenaSize(room)
+  if (needsDuoUpdate.value) return
   if (room.boss) bossLevel.value = room.level
   roomError.value = ''
   roomBusy.value = true
@@ -455,17 +503,24 @@ function kick(id: string) {
   lobbyConn?.send({ type: 'kickMember', id })
 }
 
+function updateTeams(message: Extract<ClientMessage, { type: 'setArenaTeam' | 'swapArenaTeams' }>) {
+  if (!duoMode.value || !myRoom.value || busy.value || status.value !== 'online') return
+  roomError.value = ''
+  lobbyConn?.send(message)
+}
+
 // 在房间里换英雄，同步给房间里的其他人
-watch(
-  () => profile.role,
-  () => {
-    if (myRoom.value) lobbyConn?.send({ type: 'updateMember', ...member() })
-  },
-  { deep: true },
-)
+const stopRoleSync = watch(() => profile.role, () => {
+  if (myRoom.value) lobbyConn?.send({ type: 'updateMember', ...member() })
+})
 
 /** 游戏页用 profile 选择模式，用地址里的房间 id 重新连接。 */
 function enterGame(roomId: string) {
+  // 房主开局时可能还有换英雄请求在路上，按服务端已锁定的角色入场。
+  if (duoMode.value && myRoom.value?.id === roomId && myMember.value) {
+    stopRoleSync()
+    profile.role = myMember.value.role
+  }
   rememberRoom(myRoom.value?.id === roomId ? myRoom.value : null)
   saveProfile(profile)
   const target = { name: 'game', query: { party: roomId } }
@@ -490,6 +545,11 @@ watch([lobby, account], ([info, a]) => {
   if (!request || !a || !info || myRoom.value || status.value !== 'online') return
   const { team } = request
   profile.mode = team.kind
+  if (team.kind === 'arena') arenaSize.value = team.size
+  if (needsDuoUpdate.value) {
+    cancelReplay()
+    return
+  }
   if (team.host !== playerName) {
     const room = locateReplay(team, info.rooms)
     if (!room) return
@@ -516,6 +576,7 @@ function receiveRoom(room: WaitingRoom | null) {
   if (!room) { resetRequest(); return }
   dismissInvite()
   profile.mode = roomKind(room)
+  syncArenaSize(room)
   if (room.boss) bossLevel.value = room.startLevel
   roomError.value = ''
   if (autoStart) {
@@ -658,19 +719,19 @@ onBeforeUnmount(() => {
         <AppIcon name="flame" :size="18" /><b>绯羽试炼</b><span>每日挑战 · 三选一强化 · 单机</span><strong>挑战 ›</strong>
       </button>
 
-      <div class="lobby-grid" :class="{ 'siege-draft': siegeMode && !myRoom }">
-        <section class="card panel" aria-labelledby="mode-title">
+      <div class="lobby-grid" :class="{ 'siege-draft': siegeMode && !myRoom, 'duo-draft': duoMode && !myRoom }">
+        <section class="card panel" :aria-labelledby="myRoom ? 'room-name' : 'mode-title'">
           <h2 v-if="!myRoom" id="mode-title">游戏模式</h2>
           <div v-if="!myRoom" class="modes" role="radiogroup" aria-labelledby="mode-title">
             <button
               v-for="m in MODES"
               :key="m.id"
               class="mode"
-              :class="[m.id, { selected: profile.mode === m.id }]"
+              :class="[m.id, { selected: activeMode === m.id }]"
               role="radio"
               :disabled="busy"
-              :aria-checked="profile.mode === m.id"
-              @click="profile.mode = m.id; roomError = ''"
+              :aria-checked="activeMode === m.id"
+              @click="selectMode(m.id)"
             >
               <span class="mode-icon">
                 <AppIcon :name="m.icon" :size="24" />
@@ -678,7 +739,7 @@ onBeforeUnmount(() => {
               <span class="mode-body">
                 <span class="mode-title">
                   {{ m.name }}
-                  <AppIcon v-if="profile.mode === m.id" name="check" :size="16" class="mode-check" />
+                  <AppIcon v-if="activeMode === m.id" name="check" :size="16" class="mode-check" />
                 </span>
                 <span class="mode-desc">{{ m.desc }}</span>
               </span>
@@ -734,7 +795,19 @@ onBeforeUnmount(() => {
               <template v-else>无法连接服务器，正在重试…</template>
             </div>
 
-            <BossBriefing v-if="bossMode" :stage="bossLevel" :locked="false" @choose="bossLevel = $event" />
+            <BossBriefing v-if="bossMode" :stage="bossLevel" :locked="false" :gear="account?.gear" @choose="bossLevel = $event" />
+            <template v-else-if="duoMode">
+              <p v-if="needsDuoUpdate" class="room-alert room-error" role="alert">
+                当前服务器还不支持 2v2 组队战。请更新并重启服务端后再建房。
+              </p>
+              <div class="duo-banner">
+                <span><AppIcon name="shield" :size="18" />红队 · 2 人</span>
+                <AppIcon name="swords" :size="23" />
+                <span>蓝队 · 2 人<AppIcon name="shield" :size="18" /></span>
+              </div>
+              <p class="hint">入房后可以换队、选英雄。四人到齐后由房主手动开始，开战后锁定阵容。</p>
+              <p class="hint">全队先得 {{ arena.target }} 分获胜。{{ arena.roundSeconds }} 秒后比分高的一队获胜，同分则平局。</p>
+            </template>
             <template v-else-if="arenaMode">
               <h2>星湖竞技场</h2>
               <div class="sizes">
@@ -811,6 +884,7 @@ onBeforeUnmount(() => {
             </p>
             <p v-else-if="siegeMode" class="hint tight">好友可在水晶攻防列表加入。房主可在开局前更换地图和进攻者。</p>
             <p v-else-if="bossMode" class="hint tight">建房后可单人开始，或等好友加入。开战后锁定阵容。</p>
+            <p v-else-if="duoMode" class="hint tight">建房后可复制邀请链接，好友也可以从下方列表加入。</p>
             <p v-else class="hint tight">{{ arenaMode ? '朋友可在好友竞技列表加入，满员后由房主开始。' : '建房后可选关，单人也能直接开局。' }}</p>
 
             <h2 v-if="(!siegeMode && !bossMode) || rooms.length" id="room-title">房间列表</h2>
@@ -842,8 +916,8 @@ onBeforeUnmount(() => {
           <template v-else>
             <div class="room-head">
               <div class="room-title">
-                <span class="room-label">{{ myRoom.siege ? `水晶攻防 · ${myRoom.maxPlayers - 1} 守 1 攻` : myRoom.expedition ? '星火远征' : '房间' }}</span>
-                <strong class="room-name">{{ myRoom.name }}</strong>
+                <span class="room-label">{{ duoMode ? '2v2 组队战 · 等候室' : myRoom.siege ? `水晶攻防 · ${myRoom.maxPlayers - 1} 守 1 攻` : myRoom.expedition ? '星火远征' : '房间' }}</span>
+                <strong id="room-name" class="room-name">{{ myRoom.name }}</strong>
               </div>
               <button class="btn btn-ghost leave-btn" :disabled="roomBusy" @click="leaveRoom">
                 <AppIcon name="arrow-left" :size="14" />
@@ -856,13 +930,15 @@ onBeforeUnmount(() => {
             </p>
 
             <RoomInvite v-if="emptySlots" :key="myRoom.id" :room="myRoom" />
-            <h2 id="member-title">
+            <h2 v-if="!duoMode" id="member-title">
               成员 {{ myRoom.members.length }}/{{ myRoom.maxPlayers }}
               <small v-if="!myRoom.arena && !myRoom.siege && emptySlots" class="room-capacity">
                 {{ myRoom.members.length === 1 ? '可单人开始 · ' : '' }}还可加入 {{ emptySlots }} 人
               </small>
             </h2>
-            <ul class="members" :class="{ 'siege-members': myRoom.siege }" aria-labelledby="member-title">
+            <DuoRoom v-if="duoMode" :room="myRoom" :busy="busy || status !== 'online'"
+              v-model:swapping="swapping" @change="updateTeams" @kick="kick" />
+            <ul v-else class="members" :class="{ 'siege-members': myRoom.siege }" aria-labelledby="member-title">
               <li v-for="m in myRoom.members" :key="m.id" class="member-row" :class="{ me: m.id === myRoom.selfId }">
                 <SiegeIcon v-if="myRoom.siege" :kind="m.name === myRoom.attacker ? 'drake' : m.role" class="siege-avatar" />
                 <AvatarImage v-else :role="m.role" :size="34" />
@@ -911,7 +987,10 @@ onBeforeUnmount(() => {
               <template v-else-if="defenderBots.length">人机只占用空位。移除人机后，好友就能加入。</template>
               <template v-else>选择一名守护者改为进攻，原进攻者会自动换到守方。</template>
             </p>
-            <BossBriefing v-else-if="myRoom.boss" :stage="myRoom.startLevel" :locked="!isHost" @choose="chooseLevel" />
+            <BossBriefing v-else-if="myRoom.boss" :stage="myRoom.startLevel" :locked="!isHost" :gear="account?.gear" @choose="chooseLevel" />
+            <p v-else-if="duoMode" class="hint">
+              每击败一名对手，全队得 1 分。先得 {{ arena.target }} 分或 {{ arena.roundSeconds }} 秒结束时领先的队伍获胜。开局前可换英雄、在背包更换技能。
+            </p>
             <template v-else-if="myRoom.arena">
               <h2>{{ previewModeText }}</h2>
               <p class="hint">先得 {{ arena.target }} 分或限时结束时领先即可获胜。复活保护 {{ arena.protectionMs / 1000 }} 秒。可在背包更换技能，空技能栏默认携带冲刺和星芒。</p>
@@ -1139,6 +1218,11 @@ onBeforeUnmount(() => {
 }
 
 /* 顶栏 */
+.lobby-header:has(.battle-settings.expanded) {
+  position: relative;
+  z-index: 4;
+}
+
 .lobby-header {
   display: flex;
   align-items: center;
@@ -2268,7 +2352,7 @@ onBeforeUnmount(() => {
   .lobby-grid > section:nth-child(2) { grid-area:1/2/3/3 }
   .lobby-actions { grid-area:2/1; margin:0; padding:0; position:static }
   .start { width:100% }
-  .siege-draft .lobby-actions, .boss-draft .lobby-actions { position:sticky }
+  .siege-draft .lobby-actions, .boss-draft .lobby-actions, .duo-draft .lobby-actions { position:sticky }
   .siege-draft .card:first-child > h2:not(:first-child) { margin-top:16px }
 }
 @media(min-width:1021px) {
@@ -2277,9 +2361,9 @@ onBeforeUnmount(() => {
   .siege-options .btn { padding-inline:6px; gap:5px }
 }
 @media(min-width:1021px) and (max-height:755px) {
-  .siege-draft .card:first-child, .boss-draft .card:first-child { padding-block:14px }
-  .siege-draft .mode, .boss-draft .mode { padding-block:7px }
-  .siege-draft .server-status.standalone, .boss-draft .server-status.standalone { margin-top:8px; padding-block:6px }
+  :is(.siege-draft, .boss-draft, .duo-draft) .card:first-child { padding-block:14px }
+  :is(.siege-draft, .boss-draft, .duo-draft) .mode { padding-block:7px }
+  :is(.siege-draft, .boss-draft, .duo-draft) .server-status.standalone { margin-top:8px; padding-block:6px }
   .siege-options { margin-top:12px }
 }
 .mode {
@@ -2305,6 +2389,25 @@ onBeforeUnmount(() => {
 }
 @media(max-width:560px) { .user-name { display:none } .user { gap:5px } }
 .mode.siege .mode-icon { color: #8bf5ff; background: #7bf3ff20 }
+.mode.duo::before {
+  background:linear-gradient(115deg,#56263de6,#432140cc 51%,#213862db 51.5%,#1a4782cf),url('/camp.png') 50% 58%/cover;
+}
+.mode.duo .mode-icon { color:#ffe5b2; background:linear-gradient(115deg,#f15e6055 49%,#599fff55 51%) }
+.mode.duo .mode-desc { color:#d4dcef }
+.duo-banner {
+  display:grid;
+  grid-template-columns:1fr 28px 1fr;
+  justify-items:center;
+  align-items:center;
+  border:1px solid var(--border-strong);
+  border-radius:var(--radius-sm);
+  margin-top:16px;
+  padding:12px 0;
+  background:linear-gradient(105deg,#772941,#341f38 49.7%,#162943 50%,#205598);
+  color:#ffe3a0;
+}
+.duo-banner span { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:700; color:#ffb9ae }
+.duo-banner span:last-child { color:#b2d9ff }
 .mode.selected { box-shadow:0 0 0 1px var(--accent) }
 .mode.selected .mode-title { color:var(--accent) }
 .mode:hover::before { opacity:.82 }
@@ -2334,7 +2437,6 @@ onBeforeUnmount(() => {
 .preview::before { content:""; position:absolute; left:34px; bottom:20px; width:76px; height:15px; border:2px solid var(--glow); border-radius:50%; box-shadow:0 0 16px var(--glow),inset 0 0 10px var(--glow); z-index:-1 }
 .preview-info strong { font-size:22px; color:var(--glow) }
 @media(max-width:480px), (min-width:761px) and (max-width:940px) { .roles { grid-template-columns:repeat(3,minmax(0,1fr)) } }
-.mode.boss { grid-column:1/-1; flex-direction:row; align-items:center; padding-block:7px }
 .mode.boss::before { background:linear-gradient(90deg,#321f34 10%,#321f34d9 55%,#381b3055),url('/siege/caldera.png') center 48%/cover }
 .mode.boss .mode-icon { color:#ffac80; background:#ff835622 }
 .mode.boss .mode-title { color:#ffd5a1 }

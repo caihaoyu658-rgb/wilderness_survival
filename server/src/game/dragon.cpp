@@ -39,16 +39,21 @@ void CampaignRoom::updateDragon(Clock::time_point now) {
     set(A::Hunt, static_cast<int>(scaledCooldown(m, st.cooldownMs).count()));
   };
 
-  // 龙车落空时留下地火。同一人同时接触多处火焰，每秒只结算一次。
+  // 按玩家合并重叠火种。引爆优先于同帧的旧地火，下一跳至少隔一秒。
   if (std::erase_if(t.points, [&](const Marker& p) { return p.carrier == "fire" && now >= p.expires; }))
     ++t.version;
-  for (const auto& p : t.points) {
-    if (p.carrier != "fire") continue;
-    for (auto& u : players_) {
-      if (!u.alive || now < t.hitUntil[u.id] || std::hypot(u.x-p.x,u.y-p.y) > p.radius) continue;
-      damagePlayer(u, 1, dragon, now);
-      t.hitUntil[u.id] = now + Ms(1000);
-    }
+  const bool ignite = cast.action == A::Cinder && now >= t.next;
+  for (auto& u : players_) {
+    if (!u.alive) continue;
+    auto inside = [&](const char* kind) {
+      return std::any_of(t.points.begin(), t.points.end(), [&](const Marker& p) {
+        return p.carrier == kind && std::hypot(u.x-p.x,u.y-p.y) <= p.radius;
+      });
+    };
+    if (ignite && inside("cinder")) damagePlayer(u, 2, dragon, now);
+    else if (now >= t.hitUntil[u.id] && inside("fire")) damagePlayer(u, 1, dragon, now);
+    else continue;
+    t.hitUntil[u.id] = now + Ms(1000);
   }
   // 追击时龙翼甩出有间隙的火星，近身玩家可在弹幕内侧输出。
   if (cast.action == A::Hunt && st.burstIntervalMs && now - m.lastBurstAt >= scaledCooldown(m, st.burstIntervalMs)) {
@@ -159,6 +164,18 @@ void CampaignRoom::updateDragon(Clock::time_point now) {
       set(A::Blaze, 550);
       break;
     }
+    case A::Blaze:
+      // 龙息结束时锁定脚下，预警期间不再追踪玩家。
+      for (const auto& p : players_)
+        if (p.alive) t.points.push_back({p.x,p.y,76,"cinder"});
+      set(A::Cinder, 1300);
+      break;
+    case A::Cinder:
+      for (auto& p : t.points) {
+        if (p.carrier == "cinder") p = {p.x,p.y,44,"fire",now+Ms(3500)};
+      }
+      hunt();
+      break;
     case A::Tail:
       for (auto& p : players_) {
         const double d = std::hypot(p.x-cast.x,p.y-cast.y);
@@ -198,8 +215,9 @@ void CampaignRoom::updateDragon(Clock::time_point now) {
         if (std::hypot(p.x-safe.x,p.y-safe.y) <= safe.radius) guard = &p;
         else damagePlayer(p,st.damage+3,dragon,now);
       }
-      if (guard) damageMonster(m,15*bossPartySize_,{guard->id,Faction::Heroes});
+      // 先结束蓄力，再结算冰阵反击，反击不受蓄力减伤影响。
       set(A::Eruption, 600);
+      if (guard) damageMonster(m,15*bossPartySize_,{guard->id,Faction::Heroes});
       break;
     }
     case A::Eruption:
@@ -212,7 +230,7 @@ void CampaignRoom::updateDragon(Clock::time_point now) {
 }
 
 void CampaignRoom::writeDragon(json::Writer& w) const {
-  constexpr const char* names[] = {"hunt","breath","blaze","tail","sweep","aim","dive","flight","stunned","nova","eruption"};
+  constexpr const char* names[] = {"hunt","breath","blaze","tail","sweep","aim","dive","flight","stunned","nova","eruption","cinder"};
   const auto& c = trial_.dragon;
   w.key("dragon").beginObject().key("id").string(c.id).key("action").string(names[static_cast<int>(c.action)]);
   w.key("from").beginObject().key("x").number(c.x).key("y").number(c.y).endObject();

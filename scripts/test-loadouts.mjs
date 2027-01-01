@@ -81,7 +81,7 @@ try {
   writeFileSync(data, JSON.stringify(saved))
   server = await heroServer(data)
   const { account, shop } = await auth()
-  assert.equal(account.gear.length, 25)
+  assert.equal(account.gear.length, catalog.length)
   const uid = id => account.gear.find(g => g.id === id).uid
   const equip = (role, slot, uid, ok = true) => shop('equipGear', { role, slot, uid }, ok)
   for (const role of ['invalid', 'smith']) await equip(role, 'helmet', uid('scoutHelm'), false)
@@ -110,7 +110,7 @@ try {
   await equip('tide', 'helmet', uid('tideHelm'))
   const after = await shop('salvageGear', { uid: uid('dawnHelm') })
   assert.equal(after.diamonds, account.diamonds + 2)
-  assert.equal(after.gear.length, 24)
+  assert.equal(after.gear.length, catalog.length - 1)
   await shop('salvageGear', { uid: uid('dawnHelm') }, false)
   await server.stop()
 

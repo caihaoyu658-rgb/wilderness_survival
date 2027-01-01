@@ -18,6 +18,15 @@ test('三档渲染尺寸和水晶攻防的逻辑宽高比', () => {
   }
 })
 
+test('持续低帧时临时降低渲染分辨率，攻防宽高比与原有画质档位保持不变', () => {
+  for (const key of ['smooth', 'hd', 'ultra']) {
+    const original = renderSize(1920, 1080, key)
+    assert.deepEqual(renderSize(1920, 1080, key, true), { width: 1248, height: 702 })
+    assert.deepEqual(renderSize(1600, 1000, key, true), { width: 1040, height: 650 })
+    assert.deepEqual(renderSize(1920, 1080, key), original)
+  }
+})
+
 test('极大窗口限制开销，隐藏窗口不产生 NaN 尺寸', () => {
   for (const [w, h] of [[3840, 2160], [11520, 2160], [1440, 8192], [0, 0]]) {
     const {width, height} = renderSize(w, h, 'ultra')

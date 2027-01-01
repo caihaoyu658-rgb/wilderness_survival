@@ -70,6 +70,21 @@ test('跟队再战按原房主、模式、地图和人数定位，不误入同�
   assert.equal(replayAttacker({team,swap:true}),'乙')
 })
 
+test('2v2 邀请和再战回四人等候室，不加入已经开始的对局或同名双人房', () => {
+  const four = { ...room('', ['甲','乙','丙','丁'], []), siege:false, arena:true }
+  assert.equal(new URL(inviteLink('http://localhost', four)).searchParams.get('kind'), 'arena')
+  assert.equal(lineup({ ...four, siege:true, arena:false }), undefined)
+  const team = lineup(four)
+  const msg = replayRoom({team, swap:false}, 'fox')
+  assert.equal(msg.arenaSize, 4)
+  assert.equal(msg.type, 'createRoom')
+  const open = {id:'52', arena:true, host:'甲', name:msg.roomName, maxPlayers:4, members:['甲'], status:'waiting'}
+  assert.equal(locateReplay(team,[{...open,maxPlayers:2},open]), open)
+  assert.ok(joinable(open))
+  assert.ok(!joinable({...open, status:'playing'}))
+  assert.ok(!joinable({...open, members:team.humans}))
+})
+
 test('竞技场再战不带攻防字段，重开请求只消费一次且不跨账号', () => {
   const arena={...room('', ['甲','乙'], []),siege:false,arena:true}
   rememberRoom(arena)

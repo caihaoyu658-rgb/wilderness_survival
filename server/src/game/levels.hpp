@@ -8,6 +8,8 @@
 
 namespace game {
 
+struct ZodiacSpec;
+
 /** 一波怪物中的一种 */
 struct WaveSpawn {
   MonsterType type;
@@ -28,7 +30,7 @@ struct WaveSpawn {
  */
 enum class LevelFeature {
   None, Fog, Meteors, Defend, Shrink, Survive, Treasure, Elite, Barrels, Beacons,
-  Pearls, Tide, Escort, Whirlpool, Tiles, Mirror, Shade, Bounty, Buds, Chain, Turrets, Beam, Finale, Dragon
+  Pearls, Tide, Escort, Whirlpool, Tiles, Mirror, Shade, Bounty, Buds, Chain, Turrets, Beam, Finale, Dragon, Zodiac
 };
 
 /** 协议中的名字（"fog" / "meteors" / "defend"），None 返回空指针 */
@@ -54,6 +56,7 @@ struct LevelDef {
   struct Challenge {
     LevelFeature middle, finale;
     double hpScale;
+    const ZodiacSpec* zodiac = nullptr;
   } challenge{};
 };
 

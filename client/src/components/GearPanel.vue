@@ -4,6 +4,7 @@ import { GAME_CONFIG } from '../../../shared/config'
 import type { AccountState, GearItem, GearSlot, GearStat, Role } from '../../../shared/protocol'
 import { liveRoles } from '@/net/GameClient'
 import { roleInfo } from '@/game/roles'
+import { FIRST_ZODIAC } from '@/game/zodiac'
 import {
   GEAR, GEAR_COLORS, GEAR_SLOTS, GEAR_SOURCES, GEAR_STATS,
   addItem, effectText, gearBonuses, gearInfo, statText, type GearStats,
@@ -36,9 +37,11 @@ const slots = computed(() => (Object.keys(GEAR_SLOTS) as GearSlot[]).map(key => 
   return { key, items, worn, def: worn ? gearInfo(worn.id) : starter }
 }))
 const selected = computed(() => slots.value.find(entry => entry.key === slot.value)!)
-const catalog = computed(() => GEAR.filter(def => def.slot === slot.value).map(def => ({
-  ...def, count: selected.value.items.filter(item => item.id === def.id).length,
-})))
+const owned = computed(() => new Set(inventory.value.map(item => item.id)))
+const classics = computed(() => GEAR.filter(def => def.slot === slot.value && def.tier < FIRST_ZODIAC))
+const zodiac = GEAR.filter(def => def.tier >= FIRST_ZODIAC)
+const zodiacSlot = computed(() => zodiac.filter(def => def.slot === slot.value))
+const zodiacCount = computed(() => zodiac.filter(def => owned.value.has(def.id)).length)
 
 // 预览开局属性。算换装差值时需保留溢出的部分，例如格挡率从 46% 降到 42% 实战没有损失。
 const rawStats = computed(() => {
@@ -142,10 +145,21 @@ function salvage(uid: number) {
     </div>
   </article>
 
-  <h3>{{ GEAR_SLOTS[slot] }}图鉴 <small>BOSS 掉落自带 2–3 条随机词条</small></h3>
+  <h3>生肖专属 · {{ GEAR_SLOTS[slot] }} <small>全部位已拥有 {{ zodiacCount }}/{{ zodiac.length }} 款</small></h3>
+  <div class="five zodiac">
+    <div v-for="entry in zodiacSlot" :key="entry.id" class="sample" :style="{ '--c': GEAR_COLORS[entry.tier] }">
+      <AppIcon v-if="owned.has(entry.id)" class="collected" name="check" :size="14" />
+      <GearIcon :id="entry.id" :size="44" />
+      <b>{{ entry.name }}</b>
+      <span>{{ effectText(entry) }}</span>
+      <small>{{ GEAR_SOURCES[entry.tier] }}必掉</small>
+      <small>3 条随机词条</small>
+    </div>
+  </div>
+  <h3>经典{{ GEAR_SLOTS[slot] }}图鉴 <small>BOSS 掉落自带 2–3 条随机词条</small></h3>
   <div class="five">
-    <div v-for="entry in catalog" :key="entry.id" class="sample" :style="{ '--c': GEAR_COLORS[entry.tier] }">
-      <AppIcon v-if="entry.count" class="collected" name="check" :size="14" />
+    <div v-for="entry in classics" :key="entry.id" class="sample" :style="{ '--c': GEAR_COLORS[entry.tier] }">
+      <AppIcon v-if="owned.has(entry.id)" class="collected" name="check" :size="14" />
       <GearIcon :id="entry.id" :size="40" />
       <b>{{ entry.name }}</b>
       <span>{{ effectText(entry) }}</span>
@@ -220,6 +234,8 @@ details[open] { color: var(--text-muted) }
 .socket b, .sample b, .name b { color: var(--c) }
 .sample, article { border: 1px solid var(--border); margin-top: 6px }
 .sample { background: linear-gradient(color-mix(in srgb, var(--c) 13%, transparent), #0e1b36) }
+.zodiac { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr) }
+.zodiac .sample { border-color: color-mix(in srgb, var(--c) 38%, var(--border)) }
 .sample small, .sample span { font-size: 11px }
 .collected { position: absolute; top: 4px; right: 4px; color: var(--success) }
 h3 { margin: 16px 0 6px; font-size: 14px }

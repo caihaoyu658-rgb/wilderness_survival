@@ -8,6 +8,7 @@ import { createGame } from '@/game'
 import { lightEffects, playCue } from '@/game/feedback'
 import { newBattleLog, recordHit, recordKill } from '@/game/battleLog'
 import { trialHint } from '@/game/trials'
+import { strikeHint } from '@/game/bossStrikes'
 import { createVirtualInput, prefersTouchControls } from '@/game/input'
 import { attackKind, attackLabel, roleInfo } from '@/game/roles'
 import type { ActionSlot, BossStatus, HudStats, PartyMember, RewardInfo, SelfStatus } from '@/game/scenes/MainScene'
@@ -127,6 +128,11 @@ function onElimination() {
 }
 const trialEndsAt = ref(0)
 let selfId = ''
+const strikeText = computed(() => {
+  const c = campaign.value
+  if (c?.phase !== 'fighting' || !c.trial?.strike || death.value) return ''
+  return strikeHint(c.trial.strike, selfId)
+})
 const objectiveText = computed(() => {
   const c = campaign.value
   if (c?.phase !== 'fighting' || !c.trial) return ''
@@ -151,6 +157,20 @@ const hpColor = computed(() => (hpRatio.value > 0.6 ? '#7fd45a' : hpRatio.value 
 const teammates = computed(() => party.value.filter((m) => !m.self))
 const showRescues = computed(() => teammates.value.length > 0 || report.value.rescues > 0)
 const ranking = computed(() => [...party.value].sort((a, b) => b.kills - a.kills))
+const arenaRanking = computed(() => {
+  const state = arena.value
+  if (!state) return []
+  return [...state.scores].sort((a, b) => {
+    if (state.teamScores && a.team !== b.team) return a.team === (state.winnerTeam ?? 'red') ? -1 : 1
+    return b.kills - a.kills
+  })
+})
+const arenaResult = computed(() => {
+  const state = arena.value
+  if (state?.winnerTeam) return TEAM_NAMES[state.winnerTeam] + (state.winnerTeam === selfTeam.value ? '获胜！你赢了' : '获胜')
+  if (!state?.winner) return '对局结束'
+  return state.winner === playerName ? '你赢了！' : state.winner + ' 获胜'
+})
 const phaseLeft = computed(() => {
   const left = Math.max(0, Math.ceil((phaseEndsAt.value - now.value) / 1000))
   return campaign.value?.draftOpen ? Math.min(10, left) : left
@@ -272,8 +292,9 @@ async function start() {
         onDamage: (amount, source) => recordHit(report.value, amount, source),
         onRescuedAlly: () => { report.value.rescues++ },
         onArena: (state) => {
-          if (state.phase === 'finished' && arena.value?.phase !== 'finished' && state.winner) {
-            playCue(state.winner === playerName ? 'win' : 'loss')
+          if (state.phase === 'finished' && arena.value?.phase !== 'finished' && (state.winnerTeam || state.winner)) {
+            const won = state.winnerTeam ? state.winnerTeam === selfTeam.value : state.winner === playerName
+            playCue(won ? 'win' : 'loss')
           }
           arena.value = state
         },
@@ -357,10 +378,12 @@ function setCampaign(c: CampaignState) {
   }
   if (c.phase === 'complete' && bossMode.value) toasts.value = []
   campaign.value = c
-  if (c.trial) trialEndsAt.value = Date.now() + c.trial.left
+  // 收到新预警时同步刷新本地时钟，避免将上一次定时刷新的间隔加进剩余时间。
+  now.value = Date.now()
+  if (c.trial) trialEndsAt.value = now.value + c.trial.left
   // 服务端给的是"还剩多少毫秒"而不是结束时刻：两台电脑的时钟不一定对得上，
   // 换算成本地时钟的结束时刻，之后用本地时钟倒数即可（误差只有消息在路上的那点延迟）
-  phaseEndsAt.value = Date.now() + c.phaseMs
+  phaseEndsAt.value = now.value + c.phaseMs
   // 全队倒下时由「队伍全灭」横幅接替个人的死亡提示
   if (c.phase === 'failed' || c.phase === 'cleared' || c.phase === 'complete') clearDeath()
 }
@@ -449,7 +472,7 @@ onMounted(() => {
   window.addEventListener('mousedown', onMouseDown)
   window.addEventListener('mouseup', onMouseUp)
   window.addEventListener('blur', clearKeys)
-  clockTimer = setInterval(() => (now.value = Date.now()), 250)
+  clockTimer = setInterval(() => (now.value = Date.now()), bossMode.value ? 100 : 250)
   start()
 })
 
@@ -475,7 +498,7 @@ function backToLobby() {
 
 <template>
   <SiegeView v-if="profile.mode === 'siege'" :party="partyId" :role="profile.role" />
-  <main v-else class="game-page" :class="{ camping: inCamp, touch: touchMode, campaign: !!campaign, challenge: bossMode, 'boss-on': !!boss || !!campaign?.objective }">
+  <main v-else class="game-page" :class="{ lean: lightEffects(), camping: inCamp, touch: touchMode, campaign: !!campaign, challenge: bossMode, 'boss-on': !!boss || !!campaign?.objective }">
     <div ref="container" class="game-container"></div>
     <div class="vignette" aria-hidden="true" :class="{ danger: status === 'playing' && !inCamp && !death && hpRatio > 0 && hpRatio <= .3 }"></div>
 
@@ -499,7 +522,7 @@ function backToLobby() {
             <span class="role-tag" :style="{ color: role.css, borderColor: role.css }">
               <AppIcon :name="role.icon" :size="11" />{{ role.name }}
             </span>
-            <span v-if="selfTeam && !arena" class="team-tag" :class="selfTeam">{{ TEAM_NAMES[selfTeam] }}</span>
+            <span v-if="selfTeam && (!arena || arena.teamScores)" class="team-tag" :class="selfTeam">{{ TEAM_NAMES[selfTeam] }}</span>
           </div>
           <div class="hp-row" role="meter" :aria-valuenow="selfHp.hp" :aria-valuemax="selfHp.maxHp" aria-label="生命值">
             <AppIcon name="heart" :size="12" class="hp-icon" />
@@ -534,7 +557,7 @@ function backToLobby() {
         </div>
       </section>
 
-      <section v-if="campaign && teammates.length" class="hud hud-party panel" aria-label="队友">
+      <section v-if="(campaign || arena?.teamScores) && teammates.length" class="hud hud-party panel" aria-label="队友">
         <div v-for="m in teammates" :key="m.id" class="member" :class="{ down: !m.alive }">
           <AppIcon :name="roleInfo(m.role).icon" :size="13" :style="{ color: roleInfo(m.role).css }" />
           <span class="member-name">{{ m.name }}</span>
@@ -544,7 +567,17 @@ function backToLobby() {
       </section>
 
       <template v-if="arena">
-        <section class="hud hud-score panel arena-score" aria-label="竞技比分">
+        <section v-if="arena.teamScores" class="hud hud-score panel duo-score" aria-label="2v2 队伍比分">
+          <span class="score-team red" :class="{ mine: selfTeam === 'red' }">红队</span>
+          <span class="score-num red">{{ arena.teamScores.red }}</span>
+          <div class="duo-clock">
+            <strong>{{ arena.phase === 'playing' ? Math.floor(arena.seconds/60) + ':' + String(arena.seconds%60).padStart(2,'0') : '2v2' }}</strong>
+            <small>{{ arena.target }} 分制</small>
+          </div>
+          <span class="score-num blue">{{ arena.teamScores.blue }}</span>
+          <span class="score-team blue" :class="{ mine: selfTeam === 'blue' }">蓝队</span>
+        </section>
+        <section v-else class="hud hud-score panel arena-score" aria-label="竞技比分">
           <strong>{{ Math.floor(arena.seconds/60) }}:{{ String(arena.seconds%60).padStart(2,'0') }}</strong>
           <small>{{ arena.target }} 分制</small>
           <span v-for="p in arena.scores" :key="p.name" :style="{color: TEAM_CSS[p.team]}">
@@ -552,21 +585,33 @@ function backToLobby() {
           </span>
         </section>
         <div v-if="arena.phase === 'countdown' || arena.phase === 'loading'" class="banner">
-          <p class="banner-title">{{ arena.scores.length === 3 ? "双溪渡口" : "星湖林地" }}</p>
-          <p class="banner-desc">独立计分 · 先得 {{ arena.target }} 分获胜</p>
+          <template v-if="arena.teamScores && selfTeam">
+            <p class="banner-title">2v2 · 你在{{ TEAM_NAMES[selfTeam] }}</p>
+            <p class="banner-desc">队友免伤 · 全队先得 {{ arena.target }} 分获胜</p>
+          </template>
+          <template v-else>
+            <p class="banner-title">{{ arena.scores.length === 3 ? "双溪渡口" : "星湖林地" }}</p>
+            <p class="banner-desc">独立计分 · 先得 {{ arena.target }} 分获胜</p>
+          </template>
           <p class="banner-count">{{ arena.phase === 'loading' ? '等待玩家就绪…' : arena.seconds }}</p>
         </div>
         <div v-if="arena.phase === 'finished'" class="victory">
           <div class="victory-card panel" role="dialog" aria-label="竞技结算">
             <span class="trophy"><AppIcon name="trophy" :size="30" /></span>
-            <h2>{{ arena.winner ? (arena.winner === playerName ? '你赢了！' : arena.winner + ' 获胜') : '对局结束' }}</h2>
+            <h2>{{ arenaResult }}</h2>
+            <div v-if="arena.teamScores" class="duo-result">
+              <span class="score-num red">红队 {{ arena.teamScores.red }}</span>
+              <span class="score-sep">:</span>
+              <span class="score-num blue">{{ arena.teamScores.blue }} 蓝队</span>
+            </div>
             <p class="victory-time">{{ arena.reason }}</p>
             <p v-if="arena.scores.some(p => p.name === playerName && p.participated === false)" class="victory-time">
               本局未参战，不计任务和成就。下局试试移动或攻击。
             </p>
             <BattleSummary :log="report" />
             <ol class="ranking">
-              <li v-for="p in [...arena.scores].sort((a,b)=>b.kills-a.kills)" :key="p.name" :class="{me:p.name===playerName}">
+              <li v-for="p in arenaRanking" :key="p.name" :class="{me:p.name===playerName}">
+                <span v-if="arena.teamScores" class="team-tag" :class="p.team">{{ TEAM_NAMES[p.team] }}</span>
                 <span class="rank-name">{{ p.name }}</span><span class="rank-kills">{{ p.kills }} 分</span>
               </li>
             </ol>
@@ -602,7 +647,8 @@ function backToLobby() {
           <span class="light-progress">全队已缩短 {{ Math.round(campaign.timeSavedMs / 100) / 10 }} 秒</span>
         </div>
         <div v-else-if="objectiveText" class="level-meta">
-          <span class="light-progress">{{ objectiveText }}</span>
+          <span v-if="strikeText" class="strike-hint">{{ strikeText }}</span>
+          <span v-else class="light-progress">{{ objectiveText }}</span>
           <span class="sep"></span>
           <span v-if="campaign.waveCount > 1">{{ campaign.wave }}/{{ campaign.waveCount }} 波</span>
           <span class="enemies"><AppIcon name="skull" :size="12" />{{ campaign.enemiesLeft }}</span>
@@ -617,9 +663,9 @@ function backToLobby() {
             <span class="survive">坚守 {{ phaseLeft }} 秒</span>
           </template>
         </div>
-        <div v-if="boss && campaign.phase !== 'complete'" class="boss">
+        <div v-if="boss && campaign.phase !== 'complete'" class="boss" :class="{ braced: campaign.trial?.braced }">
           <div class="boss-head">
-            <span>首领 · {{ boss.name }}<b v-if="boss.enraged" class="enraged">狂暴</b></span>
+            <span>{{ campaign.trial?.braced ? '减伤 · ' : '首领 · ' }}{{ boss.name }}<b v-if="boss.enraged" class="enraged">狂暴</b></span>
             <span class="boss-hp">{{ boss.hp }}/{{ boss.maxHp }}</span>
           </div>
           <span class="boss-bar"><span :style="{ width: `${(boss.hp / boss.maxHp) * 100}%` }"></span></span>
@@ -804,6 +850,7 @@ function backToLobby() {
   -webkit-touch-callout: none;
 }
 
+.game-page.lean :deep(.panel) { backdrop-filter: none; -webkit-backdrop-filter: none }
 .game-container {
   position: absolute;
   inset: 0;
@@ -1262,7 +1309,7 @@ function backToLobby() {
 @media(max-width:440px) {
   .streak small { display:none }
   .hud-player .avatar,.hud-player .role-tag { display:none }
-  .hud-player { max-width:calc(100vw - 100px) }
+  .hud-player { max-width:calc(100vw - 114px) }
   .player-info { min-width:0 }
   .player-meta,.run-slots { flex-wrap:wrap }
   .streak { padding:3px 5px; font-size:11px }
@@ -1844,12 +1891,17 @@ kbd.on {
   }
 }
 .victory-card .ranking + button { margin-top:18px }
+.duo-score { background:linear-gradient(100deg,#391e2df5,#121b30fa 44%,#121b30fa 56%,#162f50f5) }
+.duo-clock { display:grid; justify-items:center; padding:0 10px; border-inline:1px solid var(--border); min-width:64px }
+.duo-clock strong { color:var(--accent); font:700 16px var(--mono) }
+.duo-clock small { font-size:11px; color:var(--text-muted) }
+.duo-result { display:flex; align-items:center; justify-content:center; gap:12px; margin:10px 0 }
 .arena-score { white-space:nowrap; max-width:96vw; font: bold 16px var(--mono) }
 .arena-score strong { color:var(--accent) }
 .arena-score span { display:flex; align-items:center; gap:5px }
 .arena-score b { font:600 13px var(--font); color:var(--text); overflow:hidden; text-overflow:ellipsis; max-width: min(6em,10vw) }
 @media(max-width:1080px) {
-  .arena-score { top:96px; gap:8px; padding:7px 10px }
+  .arena-score,.duo-score { top:96px; gap:8px; padding:7px 10px }
 }
 @media(max-height:520px) {
   .hud-player { top:8px; left:8px; padding:5px 8px }
@@ -1875,6 +1927,12 @@ kbd.on {
 @media (max-height:520px) { .run-slots { display:none } }
 @media (max-width:1080px) and (min-height:521px) { .campaign .hud-level { top:114px } }
 .challenge .boss-bar { height:11px }
+.strike-hint { color:#ffce87; font-weight:700; white-space:nowrap }
+.braced .boss-head { color:#a6eaff }
+.braced .boss-bar { border-color:#95dfff }
+.braced .boss-bar span {
+  background:repeating-linear-gradient(120deg,#487fc5 0 7px,#62bce5 7px 10px);
+}
 .challenge .boss-bar::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent 33%,#231523 33% 33.8%,transparent 33.8% 66%,#231523 66% 66.8%,transparent 66.8%) }
 .challenge .victory { overflow:auto; align-items:safe center; touch-action:pan-y }
 .boss-drop {

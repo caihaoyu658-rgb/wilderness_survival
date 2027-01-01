@@ -12,6 +12,7 @@ namespace game {
 namespace {
 
 constexpr size_t kMaxNameChars = 16;
+constexpr auto kTickCostWindow = std::chrono::seconds(3);
 
 /**
  * 去掉首尾空白和控制字符，按字符（而非字节）截断，避免切断中文。全是空白时返回空字符串
@@ -127,6 +128,7 @@ void GameServer::onClose(ConnId id) {
 }
 
 void GameServer::onMessage(ConnId id, std::string_view text) {
+  const auto started = Clock::now();
   ++received_;
   auto it = sessions_.find(id);
   if (it == sessions_.end()) return;
@@ -137,6 +139,40 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
   const json::Value* typeValue = msg->get("type");
   const std::string* type = typeValue ? typeValue->string() : nullptr;
   if (!type) return;
+
+  if (*type == "lagReport") {
+    if (session.account && text.size() <= 1024) handleLagReport(session, *msg, started);
+    return;
+  }
+
+  // 复用当前游戏连接，在分发给大厅、攻防或其他房间前处理，控制帧心跳不受影响。
+  if (*type == "latencyProbe") {
+    if (started < session.nextLatencyProbe) return;
+    const auto* field = msg->get("seq");
+    const auto seq = field ? field->number() : std::nullopt;
+    if (!seq || *seq < 0 || *seq > 9007199254740991.0 || std::trunc(*seq) != *seq) return;
+    session.nextLatencyProbe = started + std::chrono::milliseconds(500);
+
+    // 单线程逐个分发。排队含同批其他连接、读取和拆帧；处理从进入回调到准备回包。
+    // poll 返回前的内核等待、发送缓冲和代理耗时无法在这里测到。
+    json::Writer w;
+    w.beginObject().key("type").string("latencyReply").key("seq").integer(static_cast<long long>(*seq));
+    // 单独报告最近完成的逻辑帧峰值，不能与这条探测消息的处理耗时相加。
+    long long tickMaxUs = 0;
+    for (const auto& sample : recentTickCosts_) {
+      if (sample.finished > started - kTickCostWindow) tickMaxUs = std::max(tickMaxUs, sample.us);
+    }
+    w.key("tickMaxMs").number(tickMaxUs / 1000.0);
+    const long long queueUs = std::chrono::duration_cast<std::chrono::microseconds>(started - ws_.batchReadyAt()).count();
+    const long long processingUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
+    w.key("queueMs").number(queueUs / 1000.0).key("processingMs").number(processingUs / 1000.0)
+        .key("serverMs").number((queueUs + processingUs) / 1000.0).endObject();
+    ws_.send(id, w.str());
+    ++latencyProbes_;
+    maxProbeQueueUs_ = std::max(maxProbeQueueUs_, queueUs);
+    maxProbeProcessingUs_ = std::max(maxProbeProcessingUs_, processingUs);
+    return;
+  }
 
   if (session.siege) {
     session.siege->message(id, *msg);
@@ -206,6 +242,62 @@ void GameServer::onMessage(ConnId id, std::string_view text) {
   }
 }
 
+void GameServer::handleLagReport(const Session& session, const json::Value& msg, Clock::time_point now) {
+  const auto& username = session.account->username;
+  const auto next = nextLagByUser_.find(username);
+  if (next != nextLagByUser_.end() && now < next->second) return;
+
+  const auto reason = str(msg.get("reason"));
+  const auto quality = str(msg.get("quality"));
+  if (reason != "fps" && reason != "stall" && reason != "latency" && reason != "timeout") return;
+  if (quality != "smooth" && quality != "hd" && quality != "ultra") return;
+  const auto* reduced = msg.get("reduced");
+  const auto* adaptive = msg.get("adaptive");
+  if (!reduced || !reduced->boolean() || !adaptive || !adaptive->boolean()) return;
+
+  auto metric = [&](std::string_view key, double limit) -> std::optional<double> {
+    const auto* field = msg.get(key);
+    const auto n = field ? field->number() : std::nullopt;
+    if (!n || !std::isfinite(*n) || *n < 0 || *n > limit) return std::nullopt;
+    return n;
+  };
+  const auto fps = metric("fps", 1000);
+  const auto worst = metric("worstFrameMs", 60000);
+  const auto cap = metric("frameCap", 144);
+  const auto rtt = metric("rttMs", 60000);
+  const auto server = metric("serverMs", 60000);
+  const auto tick = metric("tickMaxMs", 60000);
+  const auto timeouts = metric("timeouts", 20);
+  if (!fps || !worst || !cap || !rtt || !server || !tick || !timeouts || std::trunc(*timeouts) != *timeouts) return;
+  if (*cap != 0 && *cap != 30 && *cap != 60 && *cap != 120 && *cap != 144) return;
+
+  // 重连不重置冷却。给客户端的 30 秒采样间隔留出网络抖动余量，仅有效上报占用额度。
+  if (!lagLogWindow_.allow(now, 60)) return;
+  nextLagByUser_[username] = now + std::chrono::seconds(25);
+
+  // 账号、房间和关卡均取自会话。客户端性能数据仅供排障，绝不拼接原始消息。
+  json::Writer w;
+  w.beginObject().key("username").string(username);
+  w.key("mode").string(session.siege ? "siege" : session.room ? session.room->mode() : "lobby");
+  if (!session.waitingRoom.empty()) w.key("partyId").string(session.waitingRoom);
+  if (session.room || session.siege) {
+    for (const auto& party : parties_) {
+      if (session.siege ? party->siege.get() != session.siege
+                        : party->game.get() != session.room && party->arena.get() != session.room) continue;
+      w.key("partyId").string(party->id);
+      if (party->game) w.key("level").integer(party->game->currentLevel()).key("expedition").boolean(party->expedition);
+      if (party->siege) w.key("siegeMap").integer(static_cast<long long>(party->startLevel) + 1);
+      break;
+    }
+  }
+  w.key("reason").string(reason).key("fps").number(*fps).key("worstFrameMs").number(*worst)
+      .key("frameCap").number(*cap).key("quality").string(quality)
+      .key("reduced").boolean(*reduced->boolean()).key("adaptive").boolean(*adaptive->boolean())
+      .key("rttMs").number(*rtt).key("serverMs").number(*server).key("tickMaxMs").number(*tick)
+      .key("timeouts").number(*timeouts).endObject();
+  util::log("[lag] " + w.str());
+}
+
 bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::string& type, const json::Value& msg) {
   auto authResult = [&](const std::optional<std::string>& error, const std::string& token) {
     json::Writer w;
@@ -248,6 +340,10 @@ bool GameServer::handleAccountMessage(ConnId id, Session& session, const std::st
     // 大厅连接打开后用登录时拿到的令牌认证（令牌存在浏览器里，刷新页面不用重新登录）
     const std::string token = str(msg.get("token"));
     session.account = accounts().byToken(token);
+    const auto* zodiac = msg.get("supportsZodiac");
+    session.legacyLobby = !zodiac || !zodiac->boolean().value_or(false);
+    const auto* duo = msg.get("supportsDuo");
+    session.supportsDuo = duo && duo->boolean().value_or(false);
     authResult(session.account ? std::nullopt : std::optional<std::string>("登录已失效，请重新登录"), token);
     return true;
   }
@@ -393,8 +489,9 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     }
   } else if (mode == "arena") {
     Party* party = findParty(str(msg.get("party")));
-    if (!party || !party->arena || !party->arena->accepts(req.name)) {
-      sendJoinFailed(id, "竞技场已开战或没有你的席位，请回大厅重新组局");
+    if (!party || !party->arena || !party->arena->accepts(req)) {
+      sendJoinFailed(id, party && party->duo() ? "2v2 仅限原队员使用开局英雄入场，开战后不能加入"
+                                               : "竞技场已开战或没有你的席位，请回大厅重新组局");
       return;
     }
     room = party->arena.get();
@@ -526,6 +623,11 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     }
     const auto* size = msg.get("siegeSize");
     if (size && size->number() != 2 && size->number() != 3) return sendRoomError(id, "请选择 1 守 1 攻或 2 守 1 攻");
+    const auto* arena = msg.get("arenaSize");
+    if (arena && (size || (arena->number() != 2 && arena->number() != 3 && arena->number() != 4)))
+      return sendRoomError(id, "请选择 1v1、三人混战或 2v2");
+    if (arena && arena->number() == 4 && !session.supportsDuo)
+      return sendRoomError(id, "请刷新游戏页面后再创建 2v2 房间");
     const size_t siegeSize = size ? static_cast<size_t>(*size->number()) : 0;
     const auto* attack = msg.get("attacker");
     if (siegeSize && attack && !attack->boolean()) return sendRoomError(id, "请选择房主的阵营");
@@ -545,8 +647,9 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       party.bots = bots;
       if (const auto* map = msg.get("siegeMap")) party.startLevel = map->number() == 2 ? 1 : 0;
       if (humanAttacker) party.attacker = req.name;
-    } else if (const auto* arenaSize = msg.get("arenaSize")) {
-      party.arenaSize = arenaSize->number().value_or(2) == 3 ? 3 : 2;
+    } else if (arena) {
+      party.arenaSize = static_cast<size_t>(*arena->number());
+      if (party.duo()) req.team = Faction::Red;
     } else if (const auto* mode = msg.get("expedition")) {
       party.expedition = mode->boolean().value_or(false);
     }
@@ -568,6 +671,9 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       return;
     }
     if (party->id == session.waitingRoom) return;
+    if (party->duo() && !session.supportsDuo) return sendRoomError(id, "请刷新游戏页面后再加入 2v2 房间");
+    if (session.legacyLobby && party->boss && bossLevels()[party->startLevel].challenge.zodiac)
+      return sendRoomError(id, "十二生肖已上线，请刷新游戏页面后再加入该房间。");
     if (party->arena || party->siege || (party->boss && party->started()) || (party->game && party->game->hasPlayer(req.name)) ||
         std::any_of(party->waiting.begin(), party->waiting.end(),
                     [&](const Member& m) { return m.profile.name == req.name; })) {
@@ -586,6 +692,9 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       return;
     }
     leaveWaitingRoom(id, session);
+    if (party->duo()) {
+      req.team = party->arenaTeamSize(Faction::Red) <= party->arenaTeamSize(Faction::Blue) ? Faction::Red : Faction::Blue;
+    }
     party->waiting.push_back({id, req});
     if (party->siegeSize && !party->bots.attack && party->attacker.empty()) party->attacker = req.name;
     session.waitingRoom = party->id;
@@ -599,6 +708,8 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
   auto self = std::find_if(party->waiting.begin(), party->waiting.end(), [&](const Member& m) { return m.conn == id; });
   if (self == party->waiting.end()) return;
   const bool isHost = self == party->waiting.begin();
+  if (party->duo() && type != "leaveRoom" && session.account != self->profile.account)
+    return sendRoomError(id, "换账号前请先退出房间");
 
   if (type == "leaveRoom") {
     leaveWaitingRoom(id, session);
@@ -612,7 +723,33 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       sendRoomError(id, "换账号前请先退出房间");
       return;
     }
-    self->profile = req;
+    self->profile.role = req.role;
+    sendRoomState(*party);
+  } else if (type == "setArenaTeam" || type == "swapArenaTeams") {
+    if (!party->duo()) return sendRoomError(id, "只有 2v2 房间可以调整队伍");
+    auto member = [&](const char* key) {
+      const auto target = str(msg.get(key));
+      return std::find_if(party->waiting.begin(), party->waiting.end(),
+                          [&](const Member& m) { return memberId(m.conn) == target; });
+    };
+    if (type == "swapArenaTeams") {
+      if (!isHost) return sendRoomError(id, "只有房主可以互换队员");
+      auto red = member("redId"), blue = member("blueId");
+      if (red == party->waiting.end() || blue == party->waiting.end() ||
+          red->profile.team != Faction::Red || blue->profile.team != Faction::Blue)
+        return sendRoomError(id, "队伍已变动，请重新选择红蓝队员");
+      std::swap(red->profile.team, blue->profile.team);
+    } else {
+      if (msg.get("id") && !isHost) return sendRoomError(id, "只有房主可以指定队员换队");
+      auto target = msg.get("id") ? member("id") : self;
+      if (target == party->waiting.end()) return sendRoomError(id, "该队员已离开房间");
+      const auto team = str(msg.get("team"));
+      if (team != "red" && team != "blue") return sendRoomError(id, "请选择红队或蓝队");
+      const auto side = team == "red" ? Faction::Red : Faction::Blue;
+      if (target->profile.team != side && party->arenaTeamSize(side) >= 2)
+        return sendRoomError(id, "该队已满，可由房主互换两名队员");
+      target->profile.team = side;
+    }
     sendRoomState(*party);
   } else if (type == "setSiegeBots") {
     if (!isHost) return sendRoomError(id, "只有房主可以设置人机");
@@ -632,7 +769,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       }
     }
     sendRoomError(id, "玩家已离开，请重新指定进攻者");
-  } else if (type == "setRoomLevel" && isHost) {
+  } else if (type == "setRoomLevel" && isHost && !party->arenaSize) {
     const json::Value* level = msg.get("level");
     auto n = level ? level->number() : std::nullopt;
     if (!n) return;
@@ -651,7 +788,20 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     w.beginObject().key("type").string("roomClosed").key("reason").string("你被房主请出了房间").endObject();
     ws_.send(conn, w.str());
     sendRoomState(*party);
+  } else if (type == "startRoom" && party->duo() && !isHost) {
+    return sendRoomError(id, "只有房主可以开始 2v2 对局");
   } else if (type == "startRoom" && isHost) {
+    if (party->boss && bossLevels()[party->startLevel].challenge.zodiac) {
+      bool updateNeeded = false;
+      for (const auto& member : party->waiting) {
+        const auto it = sessions_.find(member.conn);
+        if (it != sessions_.end() && it->second.legacyLobby) {
+          sendRoomError(member.conn, "十二生肖已上线，请刷新游戏页面后重新加入。");
+          updateNeeded = true;
+        }
+      }
+      if (updateNeeded) return sendRoomError(id, "队伍中有旧版客户端，请刷新页面后重新组队。");
+    }
     const auto now = Clock::now();
     if (party->siegeSize) {
       if (party->occupied() != party->siegeSize || (!party->bots.attack && party->attacker.empty())) {
@@ -676,13 +826,20 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
         sendRoomError(id, "等待所有玩家到齐后再开始");
         return;
       }
-      std::vector<std::string> roster;
+      if (party->duo() && (party->arenaTeamSize(Faction::Red) != 2 || party->arenaTeamSize(Faction::Blue) != 2))
+        return sendRoomError(id, "红蓝两队各需要 2 名玩家");
+      std::vector<JoinRequest> roster;
       for (const auto& m : party->waiting) {
-        if (std::find(roster.begin(), roster.end(), m.profile.name) != roster.end()) {
+        if (party->duo()) {
+          const auto it = sessions_.find(m.conn);
+          if (it == sessions_.end() || it->second.account != m.profile.account || !it->second.supportsDuo)
+            return sendRoomError(id, "队员登录状态或版本已变动，请刷新页面重新加入");
+        }
+        if (std::any_of(roster.begin(), roster.end(), [&](const auto& seat) { return seat.name == m.profile.name; })) {
           sendRoomError(id, "每位玩家需要独立账号");
           return;
         }
-        roster.push_back(m.profile.name);
+        roster.push_back(m.profile);
       }
       party->arena = std::make_unique<ArenaRoom>(send_, std::move(roster), now);
     } else {
@@ -703,6 +860,10 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
     }
     party->waiting.clear();
   }
+}
+
+size_t GameServer::Party::arenaTeamSize(Faction team) const {
+  return std::count_if(waiting.begin(), waiting.end(), [&](const Member& m) { return m.profile.team == team; });
 }
 
 void GameServer::Party::removeMember(ConnId id) {
@@ -741,6 +902,7 @@ void GameServer::sendRoomState(const Party& party) {
     auto writeMember = [&](const std::string& id, const JoinRequest& profile) {
       w.beginObject().key("id").string(id).key("name").string(profile.name);
       w.key("role").string(roleConfig(profile.role).key);
+      if (party.duo() && profile.team) w.key("team").string(teamName(*profile.team));
       if (profile.bot) w.key("bot").boolean(true);
       w.endObject();
     };
@@ -807,7 +969,7 @@ void GameServer::removeEmptyParties(Clock::time_point now) {
 std::string GameServer::lobbyMessage() const {
   json::Writer w;
   w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true);
-  w.key("supportsExpedition").boolean(true);
+  w.key("supportsExpedition").boolean(true).key("supportsDuo").boolean(true);
   const auto* team = nextTeam();
   w.key("team").beginObject();
   w.key("limit").integer(teamLimit).key("instances").integer(teams_.size()).key("fresh").boolean(!team);
@@ -848,6 +1010,10 @@ std::string GameServer::lobbyMessage() const {
       w.key("botCount").integer(static_cast<long long>(bots.size()));
     }
     w.key("maxPlayers").integer(party->capacity()).key("arena").boolean(party->arenaSize != 0);
+    if (party->duo()) {
+      w.key("teamCounts").beginObject().key("red").integer(party->arenaTeamSize(Faction::Red));
+      w.key("blue").integer(party->arenaTeamSize(Faction::Blue)).endObject();
+    }
     w.endObject();
   }
   w.endArray().endObject();
@@ -869,14 +1035,20 @@ void GameServer::reportMetrics(long long maxTickLagMs) {
             " accounts=" + std::to_string(accounts().count()) +
             " messages_60s=" + std::to_string(received_) +
             " corrections_60s=" + std::to_string(corrected_) +
+            " latency_probes_60s=" + std::to_string(latencyProbes_) +
+            " max_probe_queue_us=" + std::to_string(maxProbeQueueUs_) +
+            " max_probe_processing_us=" + std::to_string(maxProbeProcessingUs_) +
             " max_tick_lag_ms=" + std::to_string(maxTickLagMs) +
             " save_errors_total=" + std::to_string(accounts().saveErrors()));
-  received_ = corrected_ = 0;
+  received_ = corrected_ = latencyProbes_ = 0;
+  maxProbeQueueUs_ = maxProbeProcessingUs_ = 0;
 }
 
 void GameServer::tick(double dt, Clock::time_point now) {
+  const auto started = Clock::now();
   if (now >= nextAuthSweep_) {
     std::erase_if(authByName_, [now](const auto& entry) { return now >= entry.second.end; });
+    std::erase_if(nextLagByUser_, [now](const auto& entry) { return now >= entry.second; });
     nextAuthSweep_ = now + std::chrono::seconds(30);
   }
   for (auto& team : teams_) team->tick(dt, now);
@@ -907,6 +1079,11 @@ void GameServer::tick(double dt, Clock::time_point now) {
         })) broadcastLobbyIfChanged();
     else lastLobby_.clear();
   }
+
+  const auto finished = Clock::now();
+  while (!recentTickCosts_.empty() && recentTickCosts_.front().finished <= finished - kTickCostWindow)
+    recentTickCosts_.pop_front();
+  recentTickCosts_.push_back({finished, std::chrono::duration_cast<std::chrono::microseconds>(finished - started).count()});
 }
 
 }  // namespace game

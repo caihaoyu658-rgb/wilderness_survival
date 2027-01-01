@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { watch } from 'vue'
+import { lowFrameRate } from '@/net/lagMonitor'
 import { feedback } from './feedback'
 import { createFrameGate, renderSize } from './quality'
 import { MainScene, type MainSceneData } from './scenes/MainScene'
@@ -20,15 +21,17 @@ class BattleGame extends Phaser.Game {
 
 /** 创建 Phaser 游戏实例并挂载到指定 DOM 容器 */
 export function createGame(parent: HTMLElement, data: MainSceneData): Phaser.Game {
-  const size = () => renderSize(parent.clientWidth, parent.clientHeight, feedback.quality)
+  const size = () => renderSize(parent.clientWidth, parent.clientHeight, feedback.quality, lowFrameRate.value)
   const game = new BattleGame({
     type: Phaser.AUTO,
+    powerPreference: 'high-performance',
     // 音效由两种战场共用的按需 Web Audio 播放器负责，避免创建第二个上下文。
     audio: { noAudio: true },
     parent,
     backgroundColor: '#0d1b31',
-    // 保留抗锯齿让圆形和文字更平滑，roundPixels 避免地块之间出现缝隙
+    // 保留纹理插值，省去整屏 WebGL 多重采样。
     antialias: true,
+    antialiasGL: false,
     roundPixels: true,
     scale: {
       mode: Phaser.Scale.NONE,
@@ -49,7 +52,7 @@ export function createGame(parent: HTMLElement, data: MainSceneData): Phaser.Gam
   }
   const observer = new ResizeObserver(resize)
   observer.observe(parent)
-  const stop = watch(() => feedback.quality, resize)
+  const stop = watch([() => feedback.quality, lowFrameRate], resize)
   game.events.once(Phaser.Core.Events.DESTROY, () => {
     observer.disconnect()
     stop()

@@ -13,6 +13,7 @@ const TAU = Math.PI * 2
 export function trialHint(t: TrialState, left: number, self: string, bossMode = false) {
   const wait = Math.ceil(left / 1000) + '秒'
   switch (t.kind) {
+    case 'zodiac': return t.strike?.name ?? (left > 0 ? '反击窗口 · ' + wait : '留意首领蓄力')
     case 'dragon': return dragonHint(t,left,self)
     case 'pearls':
       return (t.points.some(p => p.carrier === self) ? '携珠返回中央' : '拾取珍珠') + ' · ' + t.progress + '/3'

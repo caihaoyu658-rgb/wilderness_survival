@@ -30,7 +30,7 @@ async function begin(stage, size, role = 'tank', prefix = role) {
   host.send('createRoom', { bossLevel: stage, role })
   const { room } = await host.take('room')
   assert.equal(room.boss, true)
-  assert.equal(room.levels.length, 4)
+  assert.equal(room.levels.length, 16)
   assert.equal(room.startLevel, stage)
   assert.ok(room.levels.every(l => l.waves === 1 && l.boss))
   for (const member of group.slice(1)) {
@@ -47,7 +47,7 @@ async function begin(stage, size, role = 'tank', prefix = role) {
     const dimensions = [[45,39], [45,45], [43,43], [35,35]]
     assert.deepEqual([welcome.world.width, welcome.world.height], dimensions[stage - 1])
     assert.equal(welcome.world.tileSize, 32)
-    assert.equal(welcome.campaign.levelCount, 4)
+    assert.equal(welcome.campaign.levelCount, 16)
     assert.equal(welcome.campaign.level, stage)
     assert.equal(welcome.campaign.shards, 0)
   }
@@ -59,8 +59,20 @@ async function begin(stage, size, role = 'tank', prefix = role) {
     }
   }
   const { monster } = await host.take('monsterSpawned', m => m.monster.boss)
-  host.send('move', { x: monster.x + 4, y: monster.y })
+  // 狼王普攻也打 2 点。观测交叉扑袭时站在普攻与冲锋之间，避免混入同额伤害。
+  if (stage === 1 && role === 'tank') stepAside(host, monster, 80)
+  else host.send('move', { x: monster.x + 4, y: monster.y })
   return { group, host, monster }
+}
+
+function stepAside(player, { x, y }, distance) {
+  // 首领出生点是随机的，靠近地图边缘时往内侧走。
+  const { width, tileSize } = player.welcome.world
+  player.send('move', { x: x + (x < width * tileSize / 2 ? distance : -distance), y })
+}
+
+function victims(host, monster, amount) {
+  return host.messages.filter(m => m.type === 'damaged' && m.by === monster.id && m.amount === amount).map(m => m.id)
 }
 
 function checkNoCamp(c) {
@@ -93,6 +105,14 @@ async function dragonPhase(phase, [host, ally], monster) {
     assert.ok(dragon.angle > 0 && dragon.angle < Math.PI / 2)
     await dragonMove(host, 'blaze')
     await hit(me, boss.damage)
+    // 两处火种锁定后只有队员离开，仍站在接下来的扫尾外环。
+    const seeds = (await dragonMove(host, 'cinder')).points.filter(p => p.carrier === 'cinder')
+    assert.equal(seeds.length, 2)
+    ally.send('move', { x: monster.x + 150, y: monster.y })
+    const hunt = await dragonMove(host, 'hunt', t => t.points.some(p => p.carrier === 'fire'))
+    assert.deepEqual(victims(host, monster, 2), [me])
+    assert.deepEqual(hunt.points.filter(p => p.carrier === 'fire' && p.left > 0).map(p => [p.x, p.y]),
+      seeds.map(p => [p.x, p.y]))
     const tail = await dragonMove(host, 'tail')
     assert.ok(tail.dragon.inner < 150 && tail.dragon.radius > 150)
     await dragonMove(host, 'sweep')
@@ -159,11 +179,42 @@ async function win(stage, size, monsterType, phases) {
   assert.equal(first.bossPhase, 1)
   assert.equal(first.trial.kind, phases[0])
   host.send('camp', { epoch: first.epoch, action: 'buy', key: 'blade', revision: 0 })
+  const warning = async kind => {
+    const c = await see(c => c.trial?.strike?.kind === kind)
+    const strike = c.trial.strike
+    assert.ok(c.trial.braced)
+    assert.ok(strike.left > 0 && strike.left <= strike.period && strike.radius > 0)
+    return { ...strike, elapsedMs: c.elapsedMs }
+  }
+  // take 会保留跳过的旧快照，只等本次预警结束后的状态。
+  const resolved = strike => see(c => c.phase === 'fighting' && !c.trial?.strike && c.elapsedMs > strike.elapsedMs)
   if (stage === 1) {
+    const pack = await warning('pack')
+    const [center] = pack.points
+    assert.equal(Math.hypot(center.x - monster.x, center.y - monster.y), 80)
+    await resolved(pack)
+    assert.deepEqual(victims(host, monster, 2), [host.welcome.selfId], '交叉点只判一次')
+    host.send('move', { x: monster.x + 4, y: monster.y })
     const wave = await see(c => c.trial?.cycle === 1, 9000)
     assert.notEqual(wave.trial.points[0].y, first.trial.points[0].y)
   } else if (stage === 2) {
     assert.ok(monster.faust)
+    const ally = group[1]
+    const eclipse = await warning('eclipse')
+    const { x, y } = eclipse.points[0]
+    // 房主先出圈再回位，队员反向走，分别验证内圈和外环。
+    stepAside(host, { x, y }, eclipse.radius + 20)
+    ally.send('move', { x, y })
+    const echo = await warning('echo')
+    assert.deepEqual([echo.points[0].x, echo.points[0].y, echo.inner], [x, y, eclipse.radius])
+    assert.ok(echo.radius > echo.inner)
+    assert.deepEqual(victims(host, monster, 2), [ally.welcome.selfId])
+    host.send('move', { x, y })
+    stepAside(ally, { x, y }, (echo.inner + echo.radius) / 2)
+    await resolved(echo)
+    assert.deepEqual(victims(host, monster, 2), [ally.welcome.selfId, ally.welcome.selfId])
+    host.send('move', { x: monster.x + 4, y: monster.y })
+    ally.send('move', { x: monster.x - 4, y: monster.y })
     const speeds = new Set()
     const { count, speed } = config.monsters.lich.burst
     for (let i = 0; i < count * 2; i++) {
@@ -174,6 +225,28 @@ async function win(stage, size, monsterType, phases) {
   } else if (stage === 3) {
     assert.equal(first.trial.points.length, 2)
     await host.take('monsterPulse', m => m.id === monster.id && m.ms > 0)
+    const chains = await warning('chains')
+    assert.deepEqual(chains.points.map(p => p.carrier).sort(), group.map(p => p.welcome.selfId).sort())
+    const swing = async () => {
+      host.send('attack', { dirX: 1, dirY: 0 })
+      // 炮台也以房主为伤害来源，基础伤害只有 7 点。
+      return (await host.take('damaged', m => m.by === host.welcome.selfId && m.id === monster.id && m.amount > 7)).amount
+    }
+    assert.equal(await swing(), Math.ceil(config.roles.tank.damage / 2))
+    for (const ally of group.slice(1)) {
+      const anchor = chains.points.find(p => p.carrier === ally.welcome.selfId)
+      stepAside(ally, anchor, chains.radius + 16)
+    }
+    const held = await see(c => c.trial?.strike?.kind === 'chains' && c.trial.strike.points.length === 1)
+    assert.equal(held.trial.strike.points[0].carrier, host.welcome.selfId)
+    // 回到原点也不能重新连上。
+    for (const ally of group.slice(1)) {
+      const { x, y } = chains.points.find(p => p.carrier === ally.welcome.selfId)
+      ally.send('move', { x, y })
+    }
+    assert.ok(!(await resolved(chains)).trial.braced)
+    assert.equal(await swing(), config.roles.tank.damage)
+    assert.deepEqual(victims(host, monster, 3), [host.welcome.selfId], '断链不影响仍被锁住的队员')
   } else await dragonPhase(1, group, monster)
   async function attackUntil(check) {
     const timer = setInterval(() => host.send('attack', { dirX: 1, dirY: 0 }), 125)
@@ -198,6 +271,15 @@ async function win(stage, size, monsterType, phases) {
   if (stage === 1) {
     const marked = last.trial.marked || (await see(c => c.trial?.marked)).trial.marked
     assert.notEqual(marked, monster.id)
+    const firstPounce = await warning('pack')
+    const anchor = firstPounce.points[0]
+    stepAside(host, anchor, 100)
+    const second = await see(c => c.trial?.strike?.kind === 'pack' && c.trial.strike.angle !== firstPounce.angle)
+    const followUp = second.trial.strike
+    assert.equal(Math.abs(followUp.points[0].x - anchor.x), 100, '第二扑重新锁定落点')
+    assert.ok(followUp.period < firstPounce.period && followUp.left > 0)
+    host.send('move', { x: monster.x + 4, y: monster.y })
+    await resolved({ elapsedMs: second.elapsedMs })
   } else if (stage === 2) {
     const rotated = await see(c => c.trial?.cycle === 1 && c.bossPhase === 3, 6500)
     assert.notEqual(rotated.trial.points[0].x, last.trial.points[0].x)
@@ -214,6 +296,7 @@ async function win(stage, size, monsterType, phases) {
   assert.equal(next.level, stage)
   assert.equal(next.epoch, first.epoch + 1)
   assert.equal(next.bossPhase, 1)
+  assert.equal(next.trial, undefined)
   assert.ok(next.runs.every(r => !r.gearLoot))
   for (const member of group) {
     const loot = complete.runs.find(r => r.name === member.username).gearLoot
@@ -266,6 +349,21 @@ async function resume() {
   console.log('首领战重连保留生命、原出战栏和技能冷却通过')
 }
 
+async function resumeDuringCast() {
+  const { host } = await begin(3, 1, 'tank', 'chain')
+  const { campaign } = await host.take('campaign', m => m.campaign.trial?.strike?.kind === 'chains')
+  const back = await reconnect(host, 'tank')
+  const { trial } = back.welcome.campaign
+  assert.deepEqual(trial.strike.points, campaign.trial.strike.points)
+  assert.ok(trial.braced && trial.strike.left > 0 && trial.strike.left <= campaign.trial.strike.left)
+  stepAside(back, trial.strike.points[0], trial.strike.radius + 20)
+  const end = await back.take('campaign', m => !m.campaign.trial?.strike)
+  assert.ok(!end.campaign.trial.braced)
+  assert.ok(end.campaign.elapsedMs - campaign.elapsedMs < trial.strike.period, '全部断链提前解除减伤')
+  await back.close()
+  console.log('星链重连保留锚点与计时，拉断提前解除减伤通过')
+}
+
 async function retry() {
   const { host } = await begin(1, 1, 'shooter')
   const down = await host.take('playerKilled')
@@ -297,6 +395,7 @@ try {
     missedCharge(),
     retry(),
     resume(),
+    resumeDuringCast(),
   ])
 } finally {
   await server?.stop()
