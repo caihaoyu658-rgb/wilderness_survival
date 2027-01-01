@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <utility>
 
 namespace game {
 
@@ -237,9 +238,7 @@ void fillRegion(TileMap& map, int width, int height, std::string_view region, in
     for (int x = 0; x < width; ++x) map[y][x] = terrain(x, y);
 }
 
-}  // namespace
-
-TileMap generateMap(int width, int height, std::string_view seed) {
+TileMap baseMap(int width, int height, std::string_view seed) {
   Rng rng(seed);
   TileMap map(height, std::vector<Tile>(width, Tile::Grass));
 
@@ -371,6 +370,56 @@ TileMap generateMap(int width, int height, std::string_view seed) {
     }
   }
 
+  return map;
+}
+
+}  // namespace
+
+// 与 shared/map.ts 一致，356 是当前 44 张地图中不可通行格数排名第 22 的数量。
+TileMap generateMap(int width, int height, std::string_view seed) {
+  TileMap map = baseMap(width, height, seed);
+  int blocked = 0;
+  for (const auto& row : map)
+    for (Tile tile : row) blocked += !isWalkable(tile);
+  if (blocked < 356) return map;
+
+  bool mirror = true;
+  for (int y = 0; y < height && mirror; ++y) {
+    for (int x = 0; x < width; ++x) {
+      if (map[y][x] != map[y][width - 1 - x] || map[y][x] != map[height - 1 - y][x]) {
+        mirror = false;
+        break;
+      }
+    }
+  }
+  const int endX = mirror ? width / 2 : width - 1;
+  const int endY = mirror ? height / 2 : height - 1;
+  int remaining = static_cast<int>(std::round(blocked / (mirror ? 20.0 : 5.0)));
+  Rng rng(seed);
+  // 只清理与可通行区域相邻的格子。四向对称地图每次同时清理四个象限。
+  while (remaining > 0) {
+    std::vector<std::pair<int, int>> edge;
+    for (int y = 1; y < endY; ++y) {
+      for (int x = 1; x < endX; ++x) {
+        if (isWalkable(map[y][x])) continue;
+        if (isWalkable(map[y-1][x]) || isWalkable(map[y+1][x]) ||
+            isWalkable(map[y][x-1]) || isWalkable(map[y][x+1])) edge.emplace_back(x, y);
+      }
+    }
+    if (edge.empty()) break;
+    while (!edge.empty() && remaining > 0) {
+      const int j = rng.between(0, static_cast<int>(edge.size()) - 1);
+      const auto [x, y] = edge[j];
+      edge[j] = edge.back();
+      edge.pop_back();
+      const Tile tile = map[y][x] == Tile::Water ? Tile::Sand : Tile::Grass;
+      map[y][x] = tile;
+      if (mirror) {
+        map[y][width-1-x] = map[height-1-y][x] = map[height-1-y][width-1-x] = tile;
+      }
+      --remaining;
+    }
+  }
   return map;
 }
 

@@ -260,7 +260,7 @@ function regionMap(width: number, height: number, region: Region, n: number): Ti
  * 程序化生成地图：草地为底，随机分布湖泊（带沙滩）、泥地、树木和岩石。
  * 地图中心保留一块空地作为出生点。
  */
-export function generateMap(width: number, height: number, seed: string): TileMap {
+function baseMap(width: number, height: number, seed: string): TileMap {
   const region = REGIONS.find(id => seed.slice(0, -1) === `campaign-${id}-` && /[1-4]$/.test(seed))
   if (region) return regionMap(width, height, region, Number(seed.slice(-1)))
   const layout = layoutFor(seed)
@@ -378,5 +378,43 @@ export function generateMap(width: number, height: number, seed: string): TileMa
     }
   }
 
+  return map
+}
+
+// 当前 44 张不同种子和尺寸的地图中，按不可通行格数排序，第 22 名有 356 格，第 23 名有 352 格。
+export function generateMap(width: number, height: number, seed: string): TileMap {
+  const map = baseMap(width, height, seed)
+  const blocked = map.flat().filter(tile => !isWalkable(tile)).length
+  if (blocked < 356) return map
+
+  // 四向对称地图只在左上角选点，再镜像到其余三个象限。保留最外圈和中轴。
+  const mirror = map.every((row, y) => row.every((tile, x) =>
+    tile === row[width - 1 - x] && tile === map[height - 1 - y][x]))
+  const endX = mirror ? Math.floor(width / 2) : width - 1
+  const endY = mirror ? Math.floor(height / 2) : height - 1
+  let remaining = Math.round(blocked / (mirror ? 20 : 5))
+  const rng = createRng(seed)
+  // 逐层从可通行区域向外扩展，避免在湖心或密林中产生孤立空地。
+  while (remaining > 0) {
+    const edge: [number, number][] = []
+    for (let y = 1; y < endY; y++) {
+      for (let x = 1; x < endX; x++) {
+        if (isWalkable(map[y][x])) continue
+        if (isWalkable(map[y-1][x]) || isWalkable(map[y+1][x]) ||
+            isWalkable(map[y][x-1]) || isWalkable(map[y][x+1])) edge.push([x, y])
+      }
+    }
+    if (!edge.length) break
+    for (let i = edge.length - 1; i >= 0 && remaining > 0; i--, remaining--) {
+      const j = rng.between(0, i)
+      const [x, y] = edge[j]
+      edge[j] = edge[i]
+      const tile = map[y][x] === Tile.Water ? Tile.Sand : Tile.Grass
+      map[y][x] = tile
+      if (mirror) {
+        map[y][width-1-x] = map[height-1-y][x] = map[height-1-y][width-1-x] = tile
+      }
+    }
+  }
   return map
 }
