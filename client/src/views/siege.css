@@ -172,6 +172,7 @@ canvas { display:block; width:100%; height:100%; touch-action:none; cursor:url(/
 .team-calls .locate { position:absolute; top:calc(100% + 4px); right:0; white-space:nowrap }
 .field-status { left:8px; flex-direction:column; align-items:start; pointer-events:none }
 .field-status span { border:0; color:#ffecab; padding:3px 6px }
+.field-status .invasion { background:#590f29eb; color:#ffdc9a; border:1px solid #ff9673 }
 .rejoining {
   position:absolute; inset:0; display:grid; place-items:center; background:#071125bc;
   color:#ffde91; font-weight:700; z-index:5;
@@ -186,6 +187,12 @@ canvas { display:block; width:100%; height:100%; touch-action:none; cursor:url(/
   .team-calls { right:4px }
   .team-calls button { padding:5px 4px; font-size:10px }
   .field-status { left:4px; max-width:48% }
+}
+.board:has(.pact) .signals { left:22%; right:2% }
+.board:has(.guard-keys) .signals { right:24% }
+.board:has(.request) .signals { left:42% }
+@container (max-width:540px) {
+  .board:has(.guard-keys) .signals { left:2%; right:2%; bottom:22% }
 }
 .signals {
   position:absolute; bottom:3%; inset-inline:1%; display:grid; grid-template-columns:minmax(0,1fr); justify-items:center;

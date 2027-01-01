@@ -5,6 +5,10 @@ export const presets = {
   ultra: { label: '极致', scale: 1.25, particles: 36 },
 } as const
 export type Quality = keyof typeof presets
+/** 连续掉帧时临时降低一级，不改玩家设置或战场逻辑坐标。 */
+export function battleTier(preference:Quality,limited:boolean):Quality {
+  return limited?(preference==='ultra'?'hd':'smooth'):preference
+}
 export const frameCaps = [30, 60, 120, 144, 0] as const
 
 /** 下一帧按原时间线推进，保留余量。例如 144 Hz 下限到 60 FPS，不能每次都等满三帧。 */

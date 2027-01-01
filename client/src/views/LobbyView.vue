@@ -38,6 +38,9 @@ import {
   replayRoom, roomKind, takeReplay,
 } from '@/services/party'
 import { lightEffects } from '@/game/feedback'
+import { readChallenge, rememberTarget } from '@/game/siege/pact'
+import { nights } from '@/game/siege/stream'
+import type { NightMode } from '../../../shared/siege'
 import { preloadSheets } from '@/game/siege/art'
 import ShopDialog from '@/components/ShopDialog.vue'
 import SiegeBriefing, { siegeMaps } from '@/components/SiegeBriefing.vue'
@@ -79,11 +82,31 @@ const lesson = ref(false)
 const tidesEnabled = ref(soloTides)
 watch(tidesEnabled, setSoloTides)
 const siegeSize = ref<2 | 3>(2)
+const nightMode = ref<NightMode>(0)
 const siegeMap = ref<1 | 2 | 3 | 4 | 5>(1)
 const createAsAttacker = ref(false)
 const supportsBots = computed(() => siegeMode.value && lobby.value?.supportsSiegeBots && !needsSiegeUpdate.value)
 // 第一个空位始终在房主对面。三人局才有第二位守护者，切回双人局时不计入。
 const botSlots = ref([false, false])
+const challenge=invite.value?undefined:readChallenge(route.query)
+if (challenge) {
+  profile.mode='siege'
+  siegeMap.value=5
+  siegeSize.value=challenge.team==='单守'?2:3
+  botSlots.value=[true,challenge.team==='人机搭档']
+  rememberTarget(challenge)
+}
+watch(()=>lobby.value?.supportsSiegeV4,on=>{
+  if(on && challenge) nightMode.value=4
+  else if(on===false && nightMode.value===4) nightMode.value=0
+},{immediate:true})
+const chosenNight=computed(()=>siegeMap.value===5 && !createAsAttacker.value &&
+  lobby.value?.supportsSiegeV3 && (nightMode.value!==4 || lobby.value.supportsSiegeV4)
+  ? nightMode.value : undefined)
+function setNight(level:NightMode) {
+  nightMode.value=level
+  if(level===4) botSlots.value[0]=true
+}
 const otherSeats = computed(() => {
   const first = createAsAttacker.value ? '守护者' : '进攻者'
   return siegeSize.value === 2 ? [first] : [createAsAttacker.value ? '守护者 1' : first, '守护者 2']
@@ -403,6 +426,7 @@ function createRoom() {
     arenaSize: arenaMode.value ? arenaSize.value : undefined,
     siegeSize: siegeMode.value ? siegeSize.value : undefined,
     siegeMap: siegeMode.value ? siegeMap.value : undefined,
+    siegeNight: siegeMode.value && draftBots.value.botAttacker ? chosenNight.value : undefined,
     attacker: siegeMode.value ? createAsAttacker.value : undefined,
     ...(supportsBots.value ? draftBots.value : {}),
   })
@@ -480,6 +504,7 @@ function quickSiege() {
   roomBusy.value = autoStart = true
   lobbyConn?.send({
     type:'createRoom', ...member(), siegeMap:siegeMap.value, siegeSize:siegeSize.value,
+    siegeNight:chosenNight.value,
     attacker:createAsAttacker.value, botAttacker:!createAsAttacker.value,
     botDefenders:siegeSize.value - 1 - Number(!createAsAttacker.value),
   })
@@ -499,7 +524,7 @@ watch([lobby, account], ([info, a]) => {
     return
   }
   cancelReplay()
-  if (team.kind === 'siege' && (!info.supportsSiege || (team.bots && !info.supportsSiegeBots) || (team.map>2 && !info.supportsSiegeV2))) {
+  if (team.kind === 'siege' && (!info.supportsSiege || (team.bots && !info.supportsSiegeBots) || (team.map>2 && !info.supportsSiegeV2) || (team.night && !info.supportsSiegeV3) || (team.night===4 && !info.supportsSiegeV4))) {
     roomError.value = '当前服务器无法复用上一局阵容，请手动建房。'
     return
   }
@@ -956,13 +981,26 @@ onBeforeUnmount(() => {
         <section class="card panel" :aria-labelledby="siegeMode ? 'siege-title' : 'role-title'">
           <div v-if="siegeMode && !myRoom" class="tide-options">
             <button class="practice" @click="lesson=true">初渡教学</button>
-            <label v-if="supportsBots" class="tide-switch">
+            <span v-if="chosenNight===4" class="tide-switch">每日夜巡 · 固定开启潮印</span>
+            <label v-else-if="supportsBots" class="tide-switch">
               <input v-model="tidesEnabled" type="checkbox" />
-              <span><b>{{ tidesEnabled ? '潮印速战' : '标准人机' }}</b> · 限单人
+              <span><b>{{ tidesEnabled ? '潮印速战' : '标准人机' }}</b> · {{battlefield===5 && lobby?.supportsSiegeV3 ? '双守均开启可共选' : '限单人'}}
                 <small v-if="tidesEnabled">三选一 · 残血爆发 · 单守补给</small>
-                <small v-else>原版节奏，无选牌和额外加成</small>
+                <small v-else>不选潮印，夜巡仍有首领与合击</small>
               </span>
             </label>
+          </div>
+          <div v-if="siegeMode && lobby?.supportsSiegeV3 && battlefield===5 && !attacking" class="night-selector">
+            <div><b>夜巡难度</b> · 人机进攻时生效{{myRoom?' · 建房时锁定':''}}</div>
+            <div class="night-levels" role="group" aria-label="夜巡难度">
+              <button v-for="(name,index) in nights.slice(0,lobby.supportsSiegeV4?5:4)" :key="name" type="button"
+                :disabled="!!myRoom" :aria-pressed="(myRoom?(myRoom.siegeNight??0):nightMode)===index"
+                @click="setNight(index as NightMode)">{{name}}</button>
+            </div>
+            <small>{{['初始每 18 秒一波 · 基础生命','初始每 16 秒一波 · 生命 +25%','每 14 秒一波 · 生命 +50%','每 18 秒一波 · 生命逐波增加 · 守到晨晶破碎','同日同阵容 · 相同首领、事件与选牌种子'][myRoom?(myRoom.siegeNight??0):nightMode]}}</small>
+            <p v-if="challenge && !myRoom">好友目标 · {{challenge.day}} · {{challenge.team}} {{challenge.score}} 分（链接自报，仅同日同阵容比较）<span v-if="!lobby.supportsSiegeV4"> · 此服暂不支持每日挑战</span></p>
+            <p v-if="!myRoom && chosenNight===4 && !draftBots.botAttacker">建房请选择人机进攻，或直接人机速战。</p>
+            <p v-else-if="!myRoom && chosenNight===4 && siegeSize===3 && !draftBots.botDefenders">双守请选择创建房间，等好友加入。速战会分配人机队友。</p>
           </div>
           <SiegeBriefing
             v-if="siegeMode" :expanded-maps="!!lobby?.supportsSiegeV2" :map="battlefield" :attacking="attacking"
@@ -1082,6 +1120,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.night-selector { padding:10px 12px; background:linear-gradient(105deg,#0b2139,#291c41); border:1px solid #837dd866;
+  color:#cbd5fb; font-size:12px; border-radius:12px; margin-bottom:12px }
+.night-selector b { color:#fae0a3 }
+.night-levels { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:5px; margin:8px 0 }
+.night-levels button { border-radius:8px; background:#172441; border:1px solid #6983ad80; color:#bed6fa; padding:7px 2px; font-size:13px }
+.night-levels button[aria-pressed=true] { background:#523e74; border-color:#f9d48e; color:#fff5c5 }
+.night-selector small { font-size:11px }
 .tide-options { display:flex; margin-bottom:12px; align-items:stretch; gap:8px; flex-wrap:wrap }
 .practice { padding:8px; border-radius:9px; font-size:13px; color:#ffe2a1; background:#403448; border:1px solid #987451; cursor:pointer }
 .practice:hover { border-color:currentColor }

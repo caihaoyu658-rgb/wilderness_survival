@@ -3,6 +3,7 @@
 #include "room.hpp"
 #include "siege_brain.hpp"
 #include "siege_field.hpp"
+#include "siege_grid.hpp"
 #include "siege_tides.hpp"
 #include <unordered_map>
 
@@ -12,10 +13,13 @@ namespace game {
 // 不使用普通房间的客户端位置上报、装备和账号道具。
 class SiegeRoom {
  public:
-  SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now);
+  SiegeRoom(Room::SendFn send, std::vector<JoinRequest> roster, int map, Clock::time_point now, int night = 0);
   bool accepts(const std::string& name) const;
   ConnId staleSeat(const std::string& name) const;
-  void join(ConnId id, const std::string& name, bool modern = false);
+  void join(ConnId id, const std::string& name, bool modern = false, bool v3 = false, bool v4 = false, bool v5 = false, bool v6 = false, bool v7 = false);
+  bool requiresBeacons() const { return beacons_.on; }
+  bool requiresGuard() const { return guard_.on; }
+  bool requiresPact() const { return pact_.on || (night_ == 4 && survival_); }
   void setSnapshotSender(Room::SendFn send) { snapshotSend_ = std::move(send); }
   void leave(ConnId id, bool disconnected = false);
   void message(ConnId id, const json::Value& msg);
@@ -24,6 +28,9 @@ class SiegeRoom {
   void refreshBalance();
 
  private:
+  // 仅离线压测构造超额编队，不向正式协议提供放宽数量上限的入口。
+  friend struct SiegePerfFixture;
+  friend struct SiegeBeaconFixture;
   using Point = siege::Point;
   struct Seat {
     std::string name;
@@ -33,7 +40,7 @@ class SiegeRoom {
     int tree = -1;
     Participation participation{};
     std::string firstDay{};
-    bool modern = false;
+    bool modern = false, v3 = false, v4 = false, v5 = false, v6 = false, v7 = false, drafts = false;
     Clock::time_point reserved{}, lastInput{};
     bool proxy() const { return bot || reserved != Clock::time_point{}; }
     int built = 0, harvested = 0, spells = 0, skills = 0, hits = 0;
@@ -53,7 +60,15 @@ class SiegeRoom {
     std::string name;
     Role role = Role::Shooter;
     Point home, input;
-    int inputUntil = 0, respawnAt = 0;
+    int inputUntil = 0, respawnAt = 0, rescueMs = 0;
+    // 夜巡技能和进化全部使用战斗时钟；重连、选牌不会重置。
+    int artReady=0, dashReady=0, dodgeEnd=0, wardEnd=0, hasteEnd=0, frozenEnd=0;
+    int path=0;
+    int vitality = 100;
+    bool boss = false;
+    std::string_view lord{}, mutation{};
+    int stage = 0, sealed = 0, burnUntil = 0, nextBurn = 0;
+    bool deathResolved = false;
     std::string owner;  // 空串表示人机建造，允许真人守护者接手。
     int invested = 0;
     bool upgraded = false, forged = false, armored = false, elite = false;
@@ -61,8 +76,19 @@ class SiegeRoom {
     int effective(const char* field) const {
       const int value = stat(field);
       if (armored) return std::string_view(field) == "maxHp" ? value * 2 : value;
-      if (elite && std::string_view(field) == "maxHp") return value * 2;
-      if (forged && std::string_view(field) == "maxHp") return (value * 135 + 50) / 100;
+      if (side == Side::Monster && std::string_view(field) == "maxHp") {
+        if (forged) return (value * 135 + 50) / 100;
+        const int factor = boss ? 4 : elite ? 2 : 1;
+        return static_cast<int>((1LL * value * factor * vitality + 50) / 100);
+      }
+      if (boss && std::string_view(field) == "power") return value * 2;
+      if (path && std::string_view(field)=="power") {
+        if (kind=="bloom" && path==1) return value*2;
+        if (kind=="flare" && path==2) return value*2;
+        if (kind=="bolt" && path==2) return (value*5+3)/4;
+        return value;
+      }
+
       return upgraded ? (value * 3 + 1) / 2 : value;
     }
     int upgradeCost() const { return upgraded ? 0 : (invested * 3 + 4) / 5; }
@@ -76,6 +102,7 @@ class SiegeRoom {
     std::string kind, id;
     Point from, to;
     int radius, amount;
+    bool armor = false;
   };
   struct Order {
     Point pos;
@@ -107,9 +134,19 @@ class SiegeRoom {
   void publish();
   void scenarioStep();
   void reportTeam(json::Writer& w, const Seat& self) const;
-  void writeUnit(json::Writer& w, const Unit& u) const;
+  // 只比较会变的显示属性。相同 id 的职业、名字、归属和怪物类型从创建到移除不变。
+  struct WireUnit {
+    int maxHp=0, power=0, sight=0, level=0, cost=0, refund=0, path=0, stage=0;
+    int respawn=0, rescue=0, art=0, dash=0, skill=-1, shield=0, slow=0;
+    long long interval=0;
+    double speed=0, range=0;
+    bool suppressed=false, frozen=false, warded=false, quick=false, evading=false, armored=false;
+    bool operator==(const WireUnit&) const = default;
+  };
+  WireUnit describe(const Unit& u, bool clocks) const;
+  void writeUnit(json::Writer& w, const Unit& u, const WireUnit& m, bool clocks) const;
   void recordDamage(const Unit& source, int amount);
-  void finish(std::string winner, std::string reason);
+  void finish(std::string winner, std::string reason, bool interrupted = false);
   void error(ConnId id, std::string_view reason) const;
   void acted(ConnId id);
   void pickTide(double round, std::string_view key);
@@ -124,7 +161,6 @@ class SiegeRoom {
   bool suppressed(const Unit& u) const;
   int attackRate(const Unit& u) const;
   double moveSpeed(const Unit& u) const;
-  void writeStats(json::Writer& w, const Unit& u) const;
   Point altar() const;
   int buildRadius() const { return map_ == 1 ? 330 : 260; }
   void occupy(int ms);
@@ -155,10 +191,75 @@ class SiegeRoom {
   Room::SendFn send_, snapshotSend_;
   int variant_, map_;
   bool survival_ = false;
+  int night_ = 0, combos_ = 0, rescues_ = 0;
+  struct Guard {
+    bool on=false;
+    size_t starter=0;
+    int until=0, flashEnd=0, links=0;
+    std::string_view form;
+  } guard_;
+  void guardCommand(Seat& seat, bool dash);
+  void guardLink(size_t index);
+  void writeGuard(json::Writer& w) const;
+  void pulseWall(Unit& u);
+  void splitShot(Unit& source, Unit& enemy, int power);
+  void burn(Unit& target);
+  struct Beacons {
+    static constexpr int radius=54, holdMs=600, leadMs=7000, counterMs=1200;
+    struct Pad {
+      Point at;
+      size_t occupant=0, litBy=0;
+      int held=0;
+    };
+    Pad pads[2]{{{660,500}},{{940,500}}};
+    bool on=false, armed=false;
+    int wave=0, blocked=0, counters=0, pairs=0;
+  } beacons_;
+  void beaconStep(int ms);
+  void flankWave();
+  void riposte(const Unit& hero);
+  void writeBeacons(json::Writer& w) const;
+  struct Pact {
+    bool on=false, lastStand=false;
+    std::string day;
+    unsigned seed=1;
+    int charge=0, seq=0, agreedUntil=0, lastCast=0, uses=0, hopeUntil=0, freezeUntil=0, shatterAt=0;
+    int kills=0, bosses=0, streak=0, best=0, killAt=-5000, nextPulse=0, nextSpirit=0;
+    int rushAt=0, eventAt=24000, eventId=0, eventEnd=0, warningEnd=0, spawns=0, fliers=0;
+    std::string initiator, pending, cast, caster;
+    std::string_view event{}, hazard{};
+    Point danger{};
+    struct Spirit { Point pos; int until; };
+    std::vector<Spirit> spirits;
+    void add(int n) { charge=std::min(100,charge+n); }
+  } pact_;
+  bool finalRush() const {
+    return pact_.rushAt && elapsed_>=pact_.rushAt;
+  }
+  void beginPact();
+  void pactStep();
+  void resolveDeaths();
+  void pactCommand(Seat& seat, std::string_view spell, double seq);
+  int attackPower(const Unit& u) const;
+  void pactStrike(Unit& source, Unit& enemy, int power);
+  void pactWave(Unit& unit, int index);
+  void bonusSpawn(std::string_view kind, bool bounty);
+  void mendCore(int amount);
+  void writePact(json::Writer& w) const;
+  bool eventIs(std::string_view key) const { return pact_.eventEnd>elapsed_ && pact_.event==key; }
+  void rescue(int ms);
+  void offerTides();
+  void strike(Unit& source, Unit& enemy, int power);
+  bool endless() const { return survival_ && night_ == 3; }
+  bool fullTeamV3() const {
+    return std::all_of(seats_.begin(), seats_.end(), [](const Seat& s){ return s.bot || s.v3; });
+  }
   int waveNo_ = 0, nextWave_ = 5000, eventAt_ = 25000, eventEnd_ = 0, eventTree_ = -1;
   unsigned eventSeed_ = 1;
   int frame_ = 0, keyframe_ = -1;
-  std::unordered_map<std::string,std::string> baseline_;
+  int keyframeAt_=0;
+  std::unordered_map<std::string,WireUnit> baseline_;
+  siege::UnitGrid grid_;
   siege::Field field_;
   std::vector<Seat> seats_;
   std::vector<Unit> units_;

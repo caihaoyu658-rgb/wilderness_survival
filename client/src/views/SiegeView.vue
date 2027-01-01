@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { bindings } from '@/game/bindings'
+import { arts, forms } from '@/game/siege/guard'
+import TowerFork from '@/components/TowerFork.vue'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Role } from '../../../shared/protocol'
@@ -9,7 +11,7 @@ import { feedback } from '@/game/feedback'
 import { closingLights } from '@/game/siege/impact'
 import { meteorHint, meteorInTime, meteorWindow, spendPreview, wardWindow } from '@/game/siege/resonance'
 import DawnCrest from '@/components/DawnCrest.vue'
-import { calls, bestGuard } from '@/game/siege/stream'
+import { calls, bestGuard, nights } from '@/game/siege/stream'
 import { useSiege } from '@/game/siege/useSiege'
 import { prefersTouchControls } from '@/game/input'
 import { roleInfo } from '@/game/roles'
@@ -19,6 +21,8 @@ import SiegeInspector from '@/components/SiegeInspector.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import BattleSettings from '@/components/BattleSettings.vue'
 import ReplayActions from '@/components/ReplayActions.vue'
+import PactBar from '@/components/PactBar.vue'
+import PactResult from '@/components/PactResult.vue'
 import TideDraft from '@/components/TideDraft.vue'
 import { battleNote, tideCards, tidePrompt, debrief, hitNote, sourceLabel } from '@/game/siege/tides'
 import { ending, faction, ferryMessage, letterFor } from '@/game/siege/dawn'
@@ -27,7 +31,7 @@ const props=defineProps<{party?:string;role:Role}>()
 const router=useRouter()
 const back=()=>router.replace({name:'lobby'})
 const touch=prefersTouchControls()
-const { call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
+const { guardAction,castPact,call,pingCamera,net,reconnecting,cooperation,canvas,init,state,recap,config,drafting,pickTide,selected,focus,notice,failure,modal,loaded,loading,attacker,deck,me,target,casters,amount,cap,
   aiming,order,tactics,spells,spell,meteorLate,toggleCommand,building,canManage,confirmSell,manage,
   mini,navigate,wheel,front,locateFront,releaseFront,cameraAction,locateSpell,locateFerry,letter,following,scouting,panning,zoom,expanded,placementCost,overGate,
   acted,current,details,skill,skillPreview,cycle,nextCycle,pressure,inspect,select,cast,down,up,pointerMove,resetPointer,lostCapture,leave,gateAim,aimGate,routes }=useSiege(props)
@@ -121,8 +125,24 @@ const botSummary=computed(()=>{
   const defenders=match.bots.length-Number(attack)
   return [attack?'进攻方 1 名人机':'',defenders?'守护方 '+defenders+' 名人机':''].filter(Boolean).join(' · ')
 })
+const endless=computed(()=>init.value?.survival && init.value.night===3)
+const richNodes=computed(()=>{
+  const s=state.value, base=config.value?.economy.harvest
+  return !!(s && base && (init.value?.grove??s.trees).some((t,i)=>
+    (init.value?.grove || i!==s.cache) && (t.yield??0)>base))
+})
+const waveText=computed(()=>{
+  const s=state.value
+  if (!s || s.wave===undefined) return ''
+  const secondsLeft=s.nextWaveMs===undefined?'末波':((s.wave+1)%5===0?'首领 ':'下波 ')+seconds(s.nextWaveMs)
+  return nights[init.value?.night??0]+' · '+(s.wave?'第 '+s.wave+' 波':'备战')+' · '+secondsLeft
+})
 const clock=computed(()=>{
   const s=state.value
+  if (endless.value && s?.elapsedMs!==undefined) {
+    const t=Math.floor(s.elapsedMs/1000)
+    return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
+  }
   const n=Math.ceil((s?.phase==='playing' || s?.phase==='finished' ? s.ms : config.value?.core.durationMs??0)/1000)
   return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')
 })
@@ -144,6 +164,7 @@ const actionHint=computed(()=>{
   if (!building.value) return
   if (confirmSell.value) return '确认拆除，返还 '+refund.value+' 生命源'
   if (!canManage.value && building.value.owner) return building.value.owner+' 建造'
+  if (canManage.value && building.value.upgradeCost && state.value?.guard) return '点进化选路线 · 升级不可叠加'
   if (canManage.value && building.value.upgradeCost) return '强化后生命上限'+(details.value?.power?'和'+powerLabel.value:'')+' +50%'
 })
 const win=computed(()=>state.value?.winner===(attacker.value?'attack':'defend'))
@@ -207,7 +228,7 @@ function cancelByMouse(e:MouseEvent) {
             <small v-if="spend" :class="{short:spend.short}">{{spend.short?'还差 '+spend.short+' 生命源':'使用后剩余 '+(amount-(placementCost??spell?.cost??0))+' 生命源'}}</small>
             <small v-else-if="attacker">+{{state.income}} / {{config.economy.incomeMs/1000}} 秒 · {{Math.ceil(state.incomeMs/1000)}} 秒后获得</small>
             <small v-else-if="state.tides?.aid">补给 +{{state.tides.aid}} / {{config.economy.incomeMs/1000}} 秒 · 采集 +{{config.economy.harvest}}</small>
-            <small v-else>{{map.yieldLabel}} +{{config.economy.harvest}} · {{config.economy.harvestMs/1000}} 秒采集<template v-if="init?.gates?.length"> · 远端双倍</template></small>
+            <small v-else>{{map.yieldLabel}} +{{config.economy.harvest}} · {{config.economy.harvestMs/1000}} 秒采集<template v-if="richNodes"> · 远端双倍</template></small>
           </div>
         </div>
         <div class="tools">
@@ -221,10 +242,13 @@ function cancelByMouse(e:MouseEvent) {
           :style="{'--pressure':pressure}">
           <canvas ref="canvas" aria-label="水晶攻防战场" @pointerdown.prevent="down" @pointermove="pointerMove"
             @pointerup="up" @pointercancel="resetPointer" @lostpointercapture="lostCapture" @pointerleave="leave" @wheel.prevent="wheel"></canvas>
+          <PactBar v-if="state?.pact && state.phase==='playing' && init && !drafting"
+            :p="state.pact" :guard="state.guard" :me="me" @ability="guardAction" :units="state.units" :self="init.self" :duo="!!cooperation"
+            :disabled="!!reconnecting || (!me?.hp && !state.pact.hopeMs && !state.pact.pending)" @invoke="castPact" />
           <div v-if="state?.phase==='playing'" class="field-status">
-            <span v-if="state.wave!==undefined">夜巡 · 第 {{state.wave}} 波 · 下波 {{seconds(state.nextWaveMs??0)}}</span>
+            <span v-if="waveText" :class="{invasion:state.units.some(u=>u.boss)}">{{waveText}}</span>
             <span v-if="state.substitute">{{state.substitute}} 暂由人机接管</span>
-            <span v-if="feedback.fps && net.ping">{{net.ping}} ms · 抖动 {{net.jitter}} ms{{net.limited?' · 精简特效':''}}</span>
+            <span v-if="feedback.fps && net.ping">{{net.ping}} ms · 抖动 {{net.jitter}} ms{{net.limited?' · 自动降载':''}}</span>
           </div>
           <nav v-if="cooperation && state?.phase==='playing' && !drafting" class="team-calls" aria-label="小队信号">
             <button v-if="state.call" class="locate" @click="pingCamera">定位 · {{calls[state.call.kind]}}</button>
@@ -363,7 +387,9 @@ function cancelByMouse(e:MouseEvent) {
             </button>
           </div>
           <div v-if="building && canManage" class="manage">
-            <button v-if="building.upgradeCost" class="upgrade" title="强化：提高生命和效能" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
+            <TowerFork v-if="state.guard && building.upgradeCost" :key="building.id" :tower="building"
+              :funds="amount" :blocked="!me?.hp || !!reconnecting" @select="manage"/>
+            <button v-else-if="building.upgradeCost" class="upgrade" title="强化：提高生命和效能" :disabled="!!me?.respawnMs || amount<building.upgradeCost"
               @click="manage('upgrade')">强化 <span><SiegeIcon kind="source"/>{{building.upgradeCost}}</span></button>
             <button v-if="init?.siegeV2 && building.upgradeCost" class="armor" title="重甲：只提高生命上限至两倍，不能再强化"
               :disabled="!!me?.respawnMs || amount<building.upgradeCost" @click="manage('armor')">重甲 <span>{{building.upgradeCost}}</span></button>
@@ -398,7 +424,7 @@ function cancelByMouse(e:MouseEvent) {
       </footer>
     </div>
     <div v-if="drafting && state?.tides && !failure" class="veil">
-      <TideDraft :tides="state.tides" :attacking="attacker" @pick="pickTide"/>
+      <TideDraft :shared="!!cooperation" :tides="state.tides" :attacking="attacker" @pick="pickTide"/>
     </div>
     <div v-else-if="failure || !loaded || !state || state.phase!=='playing' || modal" class="veil"
       :class="{counting:loaded && state?.phase==='countdown' && !modal && !failure,
@@ -416,13 +442,15 @@ function cancelByMouse(e:MouseEvent) {
         <template v-else-if="state?.phase==='finished'">
           <div class="result-body" tabindex="0" aria-label="对局回顾">
             <DawnCrest :kind="state.winner==='attack'?'drake':'core'" :quiet="feedback.reduced" :muted="!win"/>
-            <h2>{{!state.winner?'对局取消':win?'胜利':'战败'}}</h2>
+            <h2>{{!state.winner?'对局取消':endless && state.concluded?'夜巡结束':win?'胜利':'战败'}}</h2>
             <p>{{state.reason}} · 晨晶剩余 {{state.hp}} 生命</p>
             <p v-if="state.concluded && state.participated === false" class="oath">
               本局未参战，不计任务和成就，也不会收到来信。下局试试{{ attacker ? '召唤怪物或施法' : '移动英雄或建造防御塔' }}。
             </p>
             <div v-else-if="state.concluded" class="afterglow">
-              <strong>{{ ending(map.id,state.winner) }}</strong>
+              <strong v-if="endless">守至第 {{state.wave}} 波 · 坚守 {{clock}}</strong>
+              <strong v-else>{{ ending(map.id,state.winner) }}</strong>
+              <PactResult v-if="state.pact && init" :s="state" :match="init"/>
               <small v-if="state.crossings?.length" class="passage" aria-label="渡灯归属">
                 <span v-for="(side,i) in state.crossings" :key="i" :class="side">
                   {{ i ? '次航' : '首航' }} · {{ side ? faction(side==='attack') : '双方未得灯' }}
@@ -461,8 +489,9 @@ function cancelByMouse(e:MouseEvent) {
             </div>
             <div v-if="state.contributions?.length" class="tally">
               <b>战局贡献 <template v-if="state.wave!==undefined"> · 夜巡 {{state.wave}} 波</template></b>
+              <span v-if="state.combos || state.rescues">冰火连携 {{state.combos??0}} 次 · 救援 {{state.rescues??0}} 次</span>
               <div v-for="p in state.contributions" :key="p.name">
-                <strong>{{p.name}} {{p.name===guard?'· 守方 MVP':''}}</strong>
+                <strong>{{p.name}} {{p.eligible===false?'· 未计入':p.name===guard?'· 守方 MVP':''}}</strong>
                 <span>{{p.name===init?.attacker?'召唤':'建造'}} {{p.built}} · 伤害 {{p.hits}} · 法术 {{p.spells}}
                   <template v-if="p.name!==init?.attacker"> · 采集 {{p.harvest}}</template>
                   <template v-else> · 技能 {{p.skills}}</template>
@@ -483,12 +512,18 @@ function cancelByMouse(e:MouseEvent) {
         <template v-else-if="modal==='help' && config">
           <h2>水晶攻防 · {{map.name}}</h2>
           <div class="guide">
-            <p v-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>
+            <p v-if="state?.guard && me?.role"><b>{{bindings.siege[0]}} · {{arts[me.role].title}}</b> {{arts[me.role].detail}}。范围 {{arts[me.role].range}}，冷却 12 秒，冻结首领时间减半。Shift 或点闪避，向移动方向突进 104，静止向晨晶撤步，0.35 秒免伤，冷却 5.2 秒。</p>
+            <p v-if="state?.guard?.form"><b>双守 · {{forms[state.guard.form][0]}}</b> 相距不超过 360，3.2 秒内先后放职业技，额外充能 12，以两人中点为圆心触发：{{forms[state.guard.form][1]}}。</p>
+            <p v-if="state?.pact?.beacons"><b>双烽截潮</b> 第 3、5 波起，每隔 5 波会有夹击。提前 7 秒亮圈，站满 0.6 秒截住该侧援兵，充能 8。单人可以依次点亮，两人各占一边另加 12 能量、刷新双方闪避。</p>
+            <p v-if="state?.pact?.beacons"><b>闪避破势</b> 两烽全亮后，全队存一次破势，不叠加。首领半血蓄力时等闪避键变金（最后 1.2 秒），按 Shift 或点破势即可打断并冻结首领 1.8 秒。提前闪避不会消耗破势，但会进入冷却。</p>
+            <p v-if="state?.pact"><b>破晓契约</b> 击杀、采集与救援积攒能量。点左下角预览，满 100 释放。双守需在 6 秒内先后确认，倒地可响应，超时不耗能。晨晶首次被打到 10% 或以下时锁血 4 秒、充满能量并刷新法术，护盾期倒地也能合击。</p>
+            <p v-if="state?.tides && init?.survival && init.grove"><b>夜巡潮印</b> 第 1、4、7 波起清场后暂停三选一，共三次。<template v-if="state.pact">久战则最迟于 18、76、120 秒选牌。</template>双人共用选择，先确认者生效。</p>
+            <p v-else-if="state?.tides"><b>潮印速战</b> 独自挑战人机，开战第 12、72、132 秒暂停选牌，剩余不足 5 秒不再发牌。晨晶首次降至三成且未被击碎时，{{attacker?'我方攻速 +30%':'晨晶减伤 40%'}}，持续 6 秒。<template v-if="state.tides.aid">本局有初阵补给，敌方定时收入降至六成。</template></p>
             <p v-for="k in state?.tides?.picked" :key="k"><b>{{tideCards[k].name}}</b> {{tideCards[k].detail}}</p>
             <p v-if="botSummary"><b>本局阵容</b> {{botSummary}}</p>
             <p v-if="attacker"><b>限时击碎水晶</b> 点卡牌，在保护圈外召唤。怪物遇敌会转火，攻城怪只攻建筑。点带闪电的怪物或下方头像，再点技能{{touch?'':'或按 '+bindings.siege[0]}}施放。技能按钮会按当前站位提示覆盖目标或预计治疗量。每只怪物独立冷却，收入每 {{config.economy.growthMs/1000}} 秒增长。</p>
             <template v-else>
-              <p><b>守到倒计时结束</b> {{touch?'按住空地':'用 WASD 或按住空地'}}移动，靠近{{map.resource}}采集，自动攻击。点建筑牌，在水晶周围布防，最多 12 座。放塔时金色短弧标出当前可攻击的首个目标。<template v-if="tactics">{{map.id===1?'水域':'熔岩'}}上不能建造。双守共用生命源和法术冷却。</template><template v-else>双守共用生命源。</template></p>
+              <p><b>{{endless?'守到晨晶破碎':'守到倒计时结束'}}</b> {{touch?'按住空地':'用 WASD 或按住空地'}}移动，靠近{{map.resource}}采集，自动攻击。点建筑牌，在水晶周围布防，最多 12 座。放塔时金色短弧标出当前可攻击的首个目标。<template v-if="tactics">{{map.id===1?'水域':'熔岩'}}上不能建造。双守共用生命源和法术冷却。</template><template v-else>双守共用生命源。</template></p>
               <p v-if="tactics"><b>强化与回收</b> 点自己或人机建造的建筑。强化一次，生命上限和伤害、治疗或产出提高 50%。再次点回收确认拆除，返还总投入的一半乘以剩余生命比例。</p>
             </template>
             <p v-if="init?.ferry"><b>渡灯 · 两次过境</b> 提前 5 秒预告。{{attacker?'趁灯还在禁区外，把怪物召到航线上。':'移动英雄跟住灯圈，建筑不计。'}}航行 9 秒，独占光圈才向己方推进，双方同在暂停。船顶刻度为零，左青为守、右橙为攻，达到铜菱才算领先。靠岸时攻方领先会打掉晨晶约 6% 生命，可用守护减伤；守方领先得 {{config.economy.harvest}} 生命源。点「定位」看航线。</p>
@@ -501,7 +536,8 @@ function cancelByMouse(e:MouseEvent) {
                 飞行怪不受影响。
               </p>
               <p v-if="init?.siegeV2 && !attacker"><b>塔防分支</b> 强化提高生命和效能，重甲将生命上限翻倍。每座塔只能选一次。双人防守可发信号，虚影只提示队友、不扣资源。</p>
-              <p v-if="init?.survival"><b>夜巡</b> 守到计时结束。每 18 秒增援，每三波有一只双倍生命的精英。小地图的绿点是限时秘藏。</p>
+              <p v-if="init?.survival"><b>夜巡 · {{nights[init.night??0]}}</b> {{endless?'每波敌人生命递增，记录最远波次。':'守到计时结束。'}}每三波出现精英。<template v-if="init.grove">每五波出现首领，生命为本波普通同类四倍，攻击翻倍。入场陨星优先瞄准投入最多的建筑，及时开守护减伤。</template></p>
+              <p v-if="init?.grove && !attacker"><b>冰火连携</b> 焰爆塔命中被寒霜塔减速的敌人会消耗冰印，本次伤害提高 50%。<template v-if="cooperation">靠近倒下的队友停留 1.6 秒，原地半血救起。</template></p>
               <p v-if="attacker"><b>行军预览</b> 虚线是当前路线，金色短弧标出目标，遇敌后可能转火。{{map.id===1?'蓝点标出沿途的浅水。':'橙点标出沿途的熔岩。'}}</p>
               <p><b>圣坛</b> 每 {{tactics.cycleMs/1000}} 秒换位。{{attacker?'在圈内召唤，怪物会留守争夺。':'英雄走进圈内争夺。'}}独占 {{tactics.captureMs/1000}} 秒，获得 {{tactics.reward}} 生命源，全队攻速提高 {{tactics.boostPct}}%，持续 {{tactics.boostMs/1000}} 秒或至换位。双方同时在场时进度暂停。</p>
               <p v-if="init?.gates?.length"><b>{{map.id===1?'远端水门':'远端熔炉'}}</b> <template v-if="attacker">选牌后点下方路线预览，再点同一路线确认。也可直接在地图选点。</template>在远端圆圈内召唤怪物只需八折，{{map.id===1?'怪物会从对侧出口进场。':'怪物生命额外提高 35%。'}}守方采集附近的{{map.resource}}可获得双倍生命源。</p>
@@ -517,10 +553,11 @@ function cancelByMouse(e:MouseEvent) {
           <span class="light-line" aria-hidden="true">
             <i v-for="n in 3" :key="n" :class="{lit:n<=4-Math.ceil(state.ms/1000)}"></i>
           </span>
-          <h2 class="count-number" :key="Math.ceil(state.ms/1000)">{{Math.ceil(state.ms/1000)}}</h2><p>{{faction(attacker)}} · {{attacker?'限时击碎晨晶':'守住晨晶直到天亮'}}</p>
+          <h2 class="count-number" :key="Math.ceil(state.ms/1000)">{{Math.ceil(state.ms/1000)}}</h2><p>{{faction(attacker)}} · {{attacker?'限时击碎晨晶':endless?'尽量坚持更多波次':'守住晨晶直到天亮'}}</p>
           <p v-if="tactics"><b>{{map.name}}</b> · {{map.feature}} · {{map.first}}先开放</p>
           <p v-if="init?.gates?.length">{{attacker?map.attack:map.defend}}</p>
-          <p v-if="state.tides" class="oath">潮印速战 · 先{{attacker?'在禁区外召唤':'在晨晶附近建塔'}}，12 秒后选强化</p>
+          <p v-if="init?.survival && init.grove" class="oath">{{nights[init.night??0]}} · 每三波有精英，每五波有首领</p>
+          <p v-else-if="state.tides" class="oath">潮印速战 · 先{{attacker?'在禁区外召唤':'在晨晶附近建塔'}}，12 秒后选强化</p>
           <p v-if="botSummary">{{botSummary}}</p>
         </template>
         <template v-else>

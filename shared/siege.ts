@@ -29,12 +29,32 @@ export type CardKind = Exclude<keyof SiegeConfig, 'core' | 'economy' | 'tactics'
 export type SiegeSpell = 'drum' | 'meteor' | 'veil' | 'ice' | 'ward' | 'heal'
 
 export type CallKind = 'meet' | 'push' | 'back' | 'help'
+export type NightMode = 0 | 1 | 2 | 3 | 4
+export type Ritual = 'nova' | 'bolt' | 'life' | 'time'
+export type Lord = 'glacier' | 'ember' | 'rift' | 'storm' | 'eclipse' | 'drake'
+export type Omen = 'moon' | 'rain' | 'snow' | 'breach' | 'bounty'
+export interface Beacons {
+  blocked:number; pairs:number; counters:number; armed?:boolean; windowMs?:number
+  wave?:number; ms?:number; size?:number; radius?:number
+  pads?:(Point & {progress:number; by?:string})[]
+}
+export interface Pact {
+  beacons?:Beacons
+  energy:number; seq:number; kills:number; bosses:number; uses:number; best:number
+  day?:string; chain?:number; event?:Omen; eventMs?:number
+  danger?:Point & {type:Lord; ms:number}
+  rush?:boolean; hopeMs?:number; saved?:boolean; freezeMs?:number
+  pending?:Ritual; by?:string; acceptMs?:number; cast?:Ritual; spirits?:Point[]
+}
 export type Battlefield = 1 | 2 | 3 | 4 | 5
 export interface Contribution {
+  eligible?: boolean
   name:string; built:number; hits:number; harvest:number; spells:number; skills:number
 }
 export interface SiegeInit {
   siegeV2?: boolean
+  grove?: SiegeTree[]
+  night?: NightMode
   variant?: Battlefield
   survival?: boolean
   type: 'siegeInit'
@@ -57,7 +77,15 @@ export interface SiegeInit {
   config: SiegeConfig
 }
 
+export type GuardForm='haste'|'sanctuary'|'blizzard'|'thunder'
+export interface GuardState {
+  links:number; form?:GuardForm; by?:string; near?:boolean; windowMs?:number; flashMs?:number
+}
+export type TowerAction='upgrade'|'armor'|'sell'|'pathA'|'pathB'
 export interface SiegeUnit extends Point {
+  artMs?:number; dashMs?:number; path?:1|2
+  frozen?:boolean; warded?:boolean; quick?:boolean; evading?:boolean
+  lord?:Lord; stage?:number; mutation?:'swift'|'shell'|'gold'
   id: string
   kind: CardKind | 'hero'
   name?: string
@@ -75,6 +103,8 @@ export interface SiegeUnit extends Point {
   forged?: boolean
   armored?: boolean
   elite?: boolean
+  boss?: boolean
+  rescueMs?: number
   stats?: {
     power: number
     intervalMs: number
@@ -92,8 +122,10 @@ export interface SiegeTree extends Point {
 }
 
 export interface SiegeEffect extends Point {
+  armor?: boolean
   kind: 'attack' | 'skill' | 'heal' | 'harvest' | 'income' | 'spawn' | 'death'
-    | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
+    | 'dash' | 'art' | 'duet' | 'resonate' | 'beacon' | 'beaconLink' | 'riposte'
+    | 'arc' | 'ritual' | 'hope' | 'melt' | 'rescue' | 'capture' | 'order' | 'upgrade' | 'sell' | 'lava' | 'gate' | 'meteor' | 'restore' | 'life'
   id: string
   tx: number
   ty: number
@@ -117,7 +149,8 @@ export interface SiegeObjective {
   boostMs: number
 }
 
-export type TideKey = 'haste' | 'stride' | 'shell' | 'spell' | 'supply'
+export type TideKey = 'roots' | 'interest' | 'spark' | 'fury' | 'wildfire' | 'frostbite'
+  | 'wraith' | 'chrono' | 'volley' | 'tempest' | 'haste' | 'stride' | 'shell' | 'spell' | 'supply'
 export interface TideState {
   round: number
   surgeMs: number
@@ -153,13 +186,20 @@ export interface CoreDamage {
 
 /** 位置使用地图像素。每个快照包含完整可见状态和本次新增的表现事件。 */
 export interface SiegeState {
+  guard?: GuardState
+  pact?: Pact
   frame?: number
   base?: number
+  /** V6：距可靠基准帧的战斗毫秒数，仅用于还原紧凑单位的冷却。 */
+  cooldownAge?: number
   call?: Point & { by:string; kind:CallKind; ms:number }
   ghost?: Point & { by:string; kind:CardKind; ms:number }
   cache?: number
   cacheMs?: number
   wave?: number
+  elapsedMs?:number
+  combos?:number
+  rescues?:number
   nextWaveMs?: number
   substitute?: string
   contributions?: Contribution[]

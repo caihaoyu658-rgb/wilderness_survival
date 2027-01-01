@@ -75,6 +75,9 @@ const cues = {
   crystalBreak: [850, 1175, 1109, .19, .082],
   crystalHeavy: [320,  185,   73, .23, .174],
   crystalWard:  [450,  440,  440, .31, .084],
+  art:          [180,  395,  107, .13, .10],
+  concord:      [550,  523,  784, .28, .085],
+  riposte:      [650,  880,  196, .21, .13],
   lastBell:     [700,  880,  880, .17, .069],
 } as const
 type Cue = keyof typeof cues
@@ -85,6 +88,9 @@ const accents: Partial<Record<Cue, PartialTone>> = {
   crystalBreak: [.013, 2780, 2220, .092, .029],
   crystalHeavy: [.003,  940,  367, .057, .038],
   crystalWard:  [.018,  659,  659, .265, .044],
+  art:          [.012,  1240,  510, .061, .022],
+  concord:      [.066,   784, 1175, .250, .038],
+  riposte:      [.015,  1976,  988, .145, .044],
   lastBell:     [0,    1896, 1887, .052, .016],
 }
 let context: AudioContext | undefined

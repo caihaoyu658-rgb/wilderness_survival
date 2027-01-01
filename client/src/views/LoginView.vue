@@ -2,6 +2,7 @@
 import { BACKSHOT_KEY_INDEX, bindings } from '@/game/bindings'
 import { defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { watchQuery } from '@/game/siege/pact'
 import { inviteQuery } from '@/services/party'
 import { login, register } from '@/services/auth'
 import AppIcon from '@/components/AppIcon.vue'
@@ -34,7 +35,7 @@ async function onSubmit() {
   try {
     if (mode.value === 'register') await register(username.value, password.value)
     else await login(username.value, password.value)
-    await router.replace({ name: 'lobby', query: inviteQuery(route.query) })
+    await router.replace({ name: 'lobby', query: inviteQuery(route.query) ?? watchQuery(route.query) })
   } catch (e) {
     fail(e instanceof Error ? e.message : '登录失败')
   } finally {

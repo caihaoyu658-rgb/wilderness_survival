@@ -374,6 +374,17 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
   if (mode == "siege") {
     Party* party = findParty(str(msg.get("party")));
     const bool modern = msg.get("siegeV2") && msg.get("siegeV2")->boolean().value_or(false);
+    const bool v3 = modern && msg.get("siegeV3") && msg.get("siegeV3")->boolean().value_or(false);
+    const bool v4 = v3 && msg.get("siegeV4") && msg.get("siegeV4")->boolean().value_or(false);
+    const bool v5 = v4 && msg.get("siegeV5") && msg.get("siegeV5")->boolean().value_or(false);
+    const bool v6 = v5 && msg.get("siegeV6") && msg.get("siegeV6")->boolean().value_or(false);
+    const bool v7 = v6 && msg.get("siegeV7") && msg.get("siegeV7")->boolean().value_or(false);
+    if (party && party->siege && ((party->siege->requiresBeacons() && !v7) ||
+        (party->siege->requiresPact() && !v4) ||
+        (party->siege->requiresGuard() && !v5))) {
+      sendJoinFailed(id, "请刷新至新版后再加入本次夜巡");
+      return;
+    }
     const bool resume = modern && msg.get("resume") && msg.get("resume")->boolean().value_or(false);
     if (resume && party && party->siege) {
       // 半开连接可能等不到 TCP 关闭；先解除旧会话，防止其迟到的 onClose 再次触发托管。
@@ -391,7 +402,7 @@ void GameServer::handleJoin(ConnId id, Session& session, const json::Value& msg)
     }
     leaveWaitingRoom(id, session);
     session.siege = party->siege.get();
-    session.siege->join(id, req.name, modern);
+    session.siege->join(id, req.name, modern, v3, v4, v5, v6, v7);
     if (!resume) accounts().track(session.account, Milestone::Enter);
     return;
   }
@@ -562,6 +573,10 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       party.startLevel = static_cast<size_t>(*bossLevel->number()) - 1;
     } else if (siegeSize) {
       party.siegeSize = siegeSize;
+      if (const auto* night = msg.get("siegeNight")) {
+        const auto n = night->number();
+        if (n && (*n == 1 || *n == 2 || *n == 3 || *n == 4)) party.siegeNight = static_cast<int>(*n);
+      }
       party.bots = bots;
       if (const auto* map = msg.get("siegeMap")) party.startLevel = static_cast<size_t>(std::clamp(map->number().value_or(1), 1., 5.)) - 1;
       if (humanAttacker) party.attacker = req.name;
@@ -687,7 +702,7 @@ void GameServer::handleRoomMessage(ConnId id, Session& session, const std::strin
       auto first = std::find_if(roster.begin(), roster.end(), [&](const auto& p) { return p.name == attacker; });
       if (first == roster.end()) return sendRoomError(id, "请指定进攻者");
       std::rotate(roster.begin(), first, first + 1);
-      party->siege = std::make_unique<SiegeRoom>(send_, std::move(roster), static_cast<int>(party->startLevel) + 1, now);
+      party->siege = std::make_unique<SiegeRoom>(send_, std::move(roster), static_cast<int>(party->startLevel) + 1, now, party->siegeNight);
       party->siege->setSnapshotSender([this](ConnId conn, const std::string& state) {
         ws_.send(conn, state, net::Delivery::Siege);
       });
@@ -756,7 +771,7 @@ void GameServer::sendRoomState(const Party& party) {
     if (party.expedition) w.key("expedition").boolean(true);
     w.key("maxPlayers").integer(party.capacity()).key("arena").boolean(party.arenaSize != 0);
     if (party.boss) w.key("boss").boolean(true);
-    if (party.siegeSize) w.key("siege").boolean(true).key("attacker").string(attacker);
+    if (party.siegeSize) w.key("siege").boolean(true).key("siegeNight").integer(party.siegeNight).key("attacker").string(attacker);
     w.key("members").beginArray();
     auto writeMember = [&](const std::string& id, const JoinRequest& profile) {
       w.beginObject().key("id").string(id).key("name").string(profile.name);
@@ -826,7 +841,7 @@ void GameServer::removeEmptyParties(Clock::time_point now) {
 
 std::string GameServer::lobbyMessage() const {
   json::Writer w;
-  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true).key("supportsSiegeV2").boolean(true);
+  w.beginObject().key("type").string("lobby").key("supportsSiege").boolean(true).key("supportsSiegeBots").boolean(true).key("supportsSiegeV2").boolean(true).key("supportsSiegeV3").boolean(true).key("supportsSiegeV4").boolean(true);
   w.key("supportsExpedition").boolean(true);
   const auto* team = nextTeam();
   w.key("team").beginObject();
@@ -864,7 +879,7 @@ std::string GameServer::lobbyMessage() const {
     w.key("levelCount").integer(party->siegeSize ? 5 : static_cast<long long>(levels));
     if (party->boss) w.key("boss").boolean(true);
     if (party->siegeSize) {
-      w.key("siege").boolean(true).key("attacker").string(party->bots.attack ? bots.front().name : party->attacker);
+      w.key("siege").boolean(true).key("siegeNight").integer(party->siegeNight).key("attacker").string(party->bots.attack ? bots.front().name : party->attacker);
       w.key("botCount").integer(static_cast<long long>(bots.size()));
     }
     w.key("maxPlayers").integer(party->capacity()).key("arena").boolean(party->arenaSize != 0);

@@ -1,6 +1,7 @@
 import { shallowRef } from 'vue'
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { isLoggedIn } from '@/services/auth'
+import { watchQuery } from '@/game/siege/pact'
 import { inviteQuery } from '@/services/party'
 
 const router = createRouter({
@@ -37,10 +38,10 @@ const forceTouch = new URLSearchParams(location.search).get('touch') === '1'
 router.beforeEach((to) => {
   if (forceTouch && to.query.touch !== '1') return { path: to.path, query: { ...to.query, touch: '1' }, hash: to.hash }
   if (to.meta.requiresAuth && !isLoggedIn()) {
-    return { name: 'login', query: inviteQuery(to.query) }
+    return { name: 'login', query: inviteQuery(to.query) ?? watchQuery(to.query) }
   }
   if (to.name === 'login' && isLoggedIn()) {
-    return { name: 'lobby', query: inviteQuery(to.query) }
+    return { name: 'lobby', query: inviteQuery(to.query) ?? watchQuery(to.query) }
   }
 })
 

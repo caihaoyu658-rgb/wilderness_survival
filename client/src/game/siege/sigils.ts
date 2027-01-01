@@ -148,6 +148,82 @@ export function brackets(c:Brush,p:Point,r:number,color:string,line:number) {
   c.restore()
 }
 
+// 烽台的外圆就是服务器的站位半径。两段琥珀箭头指向各自增援来向。
+export function beaconMark(c:Brush,p:Point,r:number,progress:number,lit:boolean,phase:number,east:boolean) {
+  const hue=lit?'#6cffe0':'#ffb557'
+  c.save()
+  c.translate(p.x,p.y)
+  c.fillStyle=lit?'#084f5499':'#381826b0'
+  c.strokeStyle=hue
+  c.lineWidth=3
+  c.beginPath()
+  c.arc(0,0,r,0,Math.PI*2)
+  c.fill()
+  c.stroke()
+  if (progress>0) {
+    c.beginPath()
+    c.arc(0,0,r-6,-quarter,-quarter+Math.PI*2*progress)
+    c.strokeStyle='#fff9cd'
+    c.lineWidth=5
+    c.stroke()
+  }
+  if (!lit) {
+    c.save()
+    if (east) c.scale(-1,1)
+    c.lineWidth=4
+    for (let i=0;i<2;i++) {
+      const x=-r-12-12*i+4*Math.sin(phase*2)
+      c.beginPath()
+      c.moveTo(x-9,-10); c.lineTo(x,0); c.lineTo(x-9,10)
+      c.stroke()
+    }
+    c.restore()
+  }
+  // 深色铜座与双色晶芯；低动态档只保留静态菱形和真实进度。
+  c.fillStyle='#10203a'
+  c.strokeStyle=hue
+  c.lineWidth=2.5
+  c.beginPath()
+  c.moveTo(-22,0); c.lineTo(0,10); c.lineTo(22,0)
+  c.lineTo(14,17); c.lineTo(0,22); c.lineTo(-14,17); c.closePath()
+  c.fill(); c.stroke()
+  c.translate(0,-15+3*Math.sin(phase))
+  c.beginPath()
+  c.moveTo(0,-23); c.lineTo(13,0); c.lineTo(0,16); c.lineTo(-13,0); c.closePath()
+  c.fillStyle=lit?'#36caca':'#e26534'
+  c.fill(); c.stroke()
+  c.beginPath()
+  c.moveTo(0,-22); c.lineTo(11,0); c.lineTo(0,12); c.lineTo(-4,-1); c.closePath()
+  c.fillStyle=lit?'#cdfff3':'#fff2a1'
+  c.fill()
+  c.restore()
+}
+
+// 斩击的尖角随命中方向张开；使用一个路径，不为每颗火星创建对象。
+export function impactSpark(c:Brush,x:number,y:number,angle:number,t:number,hue:string,heavy:boolean) {
+  if (t>=.65) return
+  const f=t/.65
+  c.save()
+  c.translate(x,y-20)
+  c.rotate(angle)
+  c.globalAlpha*=1-f*f
+  const reach=(heavy?82:44)*(.5+.5*f)
+  c.fillStyle=hue
+  c.beginPath()
+  for (let i=0;i<8;i++) {
+    const tip=reach*(i%2?.52:i%4?.76:1)
+    const root=tip*f, half=(heavy?7:4)*(1-f)
+    c.moveTo(root,-half); c.lineTo(tip,0); c.lineTo(root,half); c.closePath()
+    c.rotate(quarter/2)
+  }
+  c.fill()
+  c.fillStyle='#fffce1'
+  c.beginPath()
+  c.arc(0,0,(heavy?14:8)*(1-f),0,Math.PI*2)
+  c.fill()
+  c.restore()
+}
+
 // 近战使用朝向来袭方向的短弧，不再让爪击也发射光球。
 export function slash(c:Brush,source:Point,target:Point,progress:number,color:string) {
   c.save()

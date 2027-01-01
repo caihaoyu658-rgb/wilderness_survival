@@ -4,7 +4,21 @@ import type { CoreDamage, SiegeConfig, SiegeState, TideKey } from '../../../../s
 export let soloTides = true
 export function setSoloTides(on: boolean) { soloTides = on }
 
+export const ranks:Partial<Record<TideKey,number>> = {
+  roots:1, interest:1, fury:1, spark:2, wildfire:2, frostbite:2, wraith:3, chrono:3, volley:4, tempest:4,
+}
+export const tiers=['普通','稀有','史诗','传说','神话']
 export const tideCards: Record<TideKey, { name: string; icon: string; detail: string }> = {
+  roots: { name:'不息根脉',icon:'tree',detail:'每秒修复存活建筑 2% 的最大生命，至少 1 点' },
+  interest: { name:'聚宝潮',icon:'source',detail:'每次收入结算额外获得当前生命源的 5%，上限 6' },
+  fury: { name:'背水战歌',icon:'drum',detail:'晨晶血量越低，我方攻速越快，最多 +60 个百分点' },
+  spark: { name:'引雷',icon:'bolt',detail:'英雄和星矢塔的攻击会跳向附近另一目标，造成一半伤害' },
+  wildfire: { name:'燎原',icon:'flare',detail:'焰爆塔命中可点燃附近两只怪，持续约 2 秒，每 0.6 秒扣 6 血' },
+  frostbite: { name:'碎冰',icon:'frost',detail:'被寒霜塔减速的敌人死亡时冰爆，造成 22 点范围伤害' },
+  wraith: { name:'英灵归阵',icon:'hero',detail:'每击杀 3 只怪召来一名灵卫，驻守 7 秒，最多 3 名' },
+  chrono: { name:'时砂',icon:'ice',detail:'每击杀 6 只怪，阵营法术剩余冷却减少 4 秒' },
+  volley: { name:'星落如雨',icon:'bolt',detail:'星矢塔至多同时攻击三个目标，每箭约 75% 威力' },
+  tempest: { name:'风暴之眼',icon:'altar',detail:'每击杀 4 只怪，最后一只在周围引爆 30 点范围伤害' },
   haste:  { name: '齐鸣', icon: 'drum', detail: '我方单位攻击或生产速度 +20 个百分点' },
   stride: { name: '顺流', icon: 'wolf', detail: '我方可移动单位移速 +20%' },
   shell:  { name: '礁甲', icon: 'wall', detail: '我方单位承伤 −20%，不含晨晶' },

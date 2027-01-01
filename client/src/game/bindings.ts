@@ -3,7 +3,7 @@ import { reactive, watch } from 'vue'
 export const BACKSHOT_KEY_INDEX = 2
 export const groups = [
   { id: 'battle', title: '常规技能', labels: ['技能 1', '技能 2', '射手 · 回身箭'], defaults: ['Q', 'E', '空格'], reserved: 'WASDF' },
-  { id: 'siege', title: '水晶攻防', labels: ['怪物技能', '法术 1', '法术 2', '法术 3'], defaults: ['Q', 'E', 'R', 'F'], reserved: 'WASDGVCI' },
+  { id: 'siege', title: '水晶攻防', labels: ['怪物 / 夜巡英雄技能', '法术 1', '法术 2', '法术 3'], defaults: ['Q', 'E', 'R', 'F'], reserved: 'WASDGVCI' },
 ] as const
 export const bindings = reactive<Record<typeof groups[number]['id'], string[]>>({
   battle: [...groups[0].defaults], siege: [...groups[1].defaults],

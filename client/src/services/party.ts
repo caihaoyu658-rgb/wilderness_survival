@@ -38,6 +38,7 @@ export function lineup(room: WaitingRoom) {
   if (!host || !self || !(room.arena || room.siege) || (room.maxPlayers !== 2 && room.maxPlayers !== 3)) return
   return {
     party: room.id, host: host.name, self: self.name, size: room.maxPlayers as 2 | 3,
+    ...(room.siegeNight ? { night:room.siegeNight } : {}),
     kind: roomKind(room), map: (room.siege && room.startLevel >= 1 && room.startLevel <= 5 ?
       room.startLevel : room.startLevel===2 ? 2 : 1) as 1|2|3|4|5,
     humans: players.map(m => m.name), bots: room.members.length - players.length,
@@ -110,6 +111,7 @@ export function replayRoom(request: Replay, role: Role): Extract<ClientMessage, 
   const name = replayAttacker(request)
   return {
     ...base, siegeSize: team.size, siegeMap: team.map, attacker: name === team.host,
+    ...(team.night ? { siegeNight:team.night } : {}),
     ...(team.bots ? { botAttacker: !name, botDefenders: team.bots - Number(!name) } : {}),
   }
 }

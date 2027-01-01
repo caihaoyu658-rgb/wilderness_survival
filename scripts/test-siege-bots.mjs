@@ -18,6 +18,23 @@ if (ferryTest) {
   config.siege.core.durationMs = 42000
   config.siege.economy.income = 40
 }
+const guard = process.argv.includes('--guard')
+const beacons = process.argv.includes('--v7')
+const clocks = beacons || process.argv.includes('--v6')
+if (beacons) {
+  config.siege.core.durationMs=52000
+  for (const kind of ['imp','wolf','moth','brute','ram']) config.siege[kind].power=1
+}
+const pact = process.argv.includes('--pact')
+if (pact) {
+  config.siege.core.durationMs = 93000
+  // 将测试怪物伤害调低，双人不操作也能保持存活、确认合击。
+  for (const kind of ['imp','wolf','moth','brute','ram']) config.siege[kind].power=1
+}
+const watch = process.argv.includes('--watch')
+const links = process.argv.includes('--links')
+if (links) Object.assign(config.siege.core,{durationMs:30000})
+if (links) config.siege.spells.meteorPower = 400 // 仅临时测试服：稳定击倒一名守方，验证救援。
 const v2 = process.argv.includes('--v2')
 if (v2) config.siege.core.durationMs = 45000
 const reservation = createServer()
@@ -269,37 +286,136 @@ async function mixed() {
   await battle(final, [next, original], await player('extraMixed'))
 }
 
-async function upgradedRoom(map, humans, legacy = false) {
-  const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + 'p' + i)))
+async function upgradedRoom(map, humans, legacy = false, tag = '') {
+  const team = await Promise.all(Array.from({ length: humans }, (_,i) => player('map' + map + tag + 'p' + i)))
   const [host] = team
   assert.equal(host.initialLobby.supportsSiegeV2, true)
-  host.send('createRoom', { ...create(3,map,humans===3,0) })
+  host.send('createRoom', { ...create(3,map,humans===3,0), ...(guard?{role:'tank'}:{}), siegeNight:pact && !legacy ? 4 : watch && map===5 ? 3 : 0 })
   const { id } = await host.room()
   for (const member of team.slice(1)) {
-    member.send('joinRoom', { room:id, role:'mage' })
+    member.send('joinRoom', { room:id, role:guard?'tank':'mage' })
     await host.room()
   }
   host.send('startRoom')
   async function enter(p, modern=true, resume=false) {
     const game = await connect(p.name)
-    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, resume })
+    game.send('join',{ mode:'siege', party:id, token:p.token, role:'tank', siegeV2:modern, siegeV3:(watch || links || pact || guard) && modern, siegeV4:(pact || guard) && modern, siegeV5:guard && (tag!=='old' || p!==host),
+      siegeV6:guard && clocks && (tag==='new' || tag==='v6' || p!==host), siegeV7:guard && beacons && (tag==='new' || p!==host), resume })
     const init = await game.take('siegeInit')
     assert.equal(init.siegeV2,modern)
     assert.equal(init.variant,map)
     assert.equal(init.map,map===2 || map===4 ? 2 : 1)
     assert.equal(init.survival,map===5 && humans===2)
+    game.init=init
     return game
   }
   const clients = await Promise.all(team.map(async (p,i)=>{
     await p.take('roomStarted',m=>m.id===id)
     p.close()
     const g = await enter(p,!legacy || i!==0)
-    g.send('ready')
+    g.send('ready',{tides:links})
     return g
   }))
   const phase = m=>m.phase==='playing'
   const active = await Promise.all(clients.map(g=>g.take('siege',phase,6500)))
   const [g,h,k] = clients
+  if (guard) {
+    const v6=clocks && (tag==='new' || tag==='v6')
+    const v7=beacons && tag==='new'
+    assert.equal(!!active[0].pact?.beacons,v7)
+    assert.equal(active[0].cooldownAge,v6?0:undefined)
+    if (tag==='v6') {
+      assert.equal(active[0].guard.form,'haste')
+      return h.send('siegeQuit')
+    }
+    if (tag==='v5') {
+      assert.equal(active[0].guard.form,'haste')
+      const delta=await g.take('siege',s=>s.base===active[0].frame && s.frame!==s.base)
+      assert.equal(delta.cooldownAge,undefined)
+      return h.send('siegeQuit')
+    }
+    if (tag==='old') {
+      assert.ok(active[0].pact && !active[0].guard)
+      return h.send('siegeQuit')
+    }
+    assert.equal(active[0].guard.form,'haste')
+    g.send('siegeArt')
+    const start=await h.take('siege',s=>s.guard?.by===g.name)
+    assert.equal(start.guard.near,true)
+    h.send('siegeArt')
+    h.send('siegeDash')
+    await g.take('siege',s=>s.guard?.links===1)
+    g.send('siegePlace',{kind:'bolt',x:800,y:590})
+    const tower=(await g.take('siege',s=>s.units.some(u=>u.kind==='bolt'))).units.find(u=>u.kind==='bolt')
+    g.send('siegeBuilding',{id:tower.id,action:'pathB'})
+    const before=await g.take('siege',s=>s.units.some(u=>u.path===2))
+    h.close()
+    await g.take('siege',s=>s.substitute===h.name)
+    const old=await connect(h.name)
+    old.send('join',{mode:'siege',party:id,token:team[1].token,role:'tank',siegeV2:true,siegeV3:true,siegeV4:true,siegeV5:v7,siegeV6:v7,resume:true})
+    await old.take('joinFailed')
+    old.close()
+    await delay(650)
+    const back=await enter(team[1],true,true)
+    const restored=await back.take('siege',phase)
+    assert.equal(restored.defendSource,before.defendSource)
+    assert.equal(restored.guard.links,1)
+    assert.equal(restored.units.find(u=>u.id===tower.id).path,2)
+    const mate=restored.units.find(u=>u.name===h.name)
+    assert.ok(mate.artMs>0 && mate.dashMs>0)
+    if (v6) {
+      const {createDecoder}=await import('../client/src/game/siege/stream.ts')
+      const decode=createDecoder(back.init.grove)
+      assert.equal(restored.cooldownAge,0)
+      assert.ok(decode(restored))
+      // 不消费中间快照来还原技能时间，模拟发送队列丢弃旧帧。
+      const delta=await back.take('siege',s=>s.base===restored.frame && s.cooldownAge>=200 &&
+        s.units.some(u=>Array.isArray(u) && u[0]===mate.id))
+      const current=decode(delta).units.find(u=>u.id===mate.id)
+      assert.equal(current.artMs,mate.artMs-delta.cooldownAge)
+      assert.equal(current.dashMs,mate.dashMs-delta.cooldownAge)
+      console.log('V6 重连基准和跨帧冷却还原通过')
+    }
+    if (v7) {
+      const first=await back.take('siege',s=>s.pact?.beacons?.wave===3,39000)
+      const info=first.pact.beacons
+      assert.equal(info.size,4)
+      assert.equal(info.pads.length,2)
+      assert.ok(info.ms>6000 && info.ms<=7000)
+      const ids=[g,back].map(p=>restored.units.find(u=>u.name===p.name).id)
+      let latest=first
+      while (!latest.pact.beacons.armed) {
+        assert.equal(latest.pact.beacons.wave,3)
+        for (const [i,p] of [g,back].entries()) {
+          const raw=latest.units.find(u=>(u.id??u[0])===ids[i])
+          const pad=info.pads[i]
+          const dx=pad.x-(raw.x??raw[1]), dy=pad.y-(raw.y??raw[2])
+          const d=Math.max(60,Math.hypot(dx,dy))
+          p.send('siegeMove',{dx:dx/d,dy:dy/d})
+        }
+        latest=await back.take('siege',s=>s.frame>latest.frame)
+      }
+      assert.equal(latest.pact.beacons.pairs,1)
+      assert.deepEqual(latest.pact.beacons.pads.map(p=>p.by),[g.name,back.name])
+      const wave=await back.take('siege',s=>s.wave===3,8000)
+      assert.equal(wave.pact.beacons.blocked,2)
+      assert.equal(wave.pact.beacons.pads,undefined)
+      assert.equal(wave.pact.beacons.armed,true)
+      console.log('V7 双守分路、截潮、破势保留和旧版续接拦截通过')
+    }
+    console.log('双守共鸣、闪避、进化、版本回退与保留冷却重连通过')
+    return g.send('siegeQuit')
+  }
+  if (pact) {
+    assert.equal(host.initialLobby.supportsSiegeV4,true)
+    if (legacy) {
+      assert.equal(active[0].pact,undefined)
+      return h.send('siegeQuit')
+    }
+    return verifyPact(clients,active[0],tag)
+  }
+  if (links) return verifyLinks(map,clients,active[0])
+  if (watch) return verifyWatch(map,clients,active[0])
   if (legacy) {
     const full = await h.take('siege',phase)
     assert.equal(full.base,undefined)
@@ -383,9 +499,173 @@ async function upgradedRoom(map, humans, legacy = false) {
     JSON.stringify(first.units).length,JSON.stringify(delta.units).length)
 }
 
+// node scripts/test-siege-bots.mjs --links
+async function verifyLinks(map,[g,h,k],first) {
+  if (map===1) {
+    const delta=await g.take('siege',f=>f.base===first.frame && f.units.some(Array.isArray))
+    const bytes=m=>Buffer.byteLength(JSON.stringify(m))
+    const legacy={...delta,trees:g.init.grove}
+    delete legacy.nodes
+    assert.ok(bytes(delta)<bytes(legacy))
+    console.log('同一空闲战场差量帧字节：全树表 / 稀疏采集',bytes(legacy),bytes(delta))
+    h.send('siegePlace',{kind:'frost',x:1066,y:480})
+    await h.take('siege',m=>m.units.some(u=>u.kind==='frost'))
+    k.send('siegePlace',{kind:'flare',x:1066,y:530})
+    await h.take('siege',m=>m.units.some(u=>u.kind==='flare'))
+    g.send('siegePlace',{kind:'brute',x:1200,y:500})
+    const event=await g.take('siege',m=>m.effects.some(e=>e.kind==='melt'),6000)
+    assert.equal(event.combos,1)
+    console.log('冰火连携通过')
+  } else if (map===4) {
+    g.send('siegeOrder',{spell:'meteor',x:940,y:500})
+    await h.take('siege',m=>m.units.some(u=>u.name===k.name && u.respawnMs>0))
+    h.send('siegeMove',{dx:1,dy:0})
+    await delay(210)
+    h.send('siegeMove',{dx:0,dy:0})
+    const event=await h.take('siege',m=>m.effects.some(e=>e.kind==='rescue'),4500)
+    assert.equal(event.rescues,1)
+    const revived=event.units.find(u=>u.name===k.name)
+    // 若位置与基准帧外的状态相同，英雄也可能是四元组。
+    if (revived) assert.equal(revived.hp,Math.floor(revived.maxHp/2))
+    assert.ok(event.effects.find(e=>e.kind==='rescue').amount>0)
+    console.log('倒地与原地救援通过')
+  } else {
+    const choice=await h.take('siege',m=>m.tides?.offers?.length,22000)
+    const {offers,round}=choice.tides
+    assert.equal(offers.length,3)
+    g.send('siegePick',{key:offers[0],round})
+    h.send('siegePick',{key:offers[1],round})
+    const after=await g.take('siege',m=>m.tides?.picked?.length)
+    const peer=await h.take('siege',m=>m.tides?.picked?.length)
+    assert.equal(after.tides.picked.length,1)
+    assert.deepEqual(peer.tides.picked,after.tides.picked)
+    console.log('双守共选且不重复叠加通过')
+  }
+}
+
+// node --experimental-strip-types scripts/test-siege-bots.mjs --watch
+// 正常局 10 秒，夜巡继承同一时长但开启无尽；特意跨过时限、精英和首领三条边界。
+async function verifyWatch(map,[g,h,k],first) {
+  const { bestGuard, createDecoder } = await import('../client/src/game/siege/stream.ts')
+  assert.equal(h.init.grove.filter(t=>t.yield>config.siege.economy.harvest).length,2)
+  const decode=createDecoder(g.init.grove)
+  if (map===2) {
+    assert.ok(first.trees && !first.nodes && !first.base)
+    return g.send('siegeQuit')
+  }
+  assert.equal(first.trees,undefined)
+  assert.deepEqual(first.nodes,[])
+  assert.deepEqual(decode(first).trees,g.init.grove)
+  const next=await g.take('siege',m=>m.base===first.frame && m.units.some(Array.isArray))
+  assert.equal(decode(next).units.length,first.units.length)
+  if (map===1 || map===4) {
+    g.send('siegePlace',{kind:'wall',x:800,y:390})
+    const built=await g.take('siege',m=>m.units.some(u=>u.kind==='wall'))
+    const wall=built.units.find(u=>u.kind==='wall')
+    g.send('siegeBuilding',{id:wall.id,action:'armor'})
+    await g.take('siege',m=>m.effects.some(e=>e.kind==='upgrade' && e.armor))
+    await g.take('siege',m=>m.phase==='playing' && m.ms<1500,11000)
+    h.close()
+    await g.take('siege',m=>m.substitute===h.name)
+    const result=await g.take('siege',m=>m.phase==='finished')
+    assert.ok(result.concluded && result.participated && result.winner==='defend')
+    assert.equal(result.contributions.find(p=>p.name===h.name).eligible,false)
+    assert.equal(bestGuard(result.contributions,g.init.attacker),'')
+    console.log('地图',map,'双倍采集、重甲和托管完赛通过')
+  } else if (map===3) {
+    h.send('siegeMove',{dx:-1,dy:0})
+    g.send('siegePlace',{kind:'imp',x:1200,y:490})
+    const end=await k.take('siege',m=>m.phase==='finished',12000)
+    assert.equal(end.participated,false)
+    assert.equal(end.contributions.find(p=>p.name===k.name).eligible,false)
+    assert.equal(bestGuard(end.contributions,g.name),'')
+    console.log('挂机玩家不参与 MVP 通过')
+  } else {
+    assert.equal(g.init.night,3)
+    const wave=await g.take('siege',m=>m.wave===1,8000)
+    assert.ok(wave.units.some(u=>u.kind==='imp'))
+    const bonus=await g.take('siege',m=>m.cache!==undefined && m.nodes,25000)
+    assert.ok(bonus.nodes.some(node=>node[0]===bonus.cache))
+    await g.take('siege',m=>m.wave===3 && m.units.some(u=>u.elite),20000)
+    const fifth=await g.take('siege',m=>m.wave===5 && m.units.some(u=>u.boss),41000)
+    const boss=fifth.units.find(u=>u.boss)
+    assert.equal(fifth.orders.attack.spell,'meteor')
+    assert.ok(fifth.orders.attack.ms>0)
+    assert.equal(boss.stats.power,config.siege.brute.power*2)
+    assert.ok(boss.maxHp>=config.siege.brute.maxHp*4)
+    g.send('siegeQuit')
+    console.log('无尽跨局时限、秘藏、精英、首领通过')
+  }
+}
+
+// --pact：同日双房、旧客户端回退、共享能量与服务端序号。
+async function verifyPact([g,h],first,tag) {
+  const {day,seq}=first.pact
+  assert.match(day,/^\d{4}-\d{2}-\d{2}$/)
+  assert.equal(h.init.night,4)
+  g.send('siegePact',{spell:'nova',seq})
+  const draft=await g.take('siege',m=>m.tides?.offers,23000)
+  assert.equal(draft.pact.uses,0)
+  const {offers,round}=draft.tides
+  assert.equal(new Set(offers).size,3)
+  g.send('siegePick',{key:offers[1],round})
+  const event=await g.take('siege',m=>m.pact?.event,26000)
+  assert.deepEqual(event.tides.picked,[offers[1]])
+  const sample={day,offers,event:event.pact.event}
+  await g.take('siege',m=>m.units.some(u=>u.mutation==='shell'||u.mutation==='swift'),19000)
+  const full=await g.take('siege',m=>m.pact?.energy===100 && !m.tides?.offers && heroes(m).filter(u=>u.hp).length===2,76000)
+  assert.equal(full.pact.seq,seq)
+  if (tag==='b') {
+    g.send('siegePact',{spell:'invalid',seq})
+    g.send('siegePact',{spell:'nova',seq})
+    const pending=await h.take('siege',m=>m.pact?.pending==='nova')
+    const expired=await h.take('siege',m=>m.pact?.seq>pending.pact.seq,18000)
+    assert.equal(expired.pact.pending,undefined)
+    assert.equal(expired.pact.uses,0)
+    assert.equal(expired.pact.energy,100)
+    h.send('siegeQuit')
+    console.log('无效技能被忽略，合击超时未扣能量')
+    return sample
+  }
+  g.send('siegePact',{spell:'time',seq})
+  const confirm=await h.take('siege',m=>m.pact?.pending==='time')
+  assert.equal(confirm.pact.by,g.name)
+  const next=confirm.pact.seq
+  assert.ok(next>seq)
+  g.send('siegePact',{spell:'time',seq:next})
+  h.send('siegePact',{spell:'bolt',seq:next})
+  h.send('siegePact',{spell:'time',seq})
+  const still=await h.take('siege',m=>m.pact?.pending && m.pact.acceptMs<5300)
+  assert.equal(still.pact.energy,100)
+  h.send('siegePact',{spell:'time',seq:next})
+  const cast=await g.take('siege',m=>m.pact?.freezeMs>0)
+  assert.equal(cast.pact.uses,1)
+  assert.ok(cast.pact.energy<100)
+  assert.equal(cast.pact.pending,undefined)
+  const boss=await g.take('siege',m=>m.wave===5 && m.units.some(u=>u.lord && u.stage===1),90000)
+  assert.ok(boss.units.some(u=>u.boss))
+  const end=await h.take('siege',m=>m.phase==='finished',23000)
+  assert.equal(end.pact.uses,1)
+  assert.equal(end.pact.day,day)
+  assert.ok(end.pact.kills>0)
+  console.log('双守协同、重复/过期确认拦截、突变、首领与结算通过',end.pact.kills,'击杀')
+  return sample
+}
+
 try {
   await start()
-  if (v2) await Promise.all([upgradedRoom(1,3),upgradedRoom(2,3),upgradedRoom(3,3),upgradedRoom(4,3,true),upgradedRoom(5,2)])
+  if (guard) {
+    await Promise.all([upgradedRoom(5,2,false,'new'),upgradedRoom(5,2,false,'old')])
+    if (clocks) await upgradedRoom(5,2,false,'v5')
+    if (beacons) await upgradedRoom(5,2,false,'v6')
+  }
+  else if (pact) {
+    const [a,b]=await Promise.all([upgradedRoom(5,2,false,'a'),upgradedRoom(5,2,false,'b'),upgradedRoom(5,2,true,'c')])
+    assert.deepEqual(a,b)
+    console.log('同日同阵容首轮选项与事件相同、混合版本回退通过')
+  } else if (links) await Promise.all([upgradedRoom(1,3),upgradedRoom(4,3),upgradedRoom(5,2)])
+  else if (watch) await Promise.all([upgradedRoom(1,2),upgradedRoom(2,3,true),upgradedRoom(3,3),upgradedRoom(4,2),upgradedRoom(5,2)])
+  else if (v2) await Promise.all([upgradedRoom(1,3),upgradedRoom(2,3),upgradedRoom(3,3),upgradedRoom(4,3,true),upgradedRoom(5,2)])
   else if (ferryTest) await Promise.all([soloDefense(), soloAttack(1), soloAttack(2)])
   else await Promise.all([soloDefense(), soloAttack(1), soloAttack(2), mixed(), dualDefense(true), dualDefense(false)])
 } finally {

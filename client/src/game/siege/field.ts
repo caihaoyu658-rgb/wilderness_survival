@@ -7,19 +7,24 @@ import { SiegeCamera } from './camera'
 import { march, towerFocus } from './preview'
 import { createFiringArc } from './sight'
 import { paintTerrain } from './terrain'
+import { weather } from './weather'
 import { loadSiegeArt, type ArtProgress } from './art'
 import { hitTotals, meteorInTime, meteorWindow, type skillWindow } from './resonance'
-import { brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
+import { beaconMark, impactSpark, brackets, crystalImpact, crystalScars, ferryGauge, swallowKnot, footDust, rubble, seal, shot, slash } from './sigils'
 import { attackPush, fractureLevel, impactAngle, impactMs, keepRuins, recoil, ruinLifetime, strikeStyle, type Pulse, type Ruin } from './impact'
+import { counterPhase, crest, ledger, lords } from './pact'
 import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
-import { presets, renderSize } from '../quality'
+import { battleTier, presets, renderSize } from '../quality'
 
 type Motion = Point & {
   face:number; strike:number; hurt:number; moved:number; hp:number
   aimX:number; aimY:number; travel:number; step?:Point & {at:number}
 }
 type Burst = SiegeEffect & { at: number; source: string; total?: number }
+function minor(e:SiegeEffect) {
+  return e.kind==='attack' || e.kind==='arc' || e.kind==='art' || e.kind==='income'
+}
 type Aim = { screen?:Point; gate?:Point; touch:boolean }
 const colors: Record<string,string> = {
   bolt:'#ffda62', frost:'#68deff', flare:'#ff812e', spring:'#58ffb2', hero:'#fff099',
@@ -46,9 +51,17 @@ export class SiegeField {
   private c: CanvasRenderingContext2D
   private terrain = document.createElement('canvas')
   private overview = document.createElement('canvas')
+  private markers = document.createElement('canvas')
+  private markerState?:SiegeState
+  private miniAt=-Infinity
+  private depleted?:HTMLCanvasElement
+  private readonly labels=new Map<string,HTMLCanvasElement>()
   private actors = new Map<string,Motion>()
   private drawOrder: SiegeUnit[] = []
   private bursts: Burst[] = []
+  private spare: Burst[] = []
+  private present = new Map<string,SiegeUnit>()
+  private previous = new Map<string,SiegeUnit>()
   private ruins:Ruin[]=[]
   private readonly refreshMini = miniInvalidation()
   private readonly firingArc = createFiringArc()
@@ -59,18 +72,22 @@ export class SiegeField {
   private last = 0
   private corePulse?: Pulse & {at:number}
   private state?: SiegeState
+  private readonly halo:string
   private quality = feedback.quality
+  private tier = feedback.quality
   private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
     this.c = canvas.getContext('2d', {alpha:false})!
+    this.halo=init.survival?crest(ledger(init.self)).color:'#ffed79'
     this.camera=new SiegeCamera(init)
     this.resize()
   }
 
   private resize() {
     this.quality=feedback.quality
-    const size=renderSize(1600,1000,this.quality)
+    this.tier=battleTier(this.quality,this.limited)
+    const size=renderSize(1600,1000,this.tier)
     this.c.canvas.width=size.width
     this.c.canvas.height=size.height
   }
@@ -80,7 +97,15 @@ export class SiegeField {
     const map=this.init.zones ? (isles?'isles':'caldera') : 'map'+this.init.map
     this.art = await loadSiegeArt(map, report)
     paintTerrain(this.terrain,this.init,this.art)
-    // 小地图的静态图层只缩放一次，逐帧仅更新单位、法术和视口。
+    if (!isles && this.init.zones) {
+      const r=region('ore',0)
+      const tile=this.depleted=document.createElement('canvas')
+      tile.width=tile.height=118
+      const c=tile.getContext('2d')!
+      c.filter='brightness(.58) saturate(.2)'
+      c.drawImage(this.art[r.file]!,r.x,r.y,r.w,r.h,0,0,118,118)
+    }
+    // 小地图的地形只缩放一次；单位和法术按快照更新，视口跟随镜头。
     this.overview.width=320
     this.overview.height=200
     const overview=this.overview.getContext('2d',{alpha:false})!
@@ -101,13 +126,16 @@ export class SiegeField {
     this.mark={id,ally,at:performance.now()}
   }
 
+  private effectBudget() { return this.quiet()?20:this.tier==='ultra'?64:42 }
+
   update(state: SiegeState, pulse?: Pulse, front?: ReturnType<typeof scanFront>) {
     this.front=front
     const now=performance.now()
-    const prev=this.state
     this.state=state
     // 纵坐标来自快照，帧间只插值显示位置，无需每帧复制并排序。
-    this.drawOrder=[...state.units].sort((a,b)=>a.y-b.y)
+    this.drawOrder.length=0
+    this.drawOrder.push(...state.units)
+    this.drawOrder.sort((a,b)=>a.y-b.y)
     if (state.phase!=='playing' || state.tides?.offers?.length) this.corePulse=undefined
     else if (pulse) {
       const old=this.corePulse
@@ -115,7 +143,10 @@ export class SiegeField {
       if (!old || now-old.at>=220 || old.kind==='tap' || (pulse.kind!=='tap' && old.kind!=='first'))
         this.corePulse={...pulse,at:now}
     }
-    const present=new Map<string,SiegeUnit>()
+    const prev=this.present, present=this.previous
+    this.previous=prev
+    this.present=present
+    present.clear()
     for (const u of state.units) {
       if (!u.hp) continue
       if (u.role && isSwordHero(u.role)) this.preparePose(u.role)
@@ -130,9 +161,10 @@ export class SiegeField {
     }
     for (const id of this.actors.keys()) if (!present.has(id)) this.actors.delete(id)
     const totals=state.effects.length?hitTotals(state.effects):undefined
+    let budget=this.effectBudget()
     for (const fx of state.effects) {
       const actor=this.actors.get(fx.id)
-      if (actor && (fx.kind==='attack' || fx.kind==='skill' || fx.kind==='heal' || fx.kind==='harvest')) {
+      if (actor && (fx.kind==='attack' || fx.kind==='art' || fx.kind==='skill' || fx.kind==='heal' || fx.kind==='harvest')) {
         actor.strike=now
         const dx=fx.tx-fx.x, dy=fx.ty-fx.y
         const d=Math.hypot(dx,dy)
@@ -140,11 +172,22 @@ export class SiegeField {
         actor.aimX=d?dx/d:0
         actor.aimY=d?dy/d:0
       }
-      const source=present.get(fx.id)?.kind || prev?.units.find(u=>u.id===fx.id)?.kind || ''
+      // 即便单包齐射超过显示预算，也先更新朝向、动作和合并伤害，只省略多余弹道。
+      if (minor(fx) && budget--<=0) continue
+      const source=present.get(fx.id)?.kind || prev.get(fx.id)?.kind || ''
       if (fx.kind==='death' && buildings.some(k=>k===source) && !this.quiet()) {
         this.ruins.push({x:fx.tx,y:fx.ty,kind:source,at:now})
       }
-      this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
+      const burst=this.spare.pop()
+      if (burst) {
+        // armor 是可选字段，复用对象时不要把上一座塔的重甲标记带到下一次强化。
+        burst.armor=undefined
+        Object.assign(burst,fx)
+        burst.at=now
+        burst.source=source
+        burst.total=totals?.get(fx)
+        this.bursts.push(burst)
+      } else this.bursts.push({...fx,at:now,source,total:totals?.get(fx)})
     }
     if (this.ruins.length) {
       const occupied=state.units.filter(u=>u.hp && u.kind!=='hero' && buildings.includes(u.kind))
@@ -210,8 +253,35 @@ export class SiegeField {
   }
 
   private label(text:string,x:number,y:number,color:string,size=18) {
-    const c=this.c
-    const scale=Math.max(1,1/this.camera.zoom)
+    this.paintLabel(this.c,text,x,y,color,size,Math.max(1,1/this.camera.zoom))
+  }
+
+  // 仅缓存少量重复的地标、状态和倒计时。跳字与连续变大的警告直接画，避免缓存抖动。
+  private stamp(text:string,x:number,y:number,color:string,size=18) {
+    const zoom=this.camera.zoom, scale=Math.max(1,1/zoom)
+    if (zoom*presets[this.tier].scale>2) return this.label(text,x,y,color,size)
+    const key=size+'|'+color+'|'+text
+    let tile=this.labels.get(key)
+    if (!tile) {
+      if (this.labels.size>=32) {
+        const oldest=this.labels.keys().next().value!
+        tile=this.labels.get(oldest)!
+        this.labels.delete(oldest)
+      } else tile=document.createElement('canvas')
+      const c=tile.getContext('2d')!
+      c.font='bold '+size+'px "Microsoft YaHei", sans-serif'
+      const width=Math.min(215,Math.ceil(c.measureText(text).width))+12
+      tile.width=width*2
+      tile.height=96
+      c.scale(2,2)
+      this.paintLabel(c,text,width/2,32,color,size,1)
+      this.labels.set(key,tile)
+    }
+    const w=tile.width*.5*scale
+    this.c.drawImage(tile,x-w/2,y-32*scale,w,48*scale)
+  }
+
+  private paintLabel(c:CanvasRenderingContext2D,text:string,x:number,y:number,color:string,size:number,scale:number) {
     c.font='bold '+Math.round(size*scale)+'px "Microsoft YaHei", sans-serif'
     c.textAlign='center'
     c.lineJoin='round'
@@ -355,7 +425,7 @@ export class SiegeField {
       c.drawImage(this.art.tactics!,stone.x,stone.y,stone.w,stone.h,p.x-d/2,p.y-d/2,d,d)
       c.restore()
       if (!active) {
-        if(taken) this.label('下轮 '+Math.ceil(o.ms/1000)+'s',p.x,p.y+65,'#ffedc8',19)
+        if(taken) this.stamp('下轮 '+Math.ceil(o.ms/1000)+'s',p.x,p.y+65,'#ffedc8',19)
         continue
       }
       const pulse=.5+.5*Math.sin(now/340)
@@ -371,7 +441,7 @@ export class SiegeField {
       c.restore()
       const title=taken?(o.owner==='attack'?'攻方占领':'守方占领'):o.contested?'争夺中':(p.x<800?'西圣坛':'东圣坛')
       const extra=taken?(o.boostMs?' · '+Math.ceil(o.boostMs/1000)+'s':''):o.progress?' '+Math.floor(Math.abs(o.progress)*100)+'%':''
-      this.label(title+extra,p.x,p.y+r+29,color,23)
+      this.stamp(title+extra,p.x,p.y+r+29,color,23)
     }
   }
 
@@ -422,16 +492,22 @@ export class SiegeField {
 
   private landmarks(now:number,hover:number) {
     const water=this.init.map===1, c=this.c
+    const cam=this.camera, pad=Math.max(180,120/cam.zoom,gateRadius+36*this.pixel)
+    const visible=(p:Point)=>p.x>=cam.left-pad && p.x<=cam.left+cam.width+pad &&
+      p.y>=cam.top-pad && p.y<=cam.top+cam.height+pad
     for(const [i,g] of (this.init.gates??[]).entries()) {
       const exit=water ? this.init.exits?.[i] : undefined
       const color=water?'#87fff4':'#ffbd56'
       const focus=hover===i
+      const showGate=focus || visible(g)
+      // 高亮时引导线可能横跨视野，不能仅凭两个端点都在画外就跳过。
+      if (!showGate && (!exit || !visible(exit))) continue
       c.save()
-      if(exit) {
+      if(exit && (focus || visible(exit))) {
         this.ellipse(exit.x,exit.y+12,64,'#06173699','',0,39)
         this.sprite('whirlpool',exit.x,exit.y+39,142)
         for(let j=0;j<3;j++) this.arc(exit,52+j*6,now/330+j*2,1.8,color,3)
-        this.label((i?'南':'北')+'桥出口',exit.x,exit.y+98,color,19)
+        this.stamp((i?'南':'北')+'桥出口',exit.x,exit.y+98,color,19)
         if(focus) {
           c.beginPath()
           c.moveTo(g.x,g.y)
@@ -448,6 +524,7 @@ export class SiegeField {
           this.ellipse(exit.x,exit.y,gateRadius,color+'33',color,3)
         }
       }
+      if (!showGate) { c.restore(); continue }
       const r=gateRadius
       this.ellipse(g.x,g.y,r,focus?color+'80':'#12204647','#14213fbe',8)
       this.ellipse(g.x,g.y,r,'',color,3)
@@ -474,8 +551,8 @@ export class SiegeField {
         c.fillStyle='#fff5cf'
         c.fillText(gateName(this.init.map,i)+' · 八折',0,4)
       } else {
-        this.label(water?(i?'水门 → 南桥':'水门 → 北桥'):'熔炉 · 生命 +35%',g.x,g.y+82,water?'#b9ffff':'#fff4aa',22)
-        this.label('召唤八折',g.x,g.y+122,'#ffeda5',19)
+        this.stamp(water?(i?'水门 → 南桥':'水门 → 北桥'):'熔炉 · 生命 +35%',g.x,g.y+82,water?'#b9ffff':'#fff4aa',22)
+        this.stamp('召唤八折',g.x,g.y+122,'#ffeda5',19)
       }
       c.restore()
     }
@@ -700,7 +777,7 @@ export class SiegeField {
     const {x,y}=a, kind=u.kind, hero=kind==='hero'
     const tower=!hero && buildings.includes(kind)
     const mine=hero && u.name===this.init.self
-    const size=sizes[kind]!
+    const size=sizes[kind]!*(u.boss?1.38:1)
     const attacking=a.strike && now-a.strike<260
     const moving=now-a.moved<130 && a.moved>0
     const airborne=flying(kind)
@@ -728,7 +805,19 @@ export class SiegeField {
       }
       if (card?.skillRadius) this.ellipse(x,y,card.skillRadius,'#d473f522','#e3acff',3)
     }
-    if (u.elite || u.armored) this.label(u.elite?'精英':'重甲',x,y+40,u.elite?'#ffe688':'#b2efff',17)
+    if (u.boss) {
+      const lord=u.lord?lords[u.lord]:undefined
+      const tone=lord?.color??'#ffbd67'
+      if (!this.quiet()) this.glow(x,y-24,92,tone+'79')
+      brackets(c,a,64,tone,u.stage===3?7:4)
+      this.stamp(lord?.name??'夜巡首领',x,y+58,tone,21)
+    } else if (u.mutation) {
+      const gold=u.mutation==='gold'
+      const tone=gold?'#ffdc66':u.mutation==='swift'?'#72ffe6':'#9ebdff'
+      this.ellipse(x,y+5,size*.48,'',tone,3,size*.22)
+      this.stamp(gold?'赏金':u.mutation==='swift'?'疾行':'坚壳',x,y+38,tone,17)
+    }
+    if (u.elite || u.armored) this.stamp(u.elite?'精英':'重甲',x,y+40,u.elite?'#ffe688':'#b2efff',17)
     if (a.step && !this.quiet()) {
       const t=Math.max(0,now-a.step.at)/335
       if (t<1) footDust(c,a.step,t)
@@ -736,13 +825,18 @@ export class SiegeField {
     this.ellipse(x,y+5,size*.39,'#1f142663',selected||mine?'#ffec78':color,selected?5:2,size*.16)
     if (mine) {
       this.ellipse(x,y+5,size*.51,'','#142035',9,size*.23)
-      this.ellipse(x,y+5,size*.51,'','#ffed79',5,size*.23)
+      this.ellipse(x,y+5,size*.51,'',this.halo,5,size*.23)
     }
     if (this.init.map===1 && !airborne && onTerrain(a,this.init)) {
       const ripple=feedback.reduced ? .35 : now%820/820
       this.ellipse(x,y,24+ripple*24,'','#d0ffffcc',2,8+9*ripple)
     }
     if (u.slowMs) this.ellipse(x,y,32,'#97fbff7f','#aaffff',3,13)
+    if (u.frozen || u.warded || u.evading) {
+      const tone=u.frozen?'#9beaff':u.evading?'#a6ffef':'#ffe085'
+      this.ellipse(x,y-size*.3,size*.51,tone+'30',tone,3,size*.58)
+    }
+    if (u.quick) this.arc(a,size*.5,Math.PI*.25,Math.PI*.5,'#ffb763',4)
     const push=attacking && !feedback.reduced && kind!=='spring'?attackPush(kind,now-a.strike):0
     const idle=!moving && !airborne && !tower && !attacking && !this.quiet()
     const stretch=idle?1+.023*Math.sin(now/(heavy?490:360)+seed*1.73):1+Math.min(0,push)*.011
@@ -753,7 +847,7 @@ export class SiegeField {
     if (u.shieldMs) this.ellipse(x,y-24,51,'#ffe47d44','#ffdf6b',4)
     if (u.stats?.suppressed) {
       this.sprite('veil',x,y,59)
-      this.label('停用',x,y+29,'#e6b4ff',17)
+      this.stamp('停用',x,y+29,'#e6b4ff',17)
     }
     if (u.forged) {
       this.ellipse(x,y+2,size*.45,'','#ffd659',4,size*.2)
@@ -762,18 +856,34 @@ export class SiegeField {
     if (tower && attacking) this.glow(x,y-size*.55,35,colors[kind]||'#fff8ad')
     const top=Math.max(this.camera.bounds.y+5,y-(sword ? 75 : size*.8)-lift-6)
     if (u.level===2) {
-      this.ellipse(x+size*.31,y-4,13,'#3c2750','#ffc957',2)
-      this.label('Ⅱ',x+size*.31,y+2,'#ffe16a',16)
+      const tone=u.path===1?'#7dffeb':u.path===2?'#edacff':u.armored?'#9edfff':'#ffce65'
+      if (!this.quiet()) this.glow(x,y-size*.38,size*.64,tone+'55')
+      // 披甲为冰蓝护板，强化为金色双翼；即使精简特效也保留轮廓。
+      for (const side of [-1,1]) {
+        const edge=x+side*size*.39
+        c.beginPath()
+        c.moveTo(edge,y-4)
+        c.lineTo(edge+side*12,y-(u.armored?28:39))
+        c.lineTo(edge-side*9,y-19)
+        c.closePath()
+        c.fillStyle=u.armored?'#275f8c':'#aa531f'
+        c.fill()
+        c.strokeStyle=tone
+        c.lineWidth=2
+        c.stroke()
+      }
+      this.ellipse(x+size*.31,y-4,13,'#162339',tone,2)
+      this.stamp(u.path===1?'◆':u.path===2?'✧':u.armored?'盾':'Ⅱ',x+size*.31,y+2,tone,16)
     }
     if (hero || u.hp<u.maxHp || selected) this.bar(x,top,hero?70:54,u.hp/u.maxHp,color)
     if (hero) {
       const name=mine?'我':u.name || ''
       const b=this.camera.bounds
-      this.label(name,Math.max(b.x+70,Math.min(b.x+b.w-70,x)),top<this.camera.top+27?y+36:top-9,color,20)
+      this.stamp(name,Math.max(b.x+70,Math.min(b.x+b.w-70,x)),top<this.camera.top+27?y+36:top-9,color,20)
     }
     if (u.skillMs!==undefined && this.init.attacker===this.init.self) {
-      if (!u.skillMs) this.label('ϟ',x+size*.36,top+19,'#fff474',26)
-      else this.label(Math.ceil(u.skillMs/1000)+'',x+size*.36,top+19,'#e4e7ff',17)
+      if (!u.skillMs) this.stamp('ϟ',x+size*.36,top+19,'#fff474',26)
+      else this.stamp(Math.ceil(u.skillMs/1000)+'',x+size*.36,top+19,'#e4e7ff',17)
     }
   }
 
@@ -791,12 +901,83 @@ export class SiegeField {
         Math.max(ty,e.y)<cam.top-margin || Math.min(ty,e.y)>cam.top+cam.height+margin) return
     c.save()
     c.globalAlpha=Math.min(1,(1-age)*2)
-    if(e.kind==='life') {
+    if (e.kind==='beacon' || e.kind==='beaconLink' || e.kind==='riposte') {
+      const counter=e.kind==='riposte', link=e.kind==='beaconLink'
+      const hue=counter?'#ffd26c':link?'#ffebaf':'#74ffe8'
+      const at=link?core:{x:tx,y:ty}
+      const radius=e.radius*(.5+.55*t)
+      const quiet=this.quiet()
+      if (counter || link) {
+        c.beginPath()
+        c.moveTo(e.x,e.y-20)
+        c.quadraticCurveTo((e.x+tx)/2,(e.y+ty)/2-(link?120:55),tx,ty-20)
+        c.strokeStyle=hue+'92'
+        c.lineWidth=quiet?4:14*(1-t)
+        c.stroke()
+        c.strokeStyle='#fffce6'
+        c.lineWidth=3
+        c.stroke()
+      }
+      this.ellipse(at.x,at.y,radius,hue+'1e',hue,4)
+      if (!quiet) {
+        seal(c,at,radius,hue,t*1.8,3)
+        impactSpark(c,at.x,at.y,Math.atan2(ty-e.y,tx-e.x),t,hue,counter || link)
+      }
+      const title=counter?'破势 −'+e.amount:link?(e.amount?'双守同燃 +12':'破势就绪'):'烽火 +8'
+      this.label(title,at.x,at.y-(link?144:68)-t*28,hue,counter?29:23)
+    } else if (e.kind==='dash' || e.kind==='art' || e.kind==='duet') {
+      const joined=e.kind==='duet'
+      const hue=joined?'#ffda83':e.kind==='dash'?'#79ffe9':'#d6abff'
+      c.strokeStyle=hue
+      c.lineCap='round'
+      c.lineWidth=joined?8:4
+      c.beginPath()
+      c.moveTo(e.x,e.y-14)
+      c.lineTo(tx,ty-14)
+      c.stroke()
+      if (joined) {
+        const mid={x:(e.x+tx)/2,y:(e.y+ty)/2}
+        this.ellipse(mid.x,mid.y,e.radius,hue+'14',hue,4)
+        if (!this.quiet()) seal(c,mid,e.radius*(.65+t*.35),hue,t,3)
+        if (!this.quiet()) impactSpark(c,mid.x,mid.y,Math.atan2(ty-e.y,tx-e.x),t,'#ffda82',true)
+      } else if (e.kind==='art') {
+        if (!this.quiet() && e.amount) impactSpark(c,tx,ty,Math.atan2(ty-e.y,tx-e.x),t,'#ebbaff',false)
+        this.ellipse(tx,ty,20+t*18,'',hue,3)
+        if(e.amount) this.label('−'+e.amount,tx,ty-48-t*44,'#f7dbff',20)
+      }
+    } else if (e.kind==='resonate') {
+      this.ellipse(tx,ty,e.radius*(.72+.28*t),'#7cf9ff12','#8affed',3)
+    } else if (e.kind==='arc') {
+      c.beginPath()
+      c.moveTo(e.x,e.y-14)
+      for (let i=1;i<6;i++) {
+        const bend=this.quiet()?0:(i%2?9:-9)
+        c.lineTo(e.x+(tx-e.x)*i/6+bend,e.y+(ty-e.y)*i/6-14-bend)
+      }
+      c.lineTo(tx,ty-14)
+      c.strokeStyle='#558cff'
+      c.lineWidth=6
+      c.stroke()
+      c.strokeStyle='#dcfcff'
+      c.lineWidth=2
+      c.stroke()
+    } else if(e.kind==='ritual' || e.kind==='hope') {
+      const tone=e.kind==='hope'?'#ffd57e':'#81eeff'
+      const r=e.radius*(.4+.8*t)
+      this.ellipse(tx,ty,r,tone+'15',tone,4)
+      if (!this.quiet()) seal(c,e,r*.82,tone,t,2)
+    } else if(e.kind==='melt' || e.kind==='rescue') {
+      const aid=e.kind==='rescue'
+      const tone=aid?'#91ffc2':'#ffe8ac'
+      this.ellipse(tx,ty,e.radius*(.5+t),'',aid?tone:'#ff8e60',4)
+      if (!aid) this.ellipse(tx,ty,e.radius*(1.2-t*.5),'','#84eaff',3)
+      this.label(aid?'救援 +'+e.amount:'冰火连携',tx,ty-50-t*45,tone,21)
+    } else if(e.kind==='life') {
       this.label((e.amount>0?'+':'')+e.amount,tx,ty-36-52*t,e.amount>0?'#95ffba':'#ffac7a',24)
     } else if (e.kind==='lava' || e.kind==='upgrade' || e.kind==='sell' || e.kind==='capture') {
       const lava=e.kind==='lava'
       const shade=lava?'#ff814d':e.kind==='upgrade'?'#ffda70':'#8effdf'
-      const text=lava?'−'+e.amount:e.kind==='upgrade'?'强化 Ⅱ':(e.kind==='capture'?'占领':'回收')+' +'+e.amount
+      const text=lava?'−'+e.amount:e.kind==='upgrade'?(e.armor?'重甲 Ⅱ':'强化 Ⅱ'):(e.kind==='capture'?'占领':'回收')+' +'+e.amount
       this.glow(tx,ty-14,55,shade+'bb')
       this.ellipse(tx,ty,e.radius*(.7+t),'',shade,4)
       this.label(text,tx,ty-62-48*t,shade,25)
@@ -899,12 +1080,37 @@ export class SiegeField {
     c.restore()
   }
 
-  drawMini(canvas:HTMLCanvasElement) {
+  drawMini(canvas:HTMLCanvasElement,now:number) {
     const s=this.state
-    if(!s || !this.art.atlas) return
-    if (!this.refreshMini(s,canvas,this.camera)) return
-    const ctx=canvas.getContext('2d',{alpha:false})!
+    if(!s || !this.art.atlas || !canvas.width || !canvas.height) return
     const cam=this.camera,b=cam.bounds
+    const markers=this.markers
+    const resize=markers.width!==canvas.width || markers.height!==canvas.height
+    const dirty=resize || s!==this.markerState
+    // 新快照优先，纯镜头平移时最多每秒合成 30 次。限帧前不消费末次移动。
+    if (!dirty && now-this.miniAt<1000/30) return
+    if (!this.refreshMini(s,canvas,cam) && !dirty) return
+    this.miniAt=now
+    if (dirty) {
+      if (resize) { markers.width=canvas.width; markers.height=canvas.height }
+      this.paintMarkers(markers,s)
+      this.markerState=s
+    }
+    const ctx=canvas.getContext('2d',{alpha:false})!
+    const scale=canvas.width/b.w
+    ctx.drawImage(markers,0,0)
+    ctx.save()
+    ctx.scale(scale,scale)
+    ctx.translate(-b.x,-b.y)
+    ctx.strokeStyle='#ffffffef'
+    ctx.lineWidth=2.5/scale
+    ctx.strokeRect(cam.left,cam.top,cam.width,cam.height)
+    ctx.restore()
+  }
+
+  private paintMarkers(canvas:HTMLCanvasElement,s:SiegeState) {
+    const ctx=canvas.getContext('2d',{alpha:false})!
+    const b=this.camera.bounds
     const scale=canvas.width/b.w
     ctx.save()
     ctx.drawImage(this.overview,0,0,canvas.width,canvas.height)
@@ -921,6 +1127,9 @@ export class SiegeField {
     }
     for(const p of this.init.gates??[]) dot(p,75,'#1d253a',this.init.map===1?'#8effff':'#ffb841')
     if(this.init.map===1) for(const p of this.init.exits??[]) dot(p,32,'#68ffe8')
+    const pads=s.pact?.beacons?.pads
+    if (pads) for (const pad of pads) dot(pad,54,pad.by?'#77ffdf':'#ff913e','#fff4bf')
+    if (s.pact?.danger) dot(s.pact.danger,130,'#ff744553',s.pact.danger.type==='eclipse'?'#ffdb77':'#ff856f')
     if(s.objective) {
       const p=this.init.points[s.objective.index]!
       dot(p,64,s.objective.owner==='attack'?'#f45546':s.objective.owner?'#51d5ff':'#ffe174','#fff7cd')
@@ -968,9 +1177,6 @@ export class SiegeField {
       const {radius,color}=spellInfo(o.spell||(i?'ice':'drum'),this.init.config)
       dot(o,radius,color+'55',color)
     }
-    ctx.strokeStyle='#ffffffef'
-    ctx.lineWidth=2.5/scale
-    ctx.strokeRect(cam.left,cam.top,cam.width,cam.height)
     ctx.restore()
   }
 
@@ -1032,14 +1238,16 @@ export class SiegeField {
     }
     const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
     // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
-    if (this.quality!==feedback.quality) this.resize()
+    const tier=battleTier(feedback.quality,this.limited)
+    if (this.quality!==feedback.quality || this.tier!==tier) this.resize()
     this.pixel=1600/(c.canvas.clientWidth || 1600)/cam.zoom
-    const scale=cam.zoom*presets[this.quality].scale
+    const scale=cam.zoom*presets[this.tier].scale
     c.setTransform(scale,0,0,scale,-cam.left*scale,-cam.top*scale)
     c.drawImage(this.terrain,b.x,b.y)
     if (s.objective) {
       const ambient=feedback.reduced?0:now
       this.landscape(ambient,s)
+      if (!this.quiet()) weather(c,cam,this.init.variant??this.init.map,now)
       this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)
       this.altars(ambient,s)
     }
@@ -1055,21 +1263,59 @@ export class SiegeField {
       if(s.orders.attack.ms) this.orderArea(s.orders.attack,s.orders.attack.spell||'drum',now,s.orders.attack.ms)
       if(s.orders.defend.ms) this.orderArea(s.orders.defend,s.orders.defend.spell||'ice',now,s.orders.defend.ms)
     }
+    const margin=120*Math.max(1,1/cam.zoom)
+    const right=cam.left+cam.width+margin, bottom=cam.top+cam.height+margin
     for(const tree of s.trees) {
       const {x,y,readyMs,progress}=tree
+      if (x<cam.left-margin || x>right || y<cam.top-margin || y>bottom) continue
       this.ellipse(x,y+2,32,'#14291475','',0,13)
-      if (this.init.map===2 && this.init.zones) {
-        if (readyMs) c.filter='brightness(.58) saturate(.2)'
-        this.sprite('ore',x,y,readyMs?47:80)
-        c.filter='none'
+      if (this.depleted) {
+        if (readyMs) c.drawImage(this.depleted,x-23.5,y-47*.78,47,47)
+        else this.sprite('ore',x,y,80)
       } else this.sprite(readyMs?'stump':'tree',x,y,readyMs?61:93)
       if (progress) {
         this.bar(x,y+29,70,progress,'#ffdf6e')
-        this.label('采集',x,y+58,'#ffedab')
-      } else if (readyMs && !attack) this.label(Math.ceil(readyMs/1000)+'s',x,y-37,'#fff9df')
+        this.stamp('采集',x,y+58,'#ffedab')
+      } else if (readyMs && !attack) this.stamp(Math.ceil(readyMs/1000)+'s',x,y-37,'#fff9df')
       else if (!readyMs) {
         if(!attack) this.sprite('source',x+27,y-57,29)
-        if((tree.yield??0)>this.init.config.economy.harvest) this.label((s.cache!==undefined && tree===s.trees[s.cache]?'秘藏 +':'双倍 +')+tree.yield,x,y+37,'#b0ff8d',20)
+        if((tree.yield??0)>this.init.config.economy.harvest) this.stamp((s.cache!==undefined && tree===s.trees[s.cache]?'秘藏 +':'双倍 +')+tree.yield,x,y+37,'#b0ff8d',20)
+      }
+    }
+    const pact=s.pact
+    if (pact) {
+      const b=pact.beacons
+      if (b?.pads && b.radius) {
+        for (const [i,pad] of b.pads.entries()) {
+          const hue=pad.by?'#89ffe4':'#ffce75'
+          const phase=this.quiet()?0:now/230
+          beaconMark(c,pad,b.radius,pad.progress,!!pad.by,phase,i===1)
+          const title=(i?'东烽':'西烽')+(pad.by?' · 已截':pad.progress?' · 点燃中':' · 敌×'+b.size)
+          this.stamp(title,pad.x,pad.y+b.radius+24,hue,20)
+        }
+      }
+      const d=pact.danger
+      if (d && counterPhase(pact,!!hero?.hp && !hero.dashMs)==='now') {
+        const caster=s.units.find(u=>u.hp && u.boss && u.lord===d.type)
+        if (caster && b?.windowMs) {
+          this.arc(caster,80,-Math.PI/2,pi2*d.ms/b.windowMs,'#ffdf7c',7)
+          this.stamp('闪避破势',caster.x,caster.y-112,'#ffef99',23)
+        }
+      }
+      if (d && d.type!=='rift' && d.type!=='drake') {
+        const hue=d.type==='eclipse'?'#ffdc75':'#ff575a'
+        this.ellipse(d.x,d.y,130,hue+'44',hue,4)
+        this.arc(d,123,-Math.PI/2,pi2*d.ms/2400,'#fff9ed',6)
+      }
+      if (pact.hopeMs) {
+        this.ellipse(core.x,core.y,111,'#fff08722','#ffdc79',5)
+        this.arc(core,119,-Math.PI/2,pi2*pact.hopeMs/4000,'#fff4cb',7)
+      }
+      if (pact.spirits) for (const v of pact.spirits) {
+        const y=v.y-22+(this.quiet()?0:Math.sin(now/245)*6)
+        if (!this.quiet()) this.glow(v.x,y,48,'#77edff9b')
+        this.ellipse(v.x,y,11,'#dafffb','#87eaff',3,16)
+        this.ellipse(v.x,y+23,18,'','#91eeff',3,6)
       }
     }
     let crystalDrawn=false
@@ -1101,10 +1347,17 @@ export class SiegeField {
       this.unit(u,a,now,selected)
     }
     if(!crystalDrawn) this.crystal(now)
+    if (!attack && this.init.grove) for(const u of s.units) {
+      if (u.kind!=='hero' || u.hp || !u.respawnMs || u.name===this.init.self ||
+          this.init.bots?.includes(u.name??'')) continue
+      this.ellipse(u.x,u.y,85,'#34cc8b22','#92ffccaa',2)
+      if (u.rescueMs) this.arc(u,40,-Math.PI/2,pi2*u.rescueMs/1600,'#aaffd7',7)
+      this.label(u.rescueMs?'救援中':'靠近救援',u.x,u.y-16,'#baffdf',21)
+    }
     const cache=s.cache===undefined?undefined:s.trees[s.cache]
     if (cache && s.cacheMs) {
       brackets(c,cache,52,'#99ffd7',Math.max(3,2*this.pixel))
-      this.label('秘藏 '+Math.ceil(s.cacheMs/1000)+'s',cache.x,cache.y-75,'#c8ffab',19)
+      this.stamp('秘藏 '+Math.ceil(s.cacheMs/1000)+'s',cache.x,cache.y-75,'#c8ffab',19)
     }
     if (s.ghost) {
       const g=s.ghost
@@ -1132,8 +1385,17 @@ export class SiegeField {
     if (skill) for (const p of skill.targets) {
       brackets(c,p,p===core?72:Math.max(35,7*this.pixel),skill.color,Math.max(4,1.7*this.pixel))
     }
-    if (this.bursts.length) this.bursts=this.bursts.filter(e=>now-e.at<640)
-    for(const e of this.bursts) this.effect(e,now)
+    // 仅预算重复的装饰与普通弹道。首领预警、法术、合击和救援独立显示。
+    let retained=0, budget=this.effectBudget()
+    for (const e of this.bursts) {
+      if (now-e.at>=640 || (minor(e) && budget--<=0)) {
+        if (this.spare.length<96) this.spare.push(e)
+        continue
+      }
+      this.bursts[retained++]=e
+      this.effect(e,now)
+    }
+    this.bursts.length=retained
     if(aiming && cursor) {
       const caption=this.spellPreview(cursor,aiming,s,now)
       if (touchAim) this.lens(touchAim,caption,false)

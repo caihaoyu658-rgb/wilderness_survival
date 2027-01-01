@@ -1,22 +1,23 @@
 <script setup lang="ts">
 import type { TideKey, TideState } from '../../../shared/siege'
-import { tideCards } from '@/game/siege/tides'
+import { ranks, tiers, tideCards } from '@/game/siege/tides'
 import SiegeIcon from './SiegeIcon.vue'
 
-defineProps<{ tides: TideState; attacking: boolean }>()
+defineProps<{ tides: TideState; attacking: boolean; shared?:boolean }>()
 const emit = defineEmits<{ pick: [key: TideKey] }>()
 </script>
 
 <template>
   <section class="tides" role="dialog" aria-modal="true" aria-label="选择潮印">
     <div class="edition">借来的黎明 <i>◆</i> 第 {{ tides.round }} 次潮汐</div>
-    <h2>留下一枚潮印</h2>
+    <h2>{{shared?'双守共选 · 先确认者生效':'留下一枚潮印'}}</h2>
     <p>战场已暂停 · 强化我方至本局结束 · {{ Math.ceil((tides.wait ?? 0)/1000) }} 秒后自动选第一枚</p>
     <div class="options">
-      <button v-for="(key, i) in tides.offers" :key="key" type="button" @click="emit('pick',key)">
+      <button v-for="(key, i) in tides.offers" :key="key" :data-rank="ranks[key]??0" type="button" @click="emit('pick',key)">
         <kbd>{{ i + 1 }}</kbd>
         <SiegeIcon class="seal" :kind="tideCards[key].icon"/>
         <b>{{ tideCards[key].name }}</b>
+        <strong>{{tiers[ranks[key]??0]}}</strong>
         <span>{{ key === 'stride' ? (attacking ? '兽群移速 +20%' : '英雄移速 +20%') : tideCards[key].detail }}</span>
       </button>
     </div>
@@ -55,4 +56,10 @@ b { font-size:18px; letter-spacing:2px }
   .options button {gap:3px; padding:7px}
   p {margin:3px 0 6px}
 }
+.options button { --stone:#e1eceb; border-color:var(--stone); box-shadow:inset 0 -28px 42px -45px var(--stone) }
+.options [data-rank="1"] { --stone:#6dd6ff }
+.options [data-rank="2"] { --stone:#ce9eff }
+.options [data-rank="3"] { --stone:#ffce66 }
+.options [data-rank="4"] { --stone:#ff8a89 }
+.options strong { color:var(--stone); font-size:11px; letter-spacing:2px }
 </style>
