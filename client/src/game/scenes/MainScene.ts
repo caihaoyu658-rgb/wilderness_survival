@@ -63,6 +63,9 @@ import { heroKey } from '../heroes'
 import { SWORD_HEROES, SWORD_SIZE, SWORD_FEET, barOffset, isSwordHero, poseUrl } from '../animeHeroes'
 import { decorateDragonArena } from '../dragonArena'
 import { objectives, paintTrial } from '../trials'
+import { paintBossStrike } from '../bossStrikes'
+import { zodiacAt } from '../zodiac'
+import { renderWisp, renderZodiac } from '../zodiacArt'
 import { drawAegis, drawSignature, drawStrike } from '../heroEffects'
 import type { VirtualInput } from '../input'
 import { MONSTER_COLORS, WING_FRAMES, hasWings, monsterTextureKey } from '../monsters'
@@ -279,6 +282,8 @@ interface RemotePlayer extends PlayerView {
 }
 
 interface MonsterView {
+  color: number
+  wisp: boolean
   id: string
   name: string
   type: MonsterType
@@ -334,6 +339,7 @@ export class MainScene extends Phaser.Scene {
   private hooks: SceneHooks = {}
   private virtualInput!: VirtualInput
   private arenaLive = false
+  private duo = false
   private mode: GameMode = 'team'
   /** 闯关模式的关卡编号，随移动、攻击、技能和道具一起发送 */
   private epoch: number | undefined
@@ -368,6 +374,7 @@ export class MainScene extends Phaser.Scene {
   private edgeMarks!: Phaser.GameObjects.Graphics
   /** 迷雾关卡的黑幕：每帧铺满画面，再在每个活着的队友身边擦出一圈光 */
   private fog: Phaser.GameObjects.Image | null = null
+  private readonly fogLights: number[] = []
   private crystal: CrystalView | null = null
   /** 镜头缩放（触屏上拉远），以及为了抵消缩放给文字加的放大倍数 */
   private zoom = 1
@@ -429,6 +436,7 @@ export class MainScene extends Phaser.Scene {
     this.hooks = hooks ?? {}
     this.mode = welcome.mode
     this.arenaLive = welcome.arena?.phase === 'playing'
+    this.duo = !!welcome.arena?.teamScores
     this.epoch = welcome.epoch
     this.world = welcome.world
     this.self = { ...welcome.players.find((p) => p.id === welcome.selfId)! }
@@ -472,6 +480,7 @@ export class MainScene extends Phaser.Scene {
     this.nextHudAt = 0
     this.lastParty = []
     this.fog = null
+    this.fogLights.length = 0
     this.crystal = null
     // 不可能出现的值，保证新场景第一次一定会通知首领状态（可能需要清掉上一关的首领血条）
     this.lastBossKey = '-'
@@ -539,6 +548,7 @@ export class MainScene extends Phaser.Scene {
     if (this.campaign?.feature === 'fog') {
       if (!this.textures.exists(FOG_TEXTURE)) this.textures.createCanvas(FOG_TEXTURE, 8, 8)
       this.fog = this.add.image(0, 0, FOG_TEXTURE).setOrigin(0).setDepth(19)
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(FOG_TEXTURE))
     }
     // 角色都创建好之后再算缩放：顺带把它们的名字放大到合适的大小
     this.updateZoom()
@@ -609,13 +619,16 @@ export class MainScene extends Phaser.Scene {
     this.drawZone()
     if (this.trialLayer && this.campaign?.trial && phase === 'fighting') {
       const {width,height,tileSize} = this.world
-      paintTrial(this.trialLayer.clear(),this.campaign.trial,Math.max(0,time-this.receivedTrialAt),time,
+      const age = Math.max(0, time-this.receivedTrialAt)
+      paintTrial(this.trialLayer.clear(),this.campaign.trial,age,time,
         width*tileSize,height*tileSize,this.player,id=>this.positionOf(id),p=>{
           const nearPoint = (unit: {x:number;y:number}) => Math.hypot(unit.x-p.x,unit.y-p.y)<=p.radius
           if (this.alive && nearPoint(this.player)) return true
           for (const ally of this.remotes.values()) if (ally.alive && nearPoint(ally.image)) return true
           return false
         })
+      const strike = this.campaign.trial.strike
+      if (strike) paintBossStrike(this.trialLayer, strike, age, this.self.id, this.player, Math.hypot(width,height)*tileSize)
     }
     if (this.beacons && this.campaign?.beacons) drawBeacons(this.beacons, this.campaign.beacons, time)
     this.drawEdgeMarks()
@@ -805,23 +818,37 @@ export class MainScene extends Phaser.Scene {
     const view = this.cameras.main.worldView
     const w = Math.ceil(view.width * FOG_SCALE) + 1
     const h = Math.ceil(view.height * FOG_SCALE) + 1
-    if (texture.width !== w || texture.height !== h) texture.setSize(w, h)
+    let dirty = texture.width !== w || texture.height !== h
+    if (dirty) texture.setSize(w, h)
+    this.fog.setPosition(view.x, view.y).setDisplaySize(w / FOG_SCALE, h / FOG_SCALE)
+
+    // 光源随镜头同步移动时，屏幕上的遮罩无需重新生成或上传到显卡。
+    const lights = this.fogLights
+    const r = FOG_LIGHT_RADIUS * FOG_SCALE
+    let count = 0
+    const addLight = (p: { x: number; y: number }) => {
+      const x = (p.x - view.x) * FOG_SCALE, y = (p.y - view.y) * FOG_SCALE
+      if (x < -r || x > w + r || y < -r || y > h + r) return
+      if (lights[count] !== x || lights[count + 1] !== y) dirty = true
+      lights[count++] = x
+      lights[count++] = y
+    }
+    addLight(this.player)
+    for (const ally of this.remotes.values()) if (ally.alive) addLight(ally.image)
+    if (this.crystal) addLight(this.crystal.image)
+    if (!dirty && lights.length === count) return
+    lights.length = count
+
     const ctx = texture.context
     ctx.globalCompositeOperation = 'source-over'
     ctx.clearRect(0, 0, w, h)
     ctx.fillStyle = FOG_FILL
     ctx.fillRect(0, 0, w, h)
 
-    const lights = [{ x: this.player.x, y: this.player.y }]
-    for (const r of this.remotes.values()) {
-      if (r.alive) lights.push({ x: r.image.x, y: r.image.y })
-    }
-    if (this.crystal) lights.push({ x: this.crystal.image.x, y: this.crystal.image.y })
     // destination-out：画上去的地方把黑幕擦掉，中间一半完全透亮，外圈渐渐变暗
     ctx.globalCompositeOperation = 'destination-out'
-    const r = FOG_LIGHT_RADIUS * FOG_SCALE
-    for (const l of lights) {
-      const x = (l.x - view.x) * FOG_SCALE, y = (l.y - view.y) * FOG_SCALE
+    for (let i = 0; i < count; i += 2) {
+      const x = lights[i], y = lights[i + 1]
       const gradient = ctx.createRadialGradient(x, y, 0, x, y, r)
       gradient.addColorStop(0, 'rgba(0, 0, 0, 1)')
       gradient.addColorStop(0.55, 'rgba(0, 0, 0, 1)')
@@ -833,7 +860,6 @@ export class MainScene extends Phaser.Scene {
     }
     ctx.globalCompositeOperation = 'source-over'
     texture.refresh()
-    this.fog.setPosition(view.x, view.y).setDisplaySize(w / FOG_SCALE, h / FOG_SCALE)
   }
 
   // ---------------------------------------------------------------- 技能和道具
@@ -1449,8 +1475,8 @@ export class MainScene extends Phaser.Scene {
       this.placeMonster(m, x, y)
       // 只偏移绘制原点，保持瞄准与插值坐标不受飞行、出招动作影响。
       const phase = now + m.phaseOffset
-      const winged = hasWings(m.type)
-      const flying = winged || m.type === 'ghost' || m.type === 'lich'
+      const winged = !m.wisp && hasWings(m.type)
+      const flying = m.wisp || winged || m.type === 'ghost' || m.type === 'lich'
       const step = Math.hypot(dx, dy) * t
       m.stride += step * .18
       const bob = down ? -8 : action === 'dive' ? 13 : flying ? Math.sin(phase * .006) * 2.3 + 2 : Math.abs(Math.sin(m.stride)) * Math.min(1.7, step)
@@ -1468,7 +1494,7 @@ export class MainScene extends Phaser.Scene {
         m.shadow.setScale(1 - bob * .035)
       }
       if (m.type !== 'dragon' && (m.boss || m.glow))
-        drawMonsterHalo(this.monsterHalos, x, y, m.size, phase, MONSTER_COLORS[m.type], m.boss, m.enraged)
+        drawMonsterHalo(this.monsterHalos, x, y, m.size, phase, m.color, m.boss, m.enraged)
     }
   }
 
@@ -1515,12 +1541,13 @@ export class MainScene extends Phaser.Scene {
   }
 
   private emitParty() {
-    if (!this.campaign) return
+    if (!this.campaign && !this.duo) return
     const s = this.self
     const members: PartyMember[] = [
       { id: s.id, name: s.name, role: s.role, hp: s.hp, maxHp: s.maxHp, alive: this.alive, kills: s.kills, self: true },
     ]
     for (const [id, r] of this.remotes) {
+      if (this.duo && r.team !== s.team) continue
       const pos = this.downMarkers.get(id) ?? r.image
       const dx = pos.x - this.player.x, dy = pos.y - this.player.y
       members.push({
@@ -1712,7 +1739,7 @@ export class MainScene extends Phaser.Scene {
         this.addMonster(msg.monster, true)
         if (msg.monster.boss) {
           if (!lightEffects()) encounterSeal(this, msg.monster.x, msg.monster.y, 'arrival')
-          this.hooks.onBossArrival?.(msg.monster.name)
+          this.hooks.onBossArrival?.(this.monsters.get(msg.monster.id)?.name ?? msg.monster.name)
         }
         break
       case 'monsterKilled':
@@ -2035,8 +2062,8 @@ export class MainScene extends Phaser.Scene {
     if (this.campaign) {
       const p = this.positionOf(id)
       if (p) this.addDownMarker(id, p.x, p.y)
-      if (id !== this.self.id) this.respawnAt.set(id, Date.now() + respawnMs)
     }
+    if ((this.campaign || this.duo) && id !== this.self.id) this.respawnAt.set(id, Date.now() + respawnMs)
 
     if (id === this.self.id) {
       this.self.hp = 0
@@ -2115,7 +2142,7 @@ export class MainScene extends Phaser.Scene {
       const killer = this.remotes.get(killerId)
       if (killer) killer.kills++
     }
-    if (!lightEffects()) shatterMonster(this, m.image.x, m.image.y, MONSTER_COLORS[m.type], m.boss)
+    if (!lightEffects()) shatterMonster(this, m.image.x, m.image.y, m.color, m.boss)
     if (m.type === 'splitter' && killerId) this.floatText(m.image.x, m.image.y - 22, '分裂', '#edd2ff', 14)
     if (m.boss) {
       if (!lightEffects()) encounterSeal(this, m.image.x, m.image.y, 'defeat')
@@ -2503,18 +2530,29 @@ export class MainScene extends Phaser.Scene {
 
   private addMonster(m: MonsterState, animate = false) {
     if (this.monsters.has(m.id)) return
+    const z = this.mode === 'boss' && this.campaign ? zodiacAt(this.campaign.level) : undefined
+    const wisp = !!z && m.type === 'bat'
+    const zodiac = m.boss ? z : undefined
+    const key = zodiac ? 'sign-' + zodiac.stage : wisp ? 'zodiac-wisp' : m.faust ? 'faust' : monsterTextureKey(m.type)
+    if ((zodiac || wisp) && !this.textures.exists(key)) {
+      const canvas = zodiac ? renderZodiac(zodiac.stage) : renderWisp()
+      this.textures.create(key, canvas)!.add('__BASE', 0, 0, 0, canvas.width, canvas.height)
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(key))
+    }
     // 精英怪画得大一点，脚下一圈金光（受击范围不变）
-    const size = m.radius * MONSTER_DISPLAY_SCALE * (m.type === 'dragon' ? 1.65 : m.faust ? 1.35 : m.elite ? ELITE_SCALE : 1)
+    const size = zodiac ? 88 : wisp ? 34 : m.radius * MONSTER_DISPLAY_SCALE * (m.type === 'dragon' ? 1.65 : m.faust ? 1.35 : m.elite ? ELITE_SCALE : 1)
     const glow = m.elite ? this.add.ellipse(m.x, m.y, size * 0.95, size * 0.36, ELITE_COLOR, 0.35).setDepth(6.95) : null
     const shadow = this.add.ellipse(m.x, m.y, size * 0.75, size * 0.26, 0x000000, 0.3).setDepth(7)
-    const image = this.add.image(m.x, m.y, m.faust ? 'faust' : monsterTextureKey(m.type), hasWings(m.type) ? 'wing0' : undefined)
+    const image = this.add.image(m.x, m.y, key, !wisp && hasWings(m.type) ? 'wing0' : undefined)
       .setDisplaySize(size, size).setDepth(8)
     if (m.enraged) image.setTint(ENRAGE_TINT)
     if (m.warning) warnAttack(this, image, m.warning, this.map, this.world.tileSize)
     const hpBar = m.boss ? null : this.createHpBar(Math.max(24, m.radius * 2.2), 8.5)
     const view: MonsterView = {
       id: m.id,
-      name: m.name,
+      name: zodiac?.name ?? (wisp ? '幽灵' : m.name),
+      color: zodiac?.tint ?? (wisp ? 0x86ffee : MONSTER_COLORS[m.type]),
+      wisp,
       type: m.type,
       boss: m.boss,
       hp: m.hp,
@@ -2538,10 +2576,10 @@ export class MainScene extends Phaser.Scene {
     this.monsters.set(m.id, view)
     if (m.tauntedBy && m.tauntMs) this.addAura(m.id, 'taunt', m.tauntMs, m.tauntedBy)
 
-    const alpha = m.type === 'ghost' ? GHOST_ALPHA : 1
+    const alpha = wisp ? .93 : m.type === 'ghost' ? GHOST_ALPHA : 1
     image.setAlpha(alpha)
     // 幽灵是飘着的：没有影子，上下浮动
-    if (m.type === 'ghost') shadow.setVisible(false)
+    if (m.type === 'ghost' || wisp) shadow.setVisible(false)
     if (animate) {
       // 出现时从小到大"冒"出来
       const scale = image.scaleX
@@ -2566,6 +2604,24 @@ export class MainScene extends Phaser.Scene {
     m.shadow.setPosition(x, y + m.size * 0.4)
     m.glow?.setPosition(x, y + m.size * 0.4)
     if (m.hpBar) this.placeHpBar(m.hpBar, x, y - m.size / 2 - 3)
+  }
+
+  /** 只在进图时重放一次装饰绘制指令，之后整层作为一张图片参与渲染。 */
+  private bakeMapLayer(
+    g: Phaser.GameObjects.Graphics, key: string, width: number, height: number, scale = 1,
+    decorate?: (ctx: CanvasRenderingContext2D) => void,
+  ) {
+    const canvas = document.createElement('canvas')
+    scale = Math.min(scale, 2048 / Math.max(width, height))
+    canvas.width = Math.ceil(width * scale)
+    canvas.height = Math.ceil(height * scale)
+    g.setScale(scale).generateTexture(canvas, canvas.width, canvas.height)
+    g.destroy()
+    if (decorate && scale === 1) decorate(canvas.getContext('2d')!)
+    // 与特殊区域的地面层相同，直接使用静态画布，省掉 CanvasTexture 的像素副本。
+    this.textures.create(key, canvas)!.add('__BASE', 0, 0, 0, canvas.width, canvas.height)
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.textures.remove(key))
+    return this.add.image(0, 0, key).setOrigin(0).setScale(1 / scale)
   }
 
   private createMap(): Phaser.Tilemaps.TilemapLayer {
@@ -2631,9 +2687,8 @@ export class MainScene extends Phaser.Scene {
       decorateRegion(this, this.map, region, tileSize, variantAt)
       return layer
     }
-    const trim = this.add.graphics().setDepth(.2)
-    const gleams = this.add.graphics().setDepth(.3)
-    this.tweens.add({targets:gleams, alpha:.2, x:4, duration:1400, yoyo:true, repeat:-1, ease:'Sine.easeInOut'})
+    const trim = new Phaser.GameObjects.Graphics(this)
+    const gleams = new Phaser.GameObjects.Graphics(this)
     const edge = tileSize - 2
     this.map.forEach((row, y) => row.forEach((tile, x) => {
       if (tile === Tile.Tree || tile === Tile.Rock) {
@@ -2692,22 +2747,32 @@ export class MainScene extends Phaser.Scene {
         trim.fillStyle(0xffedb3,.7).fillTriangle(cx+dx*r,cy+dy*r,cx-dy*11,cy+dx*11,cx+dy*11,cy-dx*11)
       }
       trim.fillStyle(0xffcd65).fillCircle(cx,cy,9)
+      if (this.duo) {
+        // 与 ArenaRoom::respawnPoint 的四个出生位一致，随地图一起烘焙。
+        for (const side of ['red', 'blue'] as const) {
+          const dir = side === 'red' ? 1 : -1
+          const x = (side === 'red' ? 4.5 : 26.5) * tileSize
+          const color = TEAM_COLORS[side]
+          for (const y of [9.5 * tileSize, 13.5 * tileSize]) {
+            trim.fillStyle(0x12213c, .44).fillCircle(x, y, 27)
+            trim.fillStyle(color, .38).fillCircle(x, y, 23)
+            trim.lineStyle(3, color, .95).strokeCircle(x, y, 24)
+            trim.lineStyle(1, 0xffebc6, .6).strokeCircle(x, y, 19)
+            for (const offset of [32, 41]) {
+              const ax = x + dir * offset
+              trim.fillStyle(color, .9).fillTriangle(ax, y - 7, ax + dir * 6, y, ax, y + 7)
+            }
+          }
+        }
+      }
     }
-    const border = this.add.graphics().setDepth(-1)
     const w = width*tileSize, h = height*tileSize
-    // 静态岸线数千条绘图指令只回放一次。大地图仍走原路径，避免超大纹理。
-    if (w*h <= 2_100_000 && Math.max(w,h) <= 2048) {
-      const sheet = document.createElement('canvas')
-      sheet.width=w
-      sheet.height=h
-      trim.generateTexture(sheet,w,h)
-      if (!this.world.theme) paintWilds(sheet.getContext('2d')!,this.map,tileSize,variantAt)
-      const key='field-inlay'
-      this.textures.create(key,sheet)!.add('__BASE',0,0,0,w,h)
-      this.add.image(0,0,key).setOrigin(0).setDepth(.2)
-      trim.destroy()
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN,()=>this.textures.remove(key))
-    }
+    this.bakeMapLayer(trim, 'map-trim', w, h, 1, ctx => {
+      if (!this.world.theme && w*h <= 2_100_000) paintWilds(ctx, this.map, tileSize, variantAt)
+    }).setDepth(.2)
+    const shimmer = this.bakeMapLayer(gleams, 'map-gleams', w, h, .5).setDepth(.3)
+    this.tweens.add({targets:shimmer, alpha:.2, x:4, duration:1400, yoyo:true, repeat:-1, ease:'Sine.easeInOut'})
+    const border = new Phaser.GameObjects.Graphics(this).translateCanvas(480, 480)
     border.fillStyle(0x346782).fillRect(-480,-480,w+960,h+960)
     for (let i=0; i<1600; i++) {
       const x = variantAt(i,1) % (w+960)-480, y = variantAt(i,2) % (h+960)-480
@@ -2716,6 +2781,7 @@ export class MainScene extends Phaser.Scene {
     }
     border.lineStyle(12,0x93ddd0,.5).strokeRect(0,0,w,h)
     border.lineStyle(4,0xffe2a3).strokeRect(0,0,w,h)
+    this.bakeMapLayer(border, 'map-border', w + 960, h + 960, .5).setPosition(-480, -480).setDepth(-1)
     return layer
   }
 

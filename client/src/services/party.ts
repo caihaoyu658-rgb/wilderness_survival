@@ -35,11 +35,17 @@ export function lineup(room: WaitingRoom) {
   const players = room.members.filter(m => !m.bot)
   const host = players.find(m => m.id === room.hostId)
   const self = players.find(m => m.id === room.selfId)
-  if (!host || !self || !(room.arena || room.siege) || (room.maxPlayers !== 2 && room.maxPlayers !== 3)) return
+  const size = room.maxPlayers
+  if (!host || !self || !(room.arena || room.siege)) return
+  if (size !== 2 && size !== 3 && size !== 4) return
+  if (size === 4 && (!room.arena || players.length !== 4)) return
+  const match = room.arena ? { kind: 'arena', size } as const
+    : size !== 4 ? { kind: 'siege', size } as const : undefined
+  if (!match) return
   return {
-    party: room.id, host: host.name, self: self.name, size: room.maxPlayers as 2 | 3,
+    ...match, party: room.id, host: host.name, self: self.name,
     ...(room.siegeNight ? { night:room.siegeNight } : {}),
-    kind: roomKind(room), map: (room.siege && room.startLevel >= 1 && room.startLevel <= 5 ?
+    map: (room.siege && room.startLevel >= 1 && room.startLevel <= 5 ?
       room.startLevel : room.startLevel===2 ? 2 : 1) as 1|2|3|4|5,
     humans: players.map(m => m.name), bots: room.members.length - players.length,
     attacker: room.attacker, botAttack: room.members.some(m => m.bot && m.name === room.attacker),

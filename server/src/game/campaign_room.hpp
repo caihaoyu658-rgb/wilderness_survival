@@ -178,7 +178,20 @@ class CampaignRoom : public Room {
     std::string carrier{};
     Clock::time_point expires{};
   };
-  enum class DragonAction { Hunt, Breath, Blaze, Tail, Sweep, Aim, Dive, Flight, Stunned, Nova, Eruption };
+  // 独立首领的点名与场地机关并行。锁定后即使切换机关也按原落点结算。
+  enum class StrikeKind { Idle, Pack, Eclipse, Echo, Chains, ZCircle, ZRing, ZLane };
+  struct BossStrike {
+    StrikeKind kind = StrikeKind::Idle;
+    struct Anchor { double x, y; std::string carrier; };
+    std::vector<Anchor> points;
+    double radius = 0, inner = 0, angle = 0;
+    int period = 0;
+    Clock::time_point next{};
+    bool followUp = false;
+    int step = 0;
+    int damage = 2;
+  } strike_;
+  enum class DragonAction { Hunt, Breath, Blaze, Tail, Sweep, Aim, Dive, Flight, Stunned, Nova, Eruption, Cinder };
   struct DragonCast {
     DragonAction action = DragonAction::Hunt;
     std::string id;
@@ -196,7 +209,13 @@ class CampaignRoom : public Room {
     std::unordered_map<std::string, Clock::time_point> hitUntil;
   } trial_;
   void beginTrial(Clock::time_point now);
-  void updateBossPhase(Clock::time_point now);
+  bool bossBraced() const override;
+  void updateBoss(Clock::time_point now);
+  void updateBossStrike(Monster& boss, Clock::time_point now);
+  void updateZodiac(Monster& boss, Clock::time_point now);
+  bool resolveZodiac(Monster& boss, Clock::time_point now);
+  void summonSpirits(const Monster& boss, double x, double y, int count, Clock::time_point now);
+  void writeBossStrike(json::Writer& w, Clock::time_point now) const;
   void updateTrial(double dt, Clock::time_point now);
   void updateDragon(Clock::time_point now);
   void writeDragon(json::Writer& w) const;

@@ -13,7 +13,8 @@ export function dragonHint(t: TrialState, left: number, self: string) {
   const wait = ' · ' + (Math.ceil(left / 100) / 10).toFixed(1) + '秒'
   switch (t.dragon?.action) {
     case 'breath': return '龙息 · 横移出扇区' + wait
-    case 'blaze': return '避开龙息'
+    case 'blaze': return '火种将至 · 准备移动'
+    case 'cinder': return '火种锁定 · 跑出红圈' + wait
     case 'tail': return '扫尾 · 贴身或远离' + wait
     case 'sweep': return '龙尾横扫'
     case 'aim':
@@ -36,6 +37,25 @@ function embers(g: G, x: number, y: number, r: number, time: number) {
     const size = 2 + 3 * (1 - rise)
     g.fillStyle(i % 2 ? GOLD : FLAME, 1 - rise).fillRect(x + dx, y + dy, size, size)
   }
+}
+
+// 外缘固定在判定半径，内圈涨满时引爆。站在任一火种内时强调向外的箭头。
+function cinder(g: G, p: Marker, player: Position, progress: number) {
+  const { x, y, radius: r } = p
+  const danger = Math.hypot(player.x-x, player.y-y) <= r
+  const front = r * progress
+  g.save().translateCanvas(x,y)
+  g.fillStyle(0x5c061c,.38).fillCircle(0,0,r)
+  g.fillStyle(RED,.24 + progress*.32).fillCircle(0,0,front)
+  g.lineStyle(3,FLAME,.95).strokeCircle(0,0,front)
+  g.lineStyle(7,RED,.88).strokeCircle(0,0,r)
+  g.lineStyle(2,danger ? 0xfff9ce : GOLD).strokeCircle(0,0,r)
+  for (let i = 0; i < 8; ++i) {
+    g.rotateCanvas(TAU/8)
+    const tip = r - 6 - (danger ? 10 * (1 - (progress*3)%1) : 0)
+    g.fillStyle(GOLD,danger ? 1 : .55).fillTriangle(tip-11,-6,tip,0,tip-11,6)
+  }
+  g.restore()
 }
 
 function fire(g: G, p: Marker, time: number, left: number) {
@@ -239,6 +259,9 @@ export function paintDragon(g: G, t: TrialState, age: number, time: number, widt
       g.lineStyle(2,FLAME,.65).strokeEllipse(dragon.x,dragon.y+35,154,46)
       break
     case 'breath': case 'blaze': breath(g,c,progress,time); break
+    case 'cinder':
+      for (const p of t.points) if (p.carrier === 'cinder') cinder(g,p,player,progress)
+      break
     case 'tail': case 'sweep': tail(g,c,progress); break
     case 'aim': case 'dive': case 'flight':
       charge(g,c,time,t.marked ? locate(t.marked) : null,!!t.progress,progress)

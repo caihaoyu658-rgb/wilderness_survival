@@ -6,6 +6,7 @@
 #include <queue>
 
 #include "../util/log.hpp"
+#include "zodiac.hpp"
 
 namespace game {
 
@@ -114,7 +115,7 @@ void CampaignRoom::tick(double dt, Clock::time_point now) {
   updatePickups(now);
 
   Room::tick(dt, now);
-  if (bossMode() && phase_ == Phase::Fighting) updateBossPhase(now);
+  if (bossMode() && phase_ == Phase::Fighting) updateBoss(now);
   if (phase_ == Phase::Fighting && trial_.kind != LevelFeature::None) updateTrial(dt, now);
   if (phase_ == Phase::Fighting && feature == LevelFeature::Beacons)
     updateBeacons(static_cast<int>(std::lround(dt * 1000)), now);
@@ -206,6 +207,7 @@ void CampaignRoom::startLevel(size_t index, Clock::time_point now) {
   nextMeteorAt_ = now + std::chrono::milliseconds(rules::kLevelIntroMs + rules::kMeteorIntervalMs);
   wave_ = 0;
   trial_ = {};
+  strike_ = {};
   epoch_++;
 
   // 全员满血复活，聚集在地图中心（生成地图时保证中心附近是空地）
@@ -353,6 +355,7 @@ CampaignRoom::Monster CampaignRoom::makeMonster(MonsterType type, double x, doub
   m.id = "m" + std::to_string(++nextMonsterId_);
   m.type = type;
   m.stats = &stats;
+  if (const auto* z = level().challenge.zodiac) m.title = stats.boss ? z->name : "幽灵";
   m.x = m.homeX = m.wanderX = x;
   m.y = m.homeY = m.wanderY = y;
   m.maxHp = m.hp = maxHp;
@@ -403,7 +406,8 @@ void CampaignRoom::spawnWave(Clock::time_point now) {
     return;
   }
 
-  auto candidates = lv.feature == LevelFeature::Dragon
+  // 生肖地图均保留通往中央的十字主路，沿北侧主路进场，避免远处起手被地形遮挡。
+  auto candidates = lv.feature == LevelFeature::Dragon || lv.feature == LevelFeature::Zodiac
       ? std::vector<std::pair<int, int>>{{world_.width/2, world_.height/2 - 7}}
       : spawnCandidates();
   if (candidates.empty()) return;
@@ -795,7 +799,10 @@ void CampaignRoom::updateMonster(Monster& m, double dt, Clock::time_point now) {
     if (trial_.dragon.action == DragonAction::Hunt) chase(m, *target, dt);
     return;
   }
-  if (st.summonIntervalMs > 0) summonMinions(m, now);
+  const bool zodiacBoss = st.boss && level().challenge.zodiac;
+  // 生肖蓄力时锁定动作，移动及伤害由预警落点决定，不能叠加普通狼王的扑袭或狼群。
+  if (zodiacBoss && strike_.kind != StrikeKind::Idle) return;
+  if (!zodiacBoss && st.summonIntervalMs > 0) summonMinions(m, now);
   if (st.explodeFuseMs > 0) {
     updateBomber(m, *target, dist, dt, now);
     return;
@@ -807,15 +814,15 @@ void CampaignRoom::updateMonster(Monster& m, double dt, Clock::time_point now) {
     return;
   }
   // 狼王用冲锋惩罚长距离风筝。扑袭单独计时，落地后仍要等普攻冷却。
-  const bool wolf = bossMode() && m.type == MonsterType::WolfKing;
-  const bool pounce = wolf && (m.windup || (dist >= 100 && dist <= 310 &&
+  const bool wolf = bossMode() && !zodiacBoss && m.type == MonsterType::WolfKing;
+  const bool pounce = wolf && (m.windup || (dist >= 100 && dist <= 490 &&
       now - m.lastBurstAt >= scaledCooldown(m, 4800)));
   if (m.type == MonsterType::Charger || pounce) {
     if (m.windup) {
       updateCharge(m, now, dt);
       return;
     }
-    const double range = wolf ? 330 : st.range;
+    const double range = wolf ? std::clamp(dist + 60, 330., 550.) : st.range;
     const int warningMs = wolf ? 850 : st.warningMs;
     // 贴脸也要预警。蓄力开始后不再追踪目标，路线截断在第一个障碍物前。
     if (dist > range || !clearPath(map_, m.x, m.y, target->x, target->y, st.bodyRadius, world_.tileSize)) {
@@ -1131,6 +1138,11 @@ void CampaignRoom::dismissOrphans() {
 }
 
 double CampaignRoom::speedOf(const Monster& m) const {
+  if (const auto* zodiac = level().challenge.zodiac) {
+    // 快攻型首领末阶段可短暂追上基础移速 180 的英雄，蓄力期间则留出走位时间。
+    const double pace = m.stats->boss ? zodiac->speed * (1 + .05 * (bossPhase_ - 1)) * (m.enraged ? 1.05 : 1.) : 1.;
+    return m.stats->speed * pace * (now_ < m.slowUntil ? rules::kSlowFactor : 1.);
+  }
   return m.stats->speed * (1 + levelIndex_ * gameConfig().campaign.speedStepPct / 100) *
          (m.enraged ? rules::kEnrageSpeedScale : 1.0) * (m.elite ? rules::kEliteSpeedScale : 1.0) *
          (now_ < m.slowUntil ? rules::kSlowFactor : 1.0);

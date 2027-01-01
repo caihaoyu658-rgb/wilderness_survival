@@ -195,6 +195,8 @@ class Room {
     MonsterType type = MonsterType::Slime;
     /** 指向可实时调节的配置，编辑时数组元素地址保持不变 */
     const MonsterConfig* stats = nullptr;
+    /** 复用基础怪物属性的特殊关卡称号，指向生命周期覆盖整场的静态名称。 */
+    const char* title = nullptr;
     double x = 0;
     double y = 0;
     int hp = 0;
@@ -285,6 +287,7 @@ class Room {
   virtual bool countsParticipation() const { return true; }
   virtual void afterSkill(Player&, Clock::time_point) {}
   virtual void afterDamage(Player&) {}
+  virtual bool bossBraced() const { return false; }
   virtual bool canRespawn() const { return true; }
   /**
    * 子弹有没有打中模式特有的目标（守护关卡的水晶）。打中时返回 true，子弹随即消失；

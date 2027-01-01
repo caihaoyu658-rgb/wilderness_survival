@@ -40,8 +40,12 @@ def copy_db(source, target):
         with closing(sqlite3.connect(uri, uri=True)) as src, closing(sqlite3.connect(name)) as dst:
             src.backup(dst, pages=128, sleep=0.05)
             count = check(dst)
-        # 同目录原子发布；并发恢复/目标已出现时由文件系统拒绝覆盖。
-        os.link(name, target)
+        # 同目录原子发布。Windows 的 rename 拒绝覆盖已有文件，也适用于禁用硬链接的目录。
+        # 在 POSIX 系统上 rename 会覆盖目标，使用 link 保证并发恢复时仍只创建新文件。
+        if os.name == "nt":
+            os.rename(name, target)
+        else:
+            os.link(name, target)
         print(f"通过完整性检查，账号数 {count}，文件 {target}")
     finally:
         Path(name).unlink(missing_ok=True)

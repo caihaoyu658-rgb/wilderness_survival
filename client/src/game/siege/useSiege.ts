@@ -4,6 +4,7 @@ import type { ClientMessage, Role, ServerMessage } from '../../../../shared/prot
 import type { CardKind, Point, SiegeCard, SiegeInit, SiegeSpell, SiegeState } from '../../../../shared/siege'
 import { getCurrentUser } from '@/services/auth'
 import { serverUrl } from '@/net/GameClient'
+import { receiveLatency, resetLagScene, startLatency, stopLatency } from '@/net/latency'
 import { blocked, boundsOf, buildings, core, distance, gateIndex, gateRadius, monsters, price, spellInfo, spellsFor } from './cards'
 import { gateName, gateSpot, placementLimit } from './aim'
 import { BattleRhythm, closingPressure } from './impact'
@@ -554,6 +555,7 @@ export function useSiege(props: {party?:string; role:Role}) {
       move(performance.now(),true)
     }
   }
+  let wasResting=false
   function draw(now:number) {
     if(stopped) return
     move(now)
@@ -561,7 +563,12 @@ export function useSiege(props: {party?:string; role:Role}) {
     const resting=!!(failure.value || drafting.value || state.value?.phase==='finished')
     const hz=refresh(now,resting)
     if (field && loaded.value && due(now,resting?12:feedback.frameCap)) {
-      sampleFrame(now,resting?null:pressure.value)
+      // 选牌和结算主动限至 12 FPS，不把休息期间的帧间隔计作卡顿。
+      if (resting!==wasResting) {
+        resetLagScene(socket)
+        wasResting=resting
+      }
+      if (!resting) sampleFrame(now,pressure.value)
       const meter=sampleQuality(now,feedback.frameCap,hz,resting)
       if (meter) {
         net.value={...net.value,...meter}
@@ -581,13 +588,16 @@ export function useSiege(props: {party?:string; role:Role}) {
   }
   function fail(reason:string) {
     failure.value=reason
+    stopLatency(socket)
     socket.close()
   }
   async function receive(msg:ServerMessage) {
+    if (msg.type==='latencyReply') return receiveLatency(socket,msg)
     if (msg.type==='joinFailed') return fail(msg.reason)
     if (msg.type==='siegeError') return inform(msg.reason)
     if (msg.type==='siegeInit') {
       decode=createDecoder(msg.grove)
+      startLatency(socket, 'battle')
       init.value=msg
       if (field) {
         field.init=msg
@@ -744,6 +754,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     },reconnectBy?4000:12000)
   }
   function disconnected(ws:WebSocket,code?:number) {
+    stopLatency(ws)
     if (ws!==socket) return
     if (code===4001) return fail('角色已在其他连接恢复，请返回大厅')
     clearTimeout(timeout)
@@ -789,6 +800,7 @@ export function useSiege(props: {party?:string; role:Role}) {
     clearTimeout(sellTimer)
     clearTimeout(timeout)
     cancelAnimationFrame(frame)
+    stopLatency(socket)
     socket.close()
     window.removeEventListener('keydown',key)
     window.removeEventListener('keyup',key)

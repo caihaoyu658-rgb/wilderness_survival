@@ -26,6 +26,8 @@ constexpr Attribute attributes[] = {
   {"guard", &GearBonuses::guard, 3, 6}, {"drain", &GearBonuses::drain, 3, 6}
 };
 std::vector<GearSpec> catalog;
+constexpr int dawnTier = 4;
+constexpr int zodiacCount = 12;
 
 const Attribute* attribute(std::string_view key) {
   for (const auto& entry : attributes) if (entry.name == key) return &entry;
@@ -62,16 +64,20 @@ bool loadGear(const std::filesystem::path& path, std::string& error) {
   std::ostringstream contents;
   contents << file.rdbuf();
   const auto root = json::parse(contents.str());
-  if (!root || !root->array() || root->array()->size() != 5 * gearSlots.size()) {
-    error = "需要五个部位、每个部位五件装备";
+  // 林巡与经典首领按系列补齐五个部位，每个生肖关只对应一款装备。
+  if (!root || !root->array() || root->array()->size() != (dawnTier + 1) * gearSlots.size() + zodiacCount) {
+    error = "gear.json 需要五套五部位装备和十二件生肖专属装备";
     return false;
   }
   std::set<std::string> ids;
   std::set<std::pair<int, std::string>> slots;
+  std::set<int> zodiacs;
   for (const auto& v : *root->array()) {
     GearSpec spec{text(v, "id"), text(v, "slot"), number(v, "tier"), {text(v, "stat"), number(v, "value")}};
-    if (spec.id.empty() || !ids.insert(spec.id).second || spec.tier < 0 || spec.tier > 4 ||
-        !validSlot(spec.slot) || !slots.emplace(spec.tier, spec.slot).second ||
+    const bool unique = spec.tier > dawnTier ? zodiacs.insert(spec.tier).second
+                                             : slots.emplace(spec.tier, spec.slot).second;
+    if (spec.id.empty() || !ids.insert(spec.id).second || spec.tier < 0 || spec.tier > dawnTier + zodiacCount ||
+        !validSlot(spec.slot) || !unique ||
         !attribute(spec.base.stat) || spec.base.value <= 0 || spec.base.value > 100) {
       error = "装备编号、来源、部位或基础属性无效：" + spec.id;
       return false;
@@ -228,9 +234,8 @@ std::optional<std::string> AccountStore::salvageGear(Account& a, int uid) {
 
 GearItem AccountStore::awardGear(Account& a, int stage, std::mt19937& rng) {
   auto roll = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
-  // 挑战越难，晨曦系列的机会越大。先补齐所抽中系列，再开始掉落同款。
-  // 烬翼龙巢固定掉落三词条晨曦装备。
-  const int tier = stage == 4 || roll(1, 100) <= 5 * stage ? 4 : stage;
+  // 只有前三关可能改掉晨曦。龙巢固定晨曦，生肖固定对应关卡的专属款。
+  const int tier = stage < dawnTier && roll(1, 100) <= 5 * stage ? dawnTier : stage;
   std::vector<const GearSpec*> pool, missing;
   for (const auto& spec : catalog) {
     if (spec.tier != tier) continue;
@@ -245,7 +250,7 @@ GearItem AccountStore::awardGear(Account& a, int stage, std::mt19937& rng) {
     if (canRoll(*item.spec, attr.name)) options.push_back(attr);
   }
   std::shuffle(options.begin(), options.end(), rng);
-  const int count = (tier == 4 || roll(1, 100) <= 10 * stage) ? 3 : 2;
+  const int count = (tier >= dawnTier || roll(1, 100) <= 10 * stage) ? 3 : 2;
   for (int i = 0; i < count; ++i) {
     const auto& attr = options[i];
     item.affixes.push_back({std::string(attr.name), roll(attr.low, attr.high)});

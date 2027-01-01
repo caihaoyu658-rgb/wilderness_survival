@@ -40,6 +40,8 @@ class WebSocketServer {
 
   /** 等待网络事件最多 timeoutMs 毫秒，并处理所有就绪的连接 */
   void poll(int timeoutMs);
+  /** 在消息回调内读取，本轮 poll 返回就绪事件的时间，不含等待网络事件的时间。 */
+  Clock::time_point batchReadyAt() const { return batchReadyAt_; }
   /** 发送文本消息；连接不存在或已关闭时忽略 */
   void send(ConnId id, std::string_view text, Delivery mode = Delivery::Reliable);
   /** 发送关闭帧，数据发完后断开 */
@@ -66,6 +68,7 @@ class WebSocketServer {
   std::string localHost_, localPage_;
   socket_t listener_ = kInvalidSocket;
   WebSocketHandler* handler_ = nullptr;
+  Clock::time_point batchReadyAt_{};
   std::unordered_map<ConnId, std::unique_ptr<Connection>> conns_;
   ConnId nextId_ = 1;
 };

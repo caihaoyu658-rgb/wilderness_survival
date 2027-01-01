@@ -15,7 +15,7 @@ DOMAIN="${1:-}"
 NGINX_CONF=/etc/nginx/sites-available/wilderness
 
 # 在安装工具、停止服务或替换旧版本之前发现不完整的安装包。--check 不需要 root。
-for file in server/build.sh server/src/main.cpp server/src/game/expedition.hpp server/src/game/siege_tides.hpp server/src/game/journey.cpp shared/game-config.json \
+for file in server/build.sh server/src/main.cpp server/src/game/expedition.hpp server/src/game/siege_tides.hpp server/src/game/journey.cpp server/src/game/zodiac.hpp shared/game-config.json shared/gear.json \
             client/dist/index.html client/dist/campfire.svg deploy/nginx.conf deploy/wilderness.service deploy/backup.py \
             deploy/wilderness-backup.service deploy/wilderness-backup.timer; do
   if [[ ! -s "$PKG/$file" ]]; then

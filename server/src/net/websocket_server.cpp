@@ -113,6 +113,7 @@ void WebSocketServer::poll(int timeoutMs) {
     return;
   }
 
+  batchReadyAt_ = Clock::now();
   if (fds[0].revents & POLLIN) acceptAll();
 
   for (size_t i = 1; i < fds.size(); i++) {

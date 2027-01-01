@@ -27,12 +27,15 @@ export function createFrameGate() {
   }
 }
 
-export function renderSize(width: number, height: number, quality: Quality) {
+export const adaptiveScale = .65
+
+export function renderSize(width: number, height: number, quality: Quality, adaptive = false) {
   if (width <= 0 || height <= 0) return { width: 1, height: 1 }
   // 限制超宽屏、高分屏的显存开销；1920×1080 的极致档为 2400×1350。
-  const ratio = Math.min(presets[quality].scale, 4096 / Math.max(width, height),
+  const scale = adaptive ? adaptiveScale : presets[quality].scale
+  const ratio = Math.min(scale, 4096 / Math.max(width, height),
     Math.sqrt(4_500_000 / (width * height)))
-  const round = ratio < presets[quality].scale ? Math.floor : Math.round
+  const round = ratio < scale ? Math.floor : Math.round
   return {
     width: Math.max(1, round(width * ratio)),
     height: Math.max(1, round(height * ratio)),

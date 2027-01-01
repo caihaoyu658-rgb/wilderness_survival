@@ -16,6 +16,7 @@ import { counterPhase, crest, ledger, lords } from './pact'
 import { calls } from './stream'
 import { feedback, lightEffects } from '../feedback'
 import { battleTier, presets, renderSize } from '../quality'
+import { lowFrameRate } from '../../net/lagMonitor'
 
 type Motion = Point & {
   face:number; strike:number; hurt:number; moved:number; hp:number
@@ -75,6 +76,7 @@ export class SiegeField {
   private readonly halo:string
   private quality = feedback.quality
   private tier = feedback.quality
+  private adaptive = lowFrameRate.value
   private pixel=1 // 一个 CSS 像素对应的世界长度
 
   constructor(canvas: HTMLCanvasElement, public init: SiegeInit) {
@@ -87,7 +89,8 @@ export class SiegeField {
   private resize() {
     this.quality=feedback.quality
     this.tier=battleTier(this.quality,this.limited)
-    const size=renderSize(1600,1000,this.tier)
+    this.adaptive=lowFrameRate.value
+    const size=renderSize(1600,1000,this.tier,this.adaptive)
     this.c.canvas.width=size.width
     this.c.canvas.height=size.height
   }
@@ -259,7 +262,7 @@ export class SiegeField {
   // 仅缓存少量重复的地标、状态和倒计时。跳字与连续变大的警告直接画，避免缓存抖动。
   private stamp(text:string,x:number,y:number,color:string,size=18) {
     const zoom=this.camera.zoom, scale=Math.max(1,1/zoom)
-    if (zoom*presets[this.tier].scale>2) return this.label(text,x,y,color,size)
+    if (zoom*this.c.canvas.width/1600>2) return this.label(text,x,y,color,size)
     const key=size+'|'+color+'|'+text
     let tile=this.labels.get(key)
     if (!tile) {
@@ -1239,13 +1242,13 @@ export class SiegeField {
     const cursor=aim.gate ?? cam.frameCursor(aim.screen,dt,hero && (hero.hp?hero:core))
     // 点击、镜头、小地图仍使用 1600 × 1000 逻辑坐标，只在最后绘制时缩放。
     const tier=battleTier(feedback.quality,this.limited)
-    if (this.quality!==feedback.quality || this.tier!==tier) this.resize()
+    if (this.quality!==feedback.quality || this.tier!==tier || this.adaptive!==lowFrameRate.value) this.resize()
     this.pixel=1600/(c.canvas.clientWidth || 1600)/cam.zoom
-    const scale=cam.zoom*presets[this.tier].scale
+    const scale=cam.zoom*c.canvas.width/1600
     c.setTransform(scale,0,0,scale,-cam.left*scale,-cam.top*scale)
     c.drawImage(this.terrain,b.x,b.y)
     if (s.objective) {
-      const ambient=feedback.reduced?0:now
+      const ambient=lightEffects()?0:now
       this.landscape(ambient,s)
       if (!this.quiet()) weather(c,cam,this.init.variant??this.init.map,now)
       this.landmarks(ambient,card && attack && cursor?gateIndex(cursor,this.init):-1)

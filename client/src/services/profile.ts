@@ -7,6 +7,7 @@ import { DEFAULT_ROLE, isRole } from '@/game/roles'
 
 export interface Profile {
   mode: GameMode
+  arenaSize?: 2 | 3 | 4
   /** 团队对战选择的队伍 */
   team: TeamChoice
   role: Role
@@ -26,6 +27,7 @@ export function loadProfile(): Profile {
     return {
       mode: raw.mode === 'boss' || raw.mode === 'arena' || raw.mode === 'campaign' || raw.mode === 'siege' ? raw.mode : 'team',
       team: raw.team === 'red' || raw.team === 'blue' ? raw.team : 'auto',
+      arenaSize: raw.arenaSize === 4 || raw.arenaSize === 3 ? raw.arenaSize : 2,
       role: isRole(raw.role) ? raw.role : DEFAULT_ROLE,
     }
   } catch {

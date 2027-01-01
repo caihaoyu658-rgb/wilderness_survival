@@ -1,6 +1,7 @@
 #include "levels.hpp"
 
 #include "config.hpp"
+#include "zodiac.hpp"
 
 namespace game {
 
@@ -37,6 +38,7 @@ const char* featureName(LevelFeature feature) {
     case LevelFeature::Turrets: return "turrets";
     case LevelFeature::Beam: return "beam";
     case LevelFeature::Dragon: return "dragon";
+    case LevelFeature::Zodiac: return "zodiac";
     case LevelFeature::Finale: return "finale";
     case LevelFeature::None:
       break;
@@ -53,31 +55,41 @@ bool hasBoss(const LevelDef& level) {
   return false;
 }
 
-const std::vector<LevelDef>& bossLevels() {
+static std::vector<LevelDef> makeBossLevels() {
   using M = MonsterType;
   using F = LevelFeature;
-  static const std::vector<LevelDef> levels = {
+  std::vector<LevelDef> levels = {
       {
-          "怒潮猎场", "穿过青色浪口，横移躲开狼王扑袭。把狼群引进海眼，最后击杀金冠狼回血并震伤狼王。",
+          "怒潮猎场", "穿青色浪口，躲开交叉狼影。引狼群入海眼，最后连躲两扑，击杀金冠狼回血并震伤狼王。",
           {45, 39, 32, "campaign-reef-1", "reef"},
           {{{M::WolfKing, 1}}}, F::Tide, 0, Twist::None, {F::Whirlpool, F::Bounty, 2.2},
       },
       {
-          "蚀日镜宫", "站上镜阵反弹星蚀领主的双层弹幕。烈日爆发时守住绿洲反击首领，最后追随每五秒换位的镜阵。",
+          "蚀日镜宫", "入镜反弹双层弹幕。蚀印先出圈再回到圆心，烈日时守绿洲反击。最后镜阵每五秒换位。",
           {45, 45, 32, "campaign-ruins-4", "ruins"},
           {{{M::Lich, 1}}}, F::Mirror, 0, Twist::Eclipse, {F::Shade, F::Mirror, 2.8},
       },
       {
-          "星陨熔炉", "驻守炮台轰击天穹之主。随毒雾收缩，引陨石和地刺砸向首领。最后躲开旋转光束与内外环震。",
+          "星陨熔炉", "驻守炮台，脚下出现星链时跑出自己的圈。引陨石和地刺砸向首领，最后躲旋转光束与环震。",
           {43, 43, 32, "campaign-forge-3", "forge"},
           {{{M::Astrarch, 1}}}, F::Turrets, 0, Twist::ClosingRing, {F::Tiles, F::Beam, 2.2},
       },
       {
-          "烬翼龙巢", "绕背躲龙息，贴身避扫尾。引龙撞蓝晶，锁定后侧移。焚天时进入冰阵反击。",
+          "烬翼龙巢", "绕背躲龙息，火种锁定后离开红圈。贴身避扫尾，引龙撞蓝晶，焚天时进入冰阵反击。",
           {35, 35, 32, "dragon-caldera", "volcano"},
           {{{M::Dragon, 1}}}, F::Dragon, 0, Twist::None, {F::Dragon, F::Dragon, 1.0},
       },
   };
+  for (const auto& z : zodiacTrials) {
+    const auto seed = std::string("campaign-") + z.region + "-" + std::to_string(z.variant);
+    levels.push_back({z.name, z.strategy, {37, 37, 32, seed, z.region}, {{{M::WolfKing, 1}}},
+                      F::Zodiac, 0, Twist::None, {F::Zodiac, F::Zodiac, z.health, &z}});
+  }
+  return levels;
+}
+
+const std::vector<LevelDef>& bossLevels() {
+  static const auto levels = makeBossLevels();
   return levels;
 }
 

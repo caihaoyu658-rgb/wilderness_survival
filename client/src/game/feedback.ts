@@ -1,4 +1,5 @@
 import { reactive, ref, watch } from 'vue'
+import { lowFrameRate, recordLagFrame } from '../net/lagMonitor'
 import { frameCaps, presets, type Quality } from './quality'
 
 const key = 'wilderness.battle-feedback.v1'
@@ -10,6 +11,7 @@ export const feedback = reactive({
   volume: 35,
   reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   fps: false,
+  lagReports: true,
 })
 
 try {
@@ -24,6 +26,7 @@ try {
   if (Number.isFinite(prefs.volume)) feedback.volume = Math.min(100, Math.max(0, prefs.volume))
   if (typeof prefs.reduced === 'boolean') feedback.reduced = prefs.reduced
   if (typeof prefs.fps === 'boolean') feedback.fps = prefs.fps
+  if (typeof prefs.lagReports === 'boolean') feedback.lagReports = prefs.lagReports
 } catch { /* 禁用存储或旧配置损坏时使用默认值 */ }
 
 watch(feedback, value => {
@@ -31,7 +34,7 @@ watch(feedback, value => {
 })
 
 export function lightEffects() {
-  return feedback.reduced || feedback.quality === 'smooth'
+  return lowFrameRate.value || feedback.reduced || feedback.quality === 'smooth'
 }
 
 // 在两个模式各自的绘制循环里计数，不另外启动动画循环。
@@ -42,6 +45,7 @@ export function resetFrames() {
   start = frames = frameRate.value = 0
 }
 export function sampleFrame(now: number, pressure:number|null=0) {
+  recordLagFrame(now)
   if (pressure!==null && feedback.music === 'adaptive' && feedback.volume) score(pressure)
   if (!feedback.fps) return
   if (!start || now < start || now - start > 2500) {

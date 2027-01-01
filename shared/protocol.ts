@@ -3,7 +3,7 @@
  * 本文件只包含类型，客户端用 `import type` 引入；C++ 服务端按同样的字段收发，修改时两边需同步。
  */
 
-/** 游戏模式：团队对战只有一个房间；闯关模式可以开很多个房间，由房主在大厅创建 */
+/** team 是随时加入的自由团战，arena 是由房主开局的 1v1、三人混战和 2v2。 */
 export type GameMode = 'team' | 'campaign' | 'boss' | 'arena' | 'siege'
 
 export type Team = 'red' | 'blue' | 'gold'
@@ -88,6 +88,9 @@ export interface ArenaState {
   seconds: number
   target: number
   winner: string
+  /** 仅 2v2 下发团队总分。平局和中断时不指定胜队。 */
+  teamScores?: TeamScores
+  winnerTeam?: 'red' | 'blue'
   reason: string
   scores: { name: string; kills: number; team: Team; participated?: boolean }[]
 }
@@ -114,6 +117,7 @@ export type RoomStatus = 'waiting' | 'playing' | 'complete'
 /** 大厅中显示的闯关房间 */
 export interface RoomInfo {
   siegeNight?: import('./siege').NightMode
+  teamCounts?: TeamScores
   /** 临时断线的保留席位；不计为在线，原玩家可直接回房。 */
   reserved?: string[]
   expedition?: boolean
@@ -136,6 +140,7 @@ export interface RoomInfo {
 
 /** 等待中的房间成员（还在大厅里，没有进入游戏） */
 export interface RoomMember {
+  team?: 'red' | 'blue'
   id: string
   name: string
   role: Role
@@ -151,12 +156,12 @@ export type LevelFeature = 'fog' | 'meteors' | 'defend' | 'shrink' | 'survive' |
   | TrialKind | 'finale'
 
 export type TrialKind = 'pearls' | 'tide' | 'escort' | 'whirlpool' | 'tiles' | 'mirror' | 'shade' | 'bounty'
-  | 'buds' | 'chain' | 'turrets' | 'beam' | 'dragon'
+  | 'buds' | 'chain' | 'turrets' | 'beam' | 'dragon' | 'zodiac'
 
 /** 龙巢的预警和判定采用相同的服务器坐标。angle 是扇形半角（弧度）。 */
 export interface DragonCast {
   id: string
-  action: 'hunt' | 'breath' | 'blaze' | 'tail' | 'sweep' | 'aim' | 'dive' | 'flight' | 'stunned' | 'nova' | 'eruption'
+  action: 'hunt' | 'breath' | 'blaze' | 'tail' | 'sweep' | 'aim' | 'dive' | 'flight' | 'stunned' | 'nova' | 'eruption' | 'cinder'
   from: { x: number; y: number }
   to: { x: number; y: number }
   radius: number
@@ -164,9 +169,25 @@ export interface DragonCast {
   angle: number
 }
 
+/** 首领点名和场地机关各自计时。交叉扑击的 radius 为半宽，angle 为弧度。 */
+export interface BossStrike {
+  kind: 'pack' | 'eclipse' | 'echo' | 'chains' | 'zCircle' | 'zRing' | 'zLane'
+  /** 生肖技能名。圆和环逐点判定，冲锋按两点一组的圆头线段判定，radius 为半宽。 */
+  name?: string
+  period: number
+  left: number
+  radius: number
+  inner: number
+  angle: number
+  points: { x: number; y: number; carrier: string }[]
+}
+
 export interface TrialState {
   kind: TrialKind
   dragon?: DragonCast
+  strike?: BossStrike
+  /** 蓄力期间首领承受的伤害减半，向上取整。 */
+  braced?: boolean
   cycle: number
   progress: number
   /** 本轮周期与剩余时间（毫秒）。非周期机关的 period 为 0。 */
@@ -406,8 +427,27 @@ export interface CampaignState {
   elapsedMs: number
 }
 
+/** 异常时发送一份前台采样摘要。账号和房间由服务端查当前连接，未采到的指标填 0。 */
+export interface LagReport {
+  type: 'lagReport'
+  reason: 'fps' | 'stall' | 'latency' | 'timeout'
+  fps: number
+  worstFrameMs: number
+  frameCap: number
+  quality: 'smooth' | 'hd' | 'ultra'
+  reduced: boolean
+  adaptive: boolean
+  rttMs: number
+  serverMs: number
+  tickMaxMs: number
+  timeouts: number
+}
+
 /** 客户端 → 服务端 */
 export type ClientMessage =
+  | LagReport
+  /** 在当前大厅或对局的连接上测往返耗时，序号仅用于匹配应答。 */
+  | { type: 'latencyProbe'; seq: number }
   | { type: 'equipRelic'; role: Role; id: string }
   | { type: 'equipGear'; role: Role; slot: GearSlot; uid: number }
   | { type: 'salvageGear'; uid: number }
@@ -417,7 +457,7 @@ export type ClientMessage =
   | { type: 'register'; username: string; password: string }
   | { type: 'login'; username: string; password: string }
   /** 用登录时拿到的令牌认证这个连接（大厅页每次连接都要发） */
-  | { type: 'auth'; token: string }
+  | { type: 'auth'; token: string; supportsZodiac?: boolean; supportsDuo?: boolean }
   /** 在商店购买，count 只对道具有效（一次买几个）。回复 shopResult，成功后推送 account */
   | { type: 'buy'; kind: ShopKind; id: string; count?: number }
   /** 设置出战栏：最多两个技能、一种道具（都要已经拥有） */
@@ -436,7 +476,7 @@ export type ClientMessage =
       role: Role
       roomName?: string
       bossLevel?: number
-      arenaSize?: 2 | 3
+      arenaSize?: 2 | 3 | 4
       siegeSize?: 2 | 3
       siegeMap?: 1 | 2 | 3 | 4 | 5
       siegeNight?: import('./siege').NightMode
@@ -451,6 +491,9 @@ export type ClientMessage =
   | { type: 'siegeQuit' }
   | { type: 'siegeCall'; kind: import('./siege').CallKind }
   | { type: 'siegeGhost'; kind: string; x: number; y: number }
+  /** 2v2 等候室，换到空位，或由房主交换两边各一名成员。 */
+  | { type: 'setArenaTeam'; team: 'red' | 'blue'; id?: string }
+  | { type: 'swapArenaTeams'; redId: string; blueId: string }
   | { type: 'siegeMove'; dx: number; dy: number }
   | { type: 'siegePlace'; kind: string; x: number; y: number }
   | { type: 'siegeOrder'; spell?: import('./siege').SiegeSpell; x: number; y: number }
@@ -491,12 +534,22 @@ export type ClientMessage =
 
 /** 服务端 → 客户端 */
 export type ServerMessage =
+  /** 计时均为服务端本地的耗时（毫秒），不需要对齐客户端与服务器时钟。 */
+  | {
+      type: 'latencyReply'
+      seq: number
+      serverMs: number
+      queueMs: number
+      processingMs: number
+      /** 最近 3 秒最慢一帧的游戏逻辑耗时，独立于本次往返测量。 */
+      tickMaxMs: number
+    }
   | import('./siege').SiegeMessage
   | { type: 'balance'; roles: { id: Role; maxHp: number; speed: number; damage: number; cooldown: number; bulletSpeed?: number }[] }
   | { type: 'liveStats'; players: { id: string; hp: number; maxHp: number; attackMs: number }[] }
   | { type: 'relicDrop'; text: string }
   /** 连接建立后、加入房间前，服务端推送并实时更新各房间概况 */
-  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean; supportsSiegeV2?: boolean; supportsSiegeV3?: boolean; supportsSiegeV4?: boolean; supportsExpedition?: boolean }
+  | { type: 'lobby'; team: TeamRoomInfo; rooms: RoomInfo[]; supportsSiege?: boolean; supportsSiegeBots?: boolean; supportsSiegeV2?: boolean; supportsSiegeV3?: boolean; supportsSiegeV4?: boolean; supportsExpedition?: boolean; supportsDuo?: boolean }
   | { type: 'joinFailed'; reason: string }
   /** 注册 / 登录 / 令牌认证的结果；成功时带上令牌（浏览器保存，之后的连接用它认证） */
   | { type: 'authResult'; ok: boolean; token?: string; username?: string; reason?: string }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -57,6 +58,7 @@ class GameServer : public net::WebSocketHandler {
     AuthWindow auth;
     AuthWindow goalRequests;
     Clock::time_point nextGoalRefresh{};
+    Clock::time_point nextLatencyProbe{};
     /** 认证过的账号；没登录（或令牌无效）时为空，不能建房间、进游戏 */
     Account* account = nullptr;
     /** 正在玩的游戏房间；还在大厅时为空 */
@@ -65,6 +67,9 @@ class GameServer : public net::WebSocketHandler {
     SiegeRoom* siege = nullptr;
     std::string playerId;
     bool actionEpoch = false;
+    // 旧版大厅会在服务重启后自动重连，但无法绘制生肖预警或识别新装备。
+    bool legacyLobby = false;
+    bool supportsDuo = true;
     /** 在大厅里加入的、还没开始的闯关房间 id */
     std::string waitingRoom;
   };
@@ -101,6 +106,8 @@ class GameServer : public net::WebSocketHandler {
     // 独立首领战按开局名单和职业锁定，断线可用原账号返回。
     std::unordered_map<std::string, Role> bossRoster;
     size_t arenaSize = 0;
+    bool duo() const { return arenaSize == 4; }
+    size_t arenaTeamSize(Faction team) const;
     std::unique_ptr<ArenaRoom> arena;
     size_t siegeSize = 0;
     int siegeNight = 0;
@@ -119,6 +126,7 @@ class GameServer : public net::WebSocketHandler {
   };
 
   void handleJoin(ConnId id, Session& session, const json::Value& msg);
+  void handleLagReport(const Session& session, const json::Value& msg, Clock::time_point now);
   /** 账号相关：注册、登录、令牌认证、购买、设置出战栏。不是这几种消息时返回 false */
   bool handleAccountMessage(ConnId id, Session& session, const std::string& type, const json::Value& msg);
   /** 把账号的最新状态（货币、背包、出战栏）发给这个连接 */
@@ -146,7 +154,17 @@ class GameServer : public net::WebSocketHandler {
   std::unordered_map<ConnId, Session> sessions_;
   size_t received_ = 0;
   size_t corrected_ = 0;
+  size_t latencyProbes_ = 0;
+  long long maxProbeQueueUs_ = 0;
+  long long maxProbeProcessingUs_ = 0;
+  struct TickCost {
+    Clock::time_point finished;
+    long long us;
+  };
+  std::deque<TickCost> recentTickCosts_;
   std::unordered_map<std::string, AuthWindow> authByName_;
+  AuthWindow lagLogWindow_;
+  std::unordered_map<std::string, Clock::time_point> nextLagByUser_;
   Clock::time_point nextAuthSweep_{};
   // 小房间全量广播，限制最坏单局开销；单账号跨分场仍然互斥。
   static constexpr size_t teamLimit = 48;

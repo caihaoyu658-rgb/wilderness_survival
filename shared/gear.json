@@ -27,5 +27,18 @@
   { "id": "dawnChest",  "name": "日冕圣铠", "slot": "chest",  "tier": 4, "stat": "drain",      "value": 12 },
   { "id": "dawnBlade",  "name": "破晓圣剑", "slot": "weapon", "tier": 4, "stat": "damage",     "value": 2 },
   { "id": "dawnPants",  "name": "辉光腿甲", "slot": "pants",  "tier": 4, "stat": "crit",       "value": 12 },
-  { "id": "dawnBoots",  "name": "曙光翼靴", "slot": "boots",  "tier": 4, "stat": "haste",      "value": 12 }
+  { "id": "dawnBoots",  "name": "曙光翼靴", "slot": "boots",  "tier": 4, "stat": "haste",      "value": 12 },
+
+  { "id": "ratCrown",     "name": "夜鼠灵冠", "slot": "helmet", "tier":  5, "stat": "crit",       "value": 15 },
+  { "id": "oxPlate",      "name": "铁牛战甲", "slot": "chest",  "tier":  6, "stat": "guard",      "value": 15 },
+  { "id": "tigerClaws",   "name": "裂风虎爪", "slot": "weapon", "tier":  7, "stat": "critDamage", "value": 45 },
+  { "id": "rabbitBoots",  "name": "月兔轻靴", "slot": "boots",  "tier":  8, "stat": "skillHaste", "value": 15 },
+  { "id": "dragonLance",  "name": "惊雷龙戟", "slot": "weapon", "tier":  9, "stat": "damage",     "value": 3 },
+  { "id": "snakeScales",  "name": "碧蛇鳞裤", "slot": "pants",  "tier": 10, "stat": "drain",      "value": 14 },
+  { "id": "horseBoots",   "name": "焰马疾靴", "slot": "boots",  "tier": 11, "stat": "haste",      "value": 15 },
+  { "id": "ramRobe",      "name": "灵羊云袍", "slot": "chest",  "tier": 12, "stat": "skillHaste", "value": 16 },
+  { "id": "monkeyStaff",  "name": "灵猴金棍", "slot": "weapon", "tier": 13, "stat": "haste",      "value": 18 },
+  { "id": "roosterCrest", "name": "金鸡霞冠", "slot": "helmet", "tier": 14, "stat": "critDamage", "value": 40 },
+  { "id": "houndGreaves", "name": "冥犬腿甲", "slot": "pants",  "tier": 15, "stat": "crit",       "value": 14 },
+  { "id": "boarPlate",    "name": "玄猪重铠", "slot": "chest",  "tier": 16, "stat": "hp",         "value": 6 }
 ]
